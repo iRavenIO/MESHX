@@ -22,6 +22,15 @@ const (
 	UpdateTypeAdminKeyRotation UpdateType = "admin_key_rotation"
 )
 
+// NodeRole defines the role of a node in the network
+type NodeRole string
+
+const (
+	NodeRoleClient NodeRole = "client"
+	NodeRoleRelay  NodeRole = "relay"
+	NodeRoleExit   NodeRole = "exit"
+)
+
 // UpdateID is a unique identifier for an update
 type UpdateID [32]byte
 

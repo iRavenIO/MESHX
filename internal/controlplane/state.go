@@ -355,3 +355,11 @@ func (s *AdminState) GetUpdateRange(epochFrom, epochTo uint64) []*AdminUpdate {
 
 	return updates
 }
+
+// GetUpdateAtEpoch retrieves the update at a specific epoch
+func (s *AdminState) GetUpdateAtEpoch(epoch uint64) *AdminUpdate {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.Updates[epoch]
+}
