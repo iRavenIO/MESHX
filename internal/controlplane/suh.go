@@ -133,9 +133,9 @@ func (bmt *BinaryMerkleTree) GenerateInclusionProof(index int) (*InclusionProof,
 
 		// Add sibling hash if it exists
 		if siblingIndex < levelSize {
-			_ = bmt.getNodeAtLevel(currentIndex, levelSize) // For future use
-			if siblingIndex < len(bmt.leaves) {
-				proof.Siblings = append(proof.Siblings, bmt.leaves[siblingIndex])
+			siblingHash := bmt.getNodeAtLevel(siblingIndex, levelSize)
+			if siblingHash != nil {
+				proof.Siblings = append(proof.Siblings, siblingHash)
 			}
 		}
 
