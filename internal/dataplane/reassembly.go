@@ -13,19 +13,24 @@ var (
 	ErrBufferFull      = errors.New("reassembly buffer full")
 )
 
-// SackRange represents a selective acknowledgment range
+// SackRange represents a selective acknowledgment range (backward compatible name)
 type SackRange struct {
 	Start uint64 `json:"start"`
 	End   uint64 `json:"end"`
 }
 
+// SACKRange is an alias for SackRange (Phase 2 naming)
+type SACKRange = SackRange
+
 // Ack represents an acknowledgment message
 type Ack struct {
-	FlowID         FlowID      `json:"flow_id"`
-	CumulativeAck  uint64      `json:"cumulative_ack"`
-	SACKRanges     []SackRange `json:"sack_ranges"`
-	RecvWindow     int         `json:"recv_window"`
-	Timestamp      time.Time   `json:"timestamp"`
+	Proto          uint32      `json:"proto"`           // Protocol magic (0x4d455348)
+	FlowID         [16]byte    `json:"flow_id"`         // Flow identifier (updated from FlowID type)
+	CumulativeAck  uint64      `json:"cumulative_ack"`  // All chunks up to this seq are received
+	SACKRanges     []SackRange `json:"sack_ranges"`     // Selective acknowledgments
+	RecvWindow     uint64      `json:"recv_window"`     // Current receive window size (changed from int)
+	ECNMarks       uint32      `json:"ecn_marks"`       // Count of ECN-marked chunks since last ACK
+	Timestamp      time.Time   `json:"timestamp"`       // Timestamp of ACK generation
 }
 
 // Reassembler handles out-of-order chunk reassembly at the exit node
@@ -146,11 +151,17 @@ func (r *Reassembler) GenerateAck() *Ack {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	// Convert FlowID to [16]byte
+	var flowIDBytes [16]byte
+	copy(flowIDBytes[:], r.flowID[:])
+
 	return &Ack{
-		FlowID:        r.flowID,
+		Proto:         0x4d455348, // 'MESH'
+		FlowID:        flowIDBytes,
 		CumulativeAck: r.cumulativeAck,
 		SACKRanges:    append([]SackRange{}, r.sackRanges...), // Copy
-		RecvWindow:    r.maxBufferChunks - len(r.recvBuffer),
+		RecvWindow:    uint64(r.maxBufferChunks - len(r.recvBuffer)),
+		ECNMarks:      0, // TODO: Track ECN marks
 		Timestamp:     time.Now(),
 	}
 }

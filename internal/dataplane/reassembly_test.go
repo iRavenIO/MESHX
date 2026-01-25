@@ -123,9 +123,14 @@ func TestReassemblerGenerateAck(t *testing.T) {
 	}
 
 	ack := reassembler.GenerateAck()
-	assert.Equal(t, flowID, ack.FlowID)
+
+	// Convert flowID to [16]byte for comparison
+	var expectedFlowID [16]byte
+	copy(expectedFlowID[:], flowID[:])
+	assert.Equal(t, expectedFlowID, ack.FlowID)
 	assert.Equal(t, uint64(3), ack.CumulativeAck)
 	assert.Empty(t, ack.SACKRanges)
+	assert.Equal(t, uint32(ProtoMagic), ack.Proto)
 }
 
 func TestReassemblerGenerateAckWithSACK(t *testing.T) {
