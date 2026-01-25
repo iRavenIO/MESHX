@@ -1,3 +1,41 @@
+// Package membership implements SWIM (Scalable Weakly-consistent Infection-style
+// Process Group Membership Protocol) for failure detection in the MESHX overlay network.
+//
+// SWIM Overview:
+// SWIM is a gossip-based membership protocol that provides:
+// - Scalable failure detection (constant message overhead per node)
+// - Eventual consistency (all nodes converge to same view)
+// - Low false-positive rate via indirect probing
+// - Incarnation numbers for refutation
+//
+// Protocol Flow:
+// 1. Every pingInterval (3s), select random neighbor and send PING
+// 2. If no ACK within pingTimeout (1s), send PING-REQ to k intermediaries (k=3)
+// 3. If still no response within additional pingTimeout, mark node as SUSPECT
+// 4. SUSPECT nodes have suspicionTimeout (30s) to refute before becoming FAILED
+// 5. FAILED nodes are removed from membership
+//
+// Incarnation Numbers:
+// - Each node maintains a local incarnation number
+// - Incremented when node refutes a SUSPECT/FAILED accusation
+// - Higher incarnation always wins (prevents false accusations)
+//
+// Integration:
+// - SWIM messages are piggybacked on gossip messages for efficiency
+// - State changes trigger callbacks to NeighborManager for connection management
+// - Works with AdminState for authorization (revoked nodes marked FAILED immediately)
+//
+// Tuning Parameters:
+// - pingInterval: 3s (how often to probe a random member)
+// - pingTimeout: 1s (how long to wait for direct/indirect ACK)
+// - suspicionTimeout: 30s (grace period before SUSPECT → FAILED)
+// - pingReqCount: 3 (number of intermediaries for indirect ping)
+//
+// Failure Detection Time:
+// - Best case: pingTimeout = 1s (direct ping fails)
+// - Indirect probe: 2*pingTimeout = 2s (ping-req + response)
+// - Full suspect cycle: pingTimeout + suspicionTimeout = 31s
+// - Expected detection: 1.5 * pingInterval + suspicionTimeout ≈ 34.5s
 package membership
 
 import (
