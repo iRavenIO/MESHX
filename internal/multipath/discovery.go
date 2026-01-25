@@ -26,6 +26,11 @@ var (
 // PathID uniquely identifies a path
 type PathID [16]byte
 
+// String returns hex representation of PathID
+func (p PathID) String() string {
+	return string(p[:])
+}
+
 // Path represents a route through the network
 type Path struct {
 	ID       PathID
