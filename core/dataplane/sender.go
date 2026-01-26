@@ -9,9 +9,13 @@ import (
 )
 
 var (
-	ErrSendWindowFull = errors.New("dataplane: send window full")
+	ErrSendWindowFull   = errors.New("dataplane: send window full")
 	ErrNoPathsAvailable = errors.New("dataplane: no paths available")
-	ErrFlowClosed     = errors.New("dataplane: flow closed")
+	ErrFlowClosed       = errors.New("dataplane: flow closed")
+	ErrInvalidConfig    = errors.New("dataplane: invalid config")
+	ErrBufferFull       = errors.New("dataplane: buffer full")
+	ErrSeqOutOfWindow   = errors.New("dataplane: seq out of window")
+	ErrDuplicate        = errors.New("dataplane: duplicate chunk")
 )
 
 // NewSenderState creates a new sender state instance

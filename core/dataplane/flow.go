@@ -31,6 +31,9 @@ type Flow struct {
 	// Receiver state (if Exit or Client receiving)
 	Receiver *ReceiverState
 
+	// Metrics (for Module 2.1 transport invariants)
+	Metrics *FlowMetrics
+
 	CreatedAt    time.Time
 	LastActiveAt time.Time
 
