@@ -1,0 +1,52 @@
+syntax = "proto3";
+package meshx.proto;
+option go_package = "github.com/iRavenIO/MESHX/core/proto";
+
+import "core/proto/admin.proto";
+
+// GetPresenceReportRequest polls Exit for presence data
+message GetPresenceReportRequest {
+  uint32 proto = 1;                    // Protocol version (0x0003)
+  int64 window_seconds = 2;            // Requested window (default 600 = 10min)
+  int64 timestamp = 3;                 // Request timestamp (replay protection)
+  bytes admin_nonce = 4;               // Random nonce (16 bytes)
+  bytes admin_signature = 5;           // Admin signature (optional mTLS)
+}
+
+// GetPresenceReportResponse contains signed presence report
+message GetPresenceReportResponse {
+  PresenceReport report = 1;
+}
+
+// PresenceReport is signed by Exit identity key
+message PresenceReport {
+  uint32 protocol_version = 1;         // 0x0003
+  bytes exit_id = 2;                   // 32 bytes (Exit NodeID)
+  int64 window_start = 3;              // Unix timestamp (nanoseconds)
+  int64 window_end = 4;                // Unix timestamp (nanoseconds)
+  int64 generated_at = 5;              // Unix timestamp (nanoseconds)
+  repeated PresenceEntry entries = 6;  // Bounded by config
+  bytes signature = 7;                 // Ed25519 (64 bytes)
+}
+
+// PresenceEntry represents a single observed node
+message PresenceEntry {
+  bytes node_id = 1;                   // 32 bytes
+  NodeRole role = 2;                   // Client, Relay, Exit
+  int64 first_seen = 3;                // Unix timestamp (nanoseconds)
+  int64 last_seen = 4;                 // Unix timestamp (nanoseconds)
+  PresenceState state = 5;
+
+  // Optional fields (privacy-aware)
+  string observed_src_ip = 6;          // Coarse or hashed (e.g., "1.2.3.0/24")
+  uint32 asn = 7;                      // Autonomous System Number
+  string region = 8;                   // Coarse region tag (e.g., "us-west")
+  int64 srtt_ms = 9;                   // Smoothed RTT (milliseconds)
+}
+
+// PresenceState enum
+enum PresenceState {
+  PRESENCE_STATE_UNSPECIFIED = 0;
+  PRESENCE_STATE_RECENTLY_SEEN = 1;    // Seen in window, not connected
+  PRESENCE_STATE_CONNECTED = 2;        // Active session
+}
