@@ -567,3 +567,168 @@ func TestJSONSchema_NewFields(t *testing.T) {
 		t.Errorf("StormDetected mismatch: got %v, want %v", loaded.StormDetected, result.StormDetected)
 	}
 }
+
+// TestScenarios_S6Short tests that S6-short scenario can be retrieved.
+func TestScenarios_S6Short(t *testing.T) {
+	config, err := GetScenario("S6-short", 123, 16, 90)
+	if err != nil {
+		t.Fatalf("GetScenario(S6-short) failed: %v", err)
+	}
+
+	if config.Name != "S6-short" {
+		t.Errorf("Expected scenario name S6-short, got %s", config.Name)
+	}
+
+	// Create topology to verify it's valid
+	topo, err := config.TopologyFunc(config.Seed)
+	if err != nil {
+		t.Fatalf("TopologyFunc failed: %v", err)
+	}
+	defer topo.NetSim().Stop()
+}
+
+// TestRunner_S6Short_Smoke is a smoke test for S6-short scenario (soak test).
+func TestRunner_S6Short_Smoke(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping S6-short smoke test in short mode")
+	}
+
+	config, err := GetScenario("S6-short", 123, 1, 5) // 1 MB, 5 seconds (short duration for test)
+	if err != nil {
+		t.Fatalf("GetScenario failed: %v", err)
+	}
+
+	runner := NewRunner(config, false)
+	result, err := runner.Run()
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	// Validate result
+	if err := result.Validate(); err != nil {
+		t.Errorf("Result validation failed: %v", err)
+	}
+
+	// Check expected properties for S6-short
+	if result.Scenario != "S6-short" {
+		t.Errorf("Expected scenario S6-short, got %s", result.Scenario)
+	}
+
+	if result.TTFB.P95 <= 0 {
+		t.Error("Expected positive TTFB P95")
+	}
+
+	if result.Goodput <= 0 {
+		t.Error("Expected positive goodput")
+	}
+
+	// S6-short should have resource stability metrics
+	if result.Resources.GoroutinesBaseline <= 0 {
+		t.Error("Expected positive baseline goroutines")
+	}
+
+	if result.Resources.HeapBytesBaseline <= 0 {
+		t.Error("Expected positive baseline heap")
+	}
+
+	t.Logf("S6-short smoke test results: TTFB P95=%.2fms, Goodput=%.2f Mbps, "+
+		"HeapOk=%v, GoroutineOk=%v",
+		result.TTFB.P95, result.Goodput,
+		result.Resources.HeapPlateauOk, result.Resources.GoroutinePlateauOk)
+}
+
+// TestDetectPlateaus_Stable tests plateau detection with stable resources.
+func TestDetectPlateaus_Stable(t *testing.T) {
+	// Create synthetic samples with stable resources
+	samples := make([]ResourceSample, 100)
+	baselineGoroutines := 10
+	baselineHeap := uint64(1024 * 1024) // 1 MB
+
+	for i := 0; i < 100; i++ {
+		samples[i] = ResourceSample{
+			Goroutines: baselineGoroutines,
+			HeapBytes:  baselineHeap + uint64(i*100), // Minor growth
+		}
+	}
+
+	heapOk, goroutineOk := detectPlateaus(samples, baselineGoroutines)
+
+	if !heapOk {
+		t.Error("Expected heap plateau to be OK for stable resources")
+	}
+
+	if !goroutineOk {
+		t.Error("Expected goroutine plateau to be OK for stable resources")
+	}
+}
+
+// TestDetectPlateaus_HeapLeak tests plateau detection with heap leak.
+func TestDetectPlateaus_HeapLeak(t *testing.T) {
+	// Create synthetic samples with heap leak
+	samples := make([]ResourceSample, 100)
+	baselineGoroutines := 10
+	baselineHeap := uint64(1024 * 1024) // 1 MB
+
+	for i := 0; i < 100; i++ {
+		// Monotonic heap growth (leak pattern)
+		samples[i] = ResourceSample{
+			Goroutines: baselineGoroutines,
+			HeapBytes:  baselineHeap + uint64(i*50000), // 50 KB per sample
+		}
+	}
+
+	heapOk, goroutineOk := detectPlateaus(samples, baselineGoroutines)
+
+	if heapOk {
+		t.Error("Expected heap plateau to fail for leak pattern")
+	}
+
+	if !goroutineOk {
+		t.Error("Expected goroutine plateau to be OK for stable goroutines")
+	}
+}
+
+// TestDetectPlateaus_GoroutineLeak tests plateau detection with goroutine leak.
+func TestDetectPlateaus_GoroutineLeak(t *testing.T) {
+	// Create synthetic samples with goroutine leak
+	samples := make([]ResourceSample, 100)
+	baselineGoroutines := 10
+	baselineHeap := uint64(1024 * 1024) // 1 MB
+
+	for i := 0; i < 100; i++ {
+		samples[i] = ResourceSample{
+			Goroutines: baselineGoroutines + i, // Goroutine count grows
+			HeapBytes:  baselineHeap,
+		}
+	}
+
+	heapOk, goroutineOk := detectPlateaus(samples, baselineGoroutines)
+
+	if !heapOk {
+		t.Error("Expected heap plateau to be OK for stable heap")
+	}
+
+	if goroutineOk {
+		t.Error("Expected goroutine plateau to fail for leak pattern (final count >> baseline)")
+	}
+}
+
+// TestDetectPlateaus_InsufficientSamples tests plateau detection with too few samples.
+func TestDetectPlateaus_InsufficientSamples(t *testing.T) {
+	// Only 5 samples (< 10 minimum)
+	samples := make([]ResourceSample, 5)
+	baselineGoroutines := 10
+
+	for i := 0; i < 5; i++ {
+		samples[i] = ResourceSample{
+			Goroutines: baselineGoroutines,
+			HeapBytes:  1024 * 1024,
+		}
+	}
+
+	heapOk, goroutineOk := detectPlateaus(samples, baselineGoroutines)
+
+	if heapOk || goroutineOk {
+		t.Error("Expected both plateaus to fail with insufficient samples")
+	}
+}

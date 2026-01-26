@@ -36,10 +36,14 @@ type PercentileMetrics struct {
 
 // ResourceMetrics tracks resource usage during the benchmark.
 type ResourceMetrics struct {
-	GoroutinesPeak  int    `json:"goroutines_peak"`
-	HeapBytesPeak   uint64 `json:"heap_bytes_peak"`
-	AllocBytesTotal uint64 `json:"alloc_bytes_total"`
-	AllocsTotal     uint64 `json:"allocs_total"`
+	GoroutinesPeak      int    `json:"goroutines_peak"`
+	HeapBytesPeak       uint64 `json:"heap_bytes_peak"`
+	AllocBytesTotal     uint64 `json:"alloc_bytes_total"`
+	AllocsTotal         uint64 `json:"allocs_total"`
+	GoroutinesBaseline  int    `json:"goroutines_baseline,omitempty"`  // For S6 soak test
+	HeapBytesBaseline   uint64 `json:"heap_bytes_baseline,omitempty"`  // For S6 soak test
+	HeapPlateauOk       bool   `json:"heap_plateau_ok,omitempty"`      // For S6 soak test
+	GoroutinePlateauOk  bool   `json:"goroutine_plateau_ok,omitempty"` // For S6 soak test
 }
 
 // WriteJSON writes the benchmark result to a JSON file.

@@ -73,8 +73,29 @@ type HoLMetrics struct {
 	StallTimes  []time.Duration // Stall durations for each event
 }
 
+// ResourceSample captures a snapshot of resource usage at a point in time.
+type ResourceSample struct {
+	Timestamp   time.Time
+	Goroutines  int
+	HeapBytes   uint64
+	AllocBytes  uint64
+	AllocsTotal uint64
+}
+
+// ResourceTimeSeries tracks resource usage over time for soak tests.
+type ResourceTimeSeries struct {
+	Samples           []ResourceSample
+	BaselineGoroutines int
+	BaselineHeap      uint64
+}
+
 // runFlow simulates a flow through the network and collects metrics.
 func (r *Runner) runFlow(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, *HoLMetrics, error) {
+	// S6 and S6-short use resource sampling for soak testing
+	if r.config.Name == "S6" || r.config.Name == "S6-short" {
+		return r.runFlowWithResourceSampling(ns)
+	}
+
 	// For scenarios S0-S3, S5 (non-failover), use simplified simulation
 	if r.config.Name != "S4" {
 		return r.runFlowSimplified(ns)
@@ -292,6 +313,195 @@ func (r *Runner) runFlowThroughNetSim(ns *netsim.NetSim) (*dataplane.FlowMetrics
 	return metrics, perPathBytes, holMetrics, nil
 }
 
+// runFlowWithResourceSampling runs a sustained flow with periodic resource sampling (S6/S6-short).
+func (r *Runner) runFlowWithResourceSampling(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, *HoLMetrics, error) {
+	holMetrics := &HoLMetrics{} // S6 doesn't track HoL
+	metrics := dataplane.NewFlowMetrics()
+
+	// Determine sampling interval
+	samplingInterval := 1 * time.Second // Default for S6 (30 minutes)
+	if r.config.Name == "S6-short" {
+		samplingInterval = 500 * time.Millisecond // CI variant
+	}
+
+	// Initialize resource tracking
+	runtime.GC() // Force GC to get clean baseline
+	time.Sleep(100 * time.Millisecond)
+	baselineGoroutines := runtime.NumGoroutine()
+	baselineMem := getMemStats()
+
+	resourceSamples := make([]ResourceSample, 0, 2000) // Pre-allocate for efficiency
+	resourceSamples = append(resourceSamples, ResourceSample{
+		Timestamp:   time.Now(),
+		Goroutines:  baselineGoroutines,
+		HeapBytes:   baselineMem.HeapAlloc,
+		AllocBytes:  baselineMem.TotalAlloc,
+		AllocsTotal: baselineMem.Mallocs,
+	})
+
+	if r.verbose {
+		fmt.Printf("S6 baseline: goroutines=%d heap=%.2f MB\n",
+			baselineGoroutines, float64(baselineMem.HeapAlloc)/(1024*1024))
+	}
+
+	// Record flow initiation
+	metrics.RecordFlowEstablished()
+	time.Sleep(50 * time.Millisecond)
+	metrics.RecordFirstByteReceived()
+
+	// Run sustained flow for specified duration
+	testDuration := time.Duration(r.config.DurationS) * time.Second
+	startTime := time.Now()
+	samplingTicker := time.NewTicker(samplingInterval)
+	defer samplingTicker.Stop()
+
+	chunkSize := 16384
+	totalBytes := r.config.PayloadMB * 1024 * 1024
+	perPathBytes := make(map[string]uint64)
+	path := "relay1"
+
+	// Background goroutine to collect resource samples
+	done := make(chan bool)
+	go func() {
+		for {
+			select {
+			case <-samplingTicker.C:
+				mem := getMemStats()
+				sample := ResourceSample{
+					Timestamp:   time.Now(),
+					Goroutines:  runtime.NumGoroutine(),
+					HeapBytes:   mem.HeapAlloc,
+					AllocBytes:  mem.TotalAlloc,
+					AllocsTotal: mem.Mallocs,
+				}
+				resourceSamples = append(resourceSamples, sample)
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	// Simulate continuous data transfer
+	elapsed := time.Duration(0)
+	for elapsed < testDuration {
+		iterationStart := time.Now()
+
+		// Send chunks until we reach payload size (then restart)
+		numChunks := totalBytes / chunkSize
+		for i := 0; i < numChunks && elapsed < testDuration; i++ {
+			metrics.RecordChunkSent(chunkSize)
+
+			// Simulate minimal transmission delay
+			time.Sleep(100 * time.Microsecond)
+
+			metrics.RecordChunkDelivered(chunkSize, false)
+			perPathBytes[path] += uint64(chunkSize)
+
+			// Check elapsed time periodically
+			if i%100 == 0 {
+				elapsed = time.Since(startTime)
+			}
+		}
+
+		elapsed = time.Since(startTime)
+		if r.verbose && time.Since(iterationStart) > 5*time.Second {
+			fmt.Printf("S6 progress: %.1fs elapsed, goroutines=%d\n",
+				elapsed.Seconds(), runtime.NumGoroutine())
+		}
+	}
+
+	// Stop sampling
+	close(done)
+	time.Sleep(100 * time.Millisecond) // Allow final sample
+
+	// Force GC and take final sample
+	runtime.GC()
+	time.Sleep(100 * time.Millisecond)
+	finalMem := getMemStats()
+	finalGoroutines := runtime.NumGoroutine()
+	resourceSamples = append(resourceSamples, ResourceSample{
+		Timestamp:   time.Now(),
+		Goroutines:  finalGoroutines,
+		HeapBytes:   finalMem.HeapAlloc,
+		AllocBytes:  finalMem.TotalAlloc,
+		AllocsTotal: finalMem.Mallocs,
+	})
+
+	if r.verbose {
+		fmt.Printf("S6 final: goroutines=%d heap=%.2f MB\n",
+			finalGoroutines, float64(finalMem.HeapAlloc)/(1024*1024))
+	}
+
+	// Record flow closed
+	metrics.RecordFlowClosed()
+
+	// Store resource time series in metrics (will be used by computeResult)
+	// We'll attach this via a custom field that computeResult can access
+	// For now, we'll compute plateau detection here and pass results through holMetrics metadata
+	heapPlateauOk, goroutinePlateauOk := detectPlateaus(resourceSamples, baselineGoroutines)
+
+	if r.verbose {
+		fmt.Printf("S6 plateau detection: heap_ok=%v goroutine_ok=%v\n", heapPlateauOk, goroutinePlateauOk)
+	}
+
+	// Encode plateau results in HoLMetrics as a temporary hack until we refactor
+	// (using Events field as bit flags: bit 0 = heapOk, bit 1 = goroutineOk)
+	holMetrics.Events = 0
+	if heapPlateauOk {
+		holMetrics.Events |= 1
+	}
+	if goroutinePlateauOk {
+		holMetrics.Events |= 2
+	}
+
+	return metrics, perPathBytes, holMetrics, nil
+}
+
+// detectPlateaus checks if resources have plateaued (no monotonic growth, return to baseline).
+func detectPlateaus(samples []ResourceSample, baselineGoroutines int) (heapOk, goroutineOk bool) {
+	if len(samples) < 10 {
+		// Not enough samples to determine plateau
+		return false, false
+	}
+
+	// Check heap plateau: no monotonic growth over last 20% of samples
+	tailStart := len(samples) * 4 / 5
+	tailSamples := samples[tailStart:]
+
+	heapOk = true
+	for i := 1; i < len(tailSamples); i++ {
+		// Allow some growth but flag monotonic increase
+		if tailSamples[i].HeapBytes > tailSamples[i-1].HeapBytes*11/10 {
+			// More than 10% increase between consecutive samples in tail
+			heapOk = false
+			break
+		}
+	}
+
+	// Additional check: heap should not grow >2x from baseline
+	maxHeap := uint64(0)
+	for _, s := range samples {
+		if s.HeapBytes > maxHeap {
+			maxHeap = s.HeapBytes
+		}
+	}
+	baselineHeap := samples[0].HeapBytes
+	if maxHeap > baselineHeap*2 {
+		heapOk = false
+	}
+
+	// Check goroutine plateau: final count should be within ±5% of baseline
+	finalGoroutines := samples[len(samples)-1].Goroutines
+	tolerance := baselineGoroutines / 20 // 5%
+	if tolerance < 1 {
+		tolerance = 1
+	}
+	goroutineOk = (finalGoroutines >= baselineGoroutines-tolerance) &&
+		(finalGoroutines <= baselineGoroutines+tolerance)
+
+	return heapOk, goroutineOk
+}
+
 // computeResult extracts metrics and builds the JSON result.
 func (r *Runner) computeResult(
 	metrics *dataplane.FlowMetrics,
@@ -340,6 +550,16 @@ func (r *Runner) computeResult(
 		HeapBytesPeak:   heapPeak,
 		AllocBytesTotal: endMem.TotalAlloc,
 		AllocsTotal:     endMem.Mallocs,
+	}
+
+	// For S6/S6-short, extract plateau detection results from holMetrics
+	if r.config.Name == "S6" || r.config.Name == "S6-short" {
+		if holMetrics != nil {
+			resources.GoroutinesBaseline = startGoroutines
+			resources.HeapBytesBaseline = startMem.HeapAlloc
+			resources.HeapPlateauOk = (holMetrics.Events & 1) != 0
+			resources.GoroutinePlateauOk = (holMetrics.Events & 2) != 0
+		}
 	}
 
 	// Detect retransmit storm (simplified: check if retransmit ratio > 0.5)

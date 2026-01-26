@@ -80,6 +80,26 @@ func GetScenario(name string, seed uint64, payloadMB, durationS int) (*ScenarioC
 			TopologyFunc: createS5Topology,
 		}, nil
 
+	case "S6":
+		return &ScenarioConfig{
+			Name:         "S6",
+			Description:  "Soak test: 30-minute sustained load with resource stability validation (INV-7)",
+			Seed:         seed,
+			PayloadMB:    payloadMB,
+			DurationS:    durationS,
+			TopologyFunc: createS6Topology,
+		}, nil
+
+	case "S6-short":
+		return &ScenarioConfig{
+			Name:         "S6-short",
+			Description:  "Soak test (CI variant): 90-second sustained load with resource stability validation",
+			Seed:         seed,
+			PayloadMB:    payloadMB,
+			DurationS:    durationS,
+			TopologyFunc: createS6Topology,
+		}, nil
+
 	default:
 		return nil, fmt.Errorf("unknown scenario: %s", name)
 	}
@@ -300,7 +320,49 @@ func createS5Topology(seed uint64) (*netsim.Topology, error) {
 	return topo, nil
 }
 
+// createS6Topology creates the topology for S6 (soak test).
+// Topology: Client -> Relay1 -> Exit (single path, baseline conditions)
+// Each hop: 10ms one-way delay (20ms RTT end-to-end)
+// Optional mild jitter: 5% of base delay (deterministic)
+// Purpose: Validate resource stability (INV-7) under sustained load
+func createS6Topology(seed uint64) (*netsim.Topology, error) {
+	topo := netsim.NewTopology(seed)
+
+	nodes := []netsim.NodeID{"client", "relay1", "exit"}
+	oneWayDelay := 10 * time.Millisecond
+	jitterPct := 0.05 // 5% jitter for realism
+
+	// Add chain with mild jitter
+	for i := 0; i < len(nodes)-1; i++ {
+		// Forward link
+		err := topo.NetSim().AddLink(netsim.LinkConfig{
+			From:        nodes[i],
+			To:          nodes[i+1],
+			OneWayDelay: oneWayDelay,
+			JitterPct:   jitterPct,
+			LossModel:   nil,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add forward link: %w", err)
+		}
+
+		// Reverse link
+		err = topo.NetSim().AddLink(netsim.LinkConfig{
+			From:        nodes[i+1],
+			To:          nodes[i],
+			OneWayDelay: oneWayDelay,
+			JitterPct:   jitterPct,
+			LossModel:   nil,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add reverse link: %w", err)
+		}
+	}
+
+	return topo, nil
+}
+
 // AvailableScenarios returns a list of all available scenario names.
 func AvailableScenarios() []string {
-	return []string{"S0", "S1", "S2", "S3", "S4", "S5"}
+	return []string{"S0", "S1", "S2", "S3", "S4", "S5", "S6", "S6-short"}
 }
