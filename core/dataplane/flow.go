@@ -216,35 +216,8 @@ type MinFilter struct {
 	mu sync.Mutex
 }
 
-// ReassemblyBuffer handles out-of-order chunk reassembly
-type ReassemblyBuffer struct {
-	Chunks        map[uint64][]byte // seq -> payload
-	CumulativeAck uint64            // Next expected seq
-	MaxBufferSize uint32            // Bounded capacity
-
-	mu sync.Mutex
-}
-
-// AckGenerator controls ACK generation cadence
-type AckGenerator struct {
-	LastAckSeq    uint64
-	LastAckTime   time.Time
-	AckCadence    time.Duration // Default 50ms
-	DelayedAckMax int           // Default 2 chunks
-
-	PendingAcks int
-
-	mu sync.Mutex
-}
-
-// ReplayWindow provides replay protection for received chunks
-type ReplayWindow struct {
-	Window      map[uint64]bool
-	WindowStart uint64
-	WindowSize  uint32 // Default 1000
-
-	mu sync.Mutex
-}
+// ReassemblyBuffer, AckGenerator, and ReplayWindow are now defined in
+// reassembly.go, ack.go, and replay.go with full implementations
 
 // NewFlow creates a new flow instance
 func NewFlow(flowID FlowID, exitNodeID NodeID, mode proto.FlowMode) *Flow {
