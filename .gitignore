@@ -41,3 +41,4 @@ exit.key*
 # Test artifacts
 /tmp/
 /test-data/
+meshx-bench
