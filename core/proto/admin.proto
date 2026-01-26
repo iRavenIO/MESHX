@@ -1,0 +1,95 @@
+syntax = "proto3";
+package meshx.proto;
+option go_package = "github.com/iRavenIO/MESHX/core/proto";
+
+// AdminUpdate represents an admin-signed control-plane update
+message AdminUpdate {
+  uint32 proto = 1;         // Protocol version (0x0001 for Gen 1)
+  uint32 type = 2;          // UpdateType enum
+  uint64 epoch = 3;         // Monotonic counter (must be unique and increasing)
+  int64 not_before = 4;     // Unix timestamp (validity start)
+  int64 not_after = 5;      // Unix timestamp (validity end)
+  bytes payload = 6;        // Type-specific payload (serialized submessage)
+  bytes signature = 7;      // Ed25519 signature (64 bytes)
+}
+
+// AdminBatch represents a SUH (Single Update Hash) batch
+message AdminBatch {
+  bytes batch_id = 1;       // Unique batch ID (32 bytes)
+  uint64 epoch_min = 2;     // Minimum epoch in batch
+  uint64 epoch_max = 3;     // Maximum epoch in batch
+  bytes merkle_root = 4;    // Merkle root of updates (32 bytes)
+  int64 timestamp = 5;      // Unix timestamp
+  bytes signature = 6;      // Admin signature (64 bytes)
+}
+
+// UpdateType enum for AdminUpdate.type
+enum UpdateType {
+  UPDATE_TYPE_UNSPECIFIED = 0;
+  UPDATE_TYPE_ADD_NODE = 1;
+  UPDATE_TYPE_REVOKE_NODE = 2;
+  UPDATE_TYPE_NODE_POLICY = 3;
+  UPDATE_TYPE_GLOBAL_POLICY = 4;
+  UPDATE_TYPE_SEED_LIST = 5;
+  UPDATE_TYPE_ADMIN_KEY_ROTATION = 6;
+}
+
+// AddNodePayload for UPDATE_TYPE_ADD_NODE
+message AddNodePayload {
+  bytes node_id = 1;              // 32 bytes (SHA-256 of identity public key)
+  bytes identity_pub_key = 2;     // Ed25519 public key (32 bytes)
+  NodeRole role = 3;
+  string policy_profile = 4;      // Policy profile name (e.g., "default", "restricted")
+}
+
+// RevokeNodePayload for UPDATE_TYPE_REVOKE_NODE
+message RevokeNodePayload {
+  bytes node_id = 1;              // 32 bytes
+  string reason = 2;              // Human-readable reason
+}
+
+// NodePolicyPayload for UPDATE_TYPE_NODE_POLICY
+message NodePolicyPayload {
+  bytes node_id = 1;
+  PolicyUpdate policy = 2;
+}
+
+// GlobalPolicyPayload for UPDATE_TYPE_GLOBAL_POLICY
+message GlobalPolicyPayload {
+  PolicyUpdate policy = 1;
+}
+
+// SeedListPayload for UPDATE_TYPE_SEED_LIST
+message SeedListPayload {
+  repeated SeedHint seeds = 1;
+}
+
+// AdminKeyRotationPayload for UPDATE_TYPE_ADMIN_KEY_ROTATION
+message AdminKeyRotationPayload {
+  uint32 old_key_id = 1;          // ID of key being rotated out
+  uint32 new_key_id = 2;          // ID of new key
+  bytes new_public_key = 3;       // Ed25519 public key (32 bytes)
+  bytes transition_signature = 4; // Signature by old key authorizing new key
+}
+
+// NodeRole enum
+enum NodeRole {
+  NODE_ROLE_UNSPECIFIED = 0;
+  NODE_ROLE_CLIENT = 1;
+  NODE_ROLE_RELAY = 2;
+  NODE_ROLE_EXIT = 3;
+}
+
+// PolicyUpdate represents policy changes
+message PolicyUpdate {
+  map<string, int64> limits = 1;  // Key-value limits (e.g., "max_flows": 1000)
+  repeated string features = 2;   // Enabled features
+}
+
+// SeedHint provides bootstrap seed information
+message SeedHint {
+  string endpoint = 1;            // QUIC endpoint (e.g., "quic://seed.example.com:443")
+  string region = 2;              // Region tag (e.g., "us-west")
+  uint32 asn = 3;                 // Autonomous System Number
+  bytes node_id_hint = 4;         // Optional NodeID hint (32 bytes)
+}
