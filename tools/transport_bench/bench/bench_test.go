@@ -732,3 +732,141 @@ func TestDetectPlateaus_InsufficientSamples(t *testing.T) {
 		t.Error("Expected both plateaus to fail with insufficient samples")
 	}
 }
+
+// TestCompareResults_Pass tests comparison that passes all thresholds.
+func TestCompareResults_Pass(t *testing.T) {
+	baseline := &BenchmarkResult{
+		Scenario: "S0",
+		TTFB:     PercentileMetrics{P95: 50.0},
+		Goodput:  150.0,
+		Reorder:  0.02,
+	}
+
+	result := &BenchmarkResult{
+		Scenario: "S0",
+		TTFB:     PercentileMetrics{P95: 52.0}, // +4% (within ±15%)
+		Goodput:  148.0,                         // -1.3% (within -20%)
+		Reorder:  0.021,                         // +5% (within ±20%)
+	}
+
+	thresholds := DefaultThresholds()
+	cr := CompareResults(result, baseline, thresholds)
+
+	if !cr.Pass {
+		t.Errorf("Expected comparison to pass, got failures: %v", cr.Failures)
+	}
+}
+
+// TestCompareResults_TTFBRegression tests TTFB regression detection.
+func TestCompareResults_TTFBRegression(t *testing.T) {
+	baseline := &BenchmarkResult{
+		Scenario: "S0",
+		TTFB:     PercentileMetrics{P95: 50.0},
+		Goodput:  150.0,
+	}
+
+	result := &BenchmarkResult{
+		Scenario: "S0",
+		TTFB:     PercentileMetrics{P95: 70.0}, // +40% (exceeds ±15%)
+		Goodput:  150.0,
+	}
+
+	thresholds := DefaultThresholds()
+	cr := CompareResults(result, baseline, thresholds)
+
+	if cr.Pass {
+		t.Error("Expected comparison to fail for TTFB regression")
+	}
+
+	if len(cr.Failures) == 0 {
+		t.Error("Expected failure message for TTFB regression")
+	}
+}
+
+// TestCompareResults_GoodputRegression tests goodput regression detection.
+func TestCompareResults_GoodputRegression(t *testing.T) {
+	baseline := &BenchmarkResult{
+		Scenario: "S0",
+		TTFB:     PercentileMetrics{P95: 50.0},
+		Goodput:  150.0,
+	}
+
+	result := &BenchmarkResult{
+		Scenario: "S0",
+		TTFB:     PercentileMetrics{P95: 50.0},
+		Goodput:  100.0, // -33% (exceeds -20%)
+	}
+
+	thresholds := DefaultThresholds()
+	cr := CompareResults(result, baseline, thresholds)
+
+	if cr.Pass {
+		t.Error("Expected comparison to fail for goodput regression")
+	}
+}
+
+// TestCompareResults_PlateauFailure tests plateau detection failure.
+func TestCompareResults_PlateauFailure(t *testing.T) {
+	baseline := &BenchmarkResult{
+		Scenario: "S6-short",
+		TTFB:     PercentileMetrics{P95: 150.0},
+		Goodput:  950.0,
+		Resources: ResourceMetrics{
+			HeapPlateauOk:      true,
+			GoroutinePlateauOk: true,
+		},
+	}
+
+	result := &BenchmarkResult{
+		Scenario: "S6-short",
+		TTFB:     PercentileMetrics{P95: 150.0},
+		Goodput:  950.0,
+		Resources: ResourceMetrics{
+			HeapPlateauOk:      false, // Heap leak detected
+			GoroutinePlateauOk: true,
+		},
+	}
+
+	thresholds := DefaultThresholds()
+	cr := CompareResults(result, baseline, thresholds)
+
+	if cr.Pass {
+		t.Error("Expected comparison to fail for heap plateau failure")
+	}
+
+	// Check that failure message mentions heap
+	hasHeapFailure := false
+	for _, failure := range cr.Failures {
+		if len(failure) > 0 && failure[0:4] == "Heap" {
+			hasHeapFailure = true
+			break
+		}
+	}
+	if !hasHeapFailure {
+		t.Error("Expected failure message for heap plateau")
+	}
+}
+
+// TestFormatComparisonResult tests formatting of comparison results.
+func TestFormatComparisonResult(t *testing.T) {
+	cr := ComparisonResult{
+		Scenario:        "S0",
+		Pass:            false,
+		TTFBDeltaPct:    25.0,
+		GoodputDeltaPct: -30.0,
+		Failures: []string{
+			"TTFB P95 regression",
+			"Goodput regression",
+		},
+	}
+
+	formatted := FormatComparisonResult(cr)
+	if len(formatted) == 0 {
+		t.Error("Expected non-empty formatted result")
+	}
+
+	// Check that it includes scenario name
+	if len(formatted) < 2 || formatted[0:2] != "[S" {
+		t.Error("Expected formatted result to start with scenario")
+	}
+}

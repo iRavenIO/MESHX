@@ -1,0 +1,89 @@
+name: Module 2.1 Transport Regression Gate
+
+on:
+  pull_request:
+    paths:
+      - 'tools/transport_bench/**'
+      - 'core/dataplane/**'
+      - '.github/workflows/module2_1_transport_gate.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/transport_bench/**'
+      - 'core/dataplane/**'
+
+jobs:
+  transport-regression-gate:
+    name: Transport Regression Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache-dependency-path: tools/transport_bench/go.sum
+
+      - name: Build benchmarks
+        working-directory: tools/transport_bench
+        run: |
+          go build -o meshx-bench ./cmd/meshx-bench
+          go build -o meshx-compare ./cmd/meshx-compare
+
+      - name: Run S0 (Baseline)
+        working-directory: tools/transport_bench
+        run: |
+          ./meshx-bench --scenario=S0 --seed=123 --payload_mb=32 --duration_s=10 \
+            --json_out=/tmp/s0_result.json --verbose
+          ./meshx-compare --result=/tmp/s0_result.json --baseline-dir=baselines --verbose
+
+      - name: Run S1 (Heterogeneous RTT)
+        working-directory: tools/transport_bench
+        run: |
+          ./meshx-bench --scenario=S1 --seed=123 --payload_mb=32 --duration_s=10 \
+            --json_out=/tmp/s1_result.json --verbose
+          ./meshx-compare --result=/tmp/s1_result.json --baseline-dir=baselines --verbose
+
+      - name: Run S4 (Failover)
+        working-directory: tools/transport_bench
+        run: |
+          ./meshx-bench --scenario=S4 --seed=123 --payload_mb=32 --duration_s=10 \
+            --json_out=/tmp/s4_result.json --verbose
+          ./meshx-compare --result=/tmp/s4_result.json --baseline-dir=baselines --verbose
+
+      - name: Run S5 (Reordering)
+        working-directory: tools/transport_bench
+        run: |
+          ./meshx-bench --scenario=S5 --seed=123 --payload_mb=32 --duration_s=10 \
+            --json_out=/tmp/s5_result.json --verbose
+          ./meshx-compare --result=/tmp/s5_result.json --baseline-dir=baselines --verbose
+
+      - name: Run S6-short (Soak Test)
+        working-directory: tools/transport_bench
+        run: |
+          ./meshx-bench --scenario=S6-short --seed=123 --payload_mb=32 --duration_s=90 \
+            --json_out=/tmp/s6_short_result.json --verbose
+          ./meshx-compare --result=/tmp/s6_short_result.json --baseline-dir=baselines --verbose
+
+      - name: Upload results as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transport-bench-results
+          path: /tmp/*_result.json
+          retention-days: 30
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Transport Benchmark Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "All scenarios completed. Check artifacts for detailed JSON results." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Scenarios tested:** S0, S1, S4, S5, S6-short" >> $GITHUB_STEP_SUMMARY
+          echo "**Total runtime:** ~2-3 minutes" >> $GITHUB_STEP_SUMMARY
