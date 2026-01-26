@@ -120,6 +120,9 @@ type PathSet struct {
 	ActivePaths  []*ActivePath
 	PathCache    pathcache.PathCache // Reference to PathCache from Module 1
 
+	// Optional scheduler for delay-aware path selection
+	Scheduler *MultipathScheduler
+
 	// Hysteresis for promotion/demotion
 	PromotionHysteresis time.Duration // Default 5s
 	DemotionHysteresis  time.Duration // Default 10s
@@ -305,8 +308,14 @@ func NewPathSet(flowID FlowID, exitID NodeID) *PathSet {
 }
 
 // SelectPath selects the best path for sending a chunk
-// Returns path ID (placeholder implementation)
+// Uses delay-aware scheduler if available, otherwise falls back to round-robin
 func (ps *PathSet) SelectPath(seq uint64) uint32 {
+	// If scheduler is configured, use delay-aware selection
+	if ps.Scheduler != nil {
+		return ps.Scheduler.SelectPath(seq)
+	}
+
+	// Fallback: simple round-robin
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
@@ -314,7 +323,6 @@ func (ps *PathSet) SelectPath(seq uint64) uint32 {
 		return 0
 	}
 
-	// Simple round-robin for now (will be replaced with delay-aware scheduler in PR-5)
 	return ps.ActivePaths[int(seq)%len(ps.ActivePaths)].PathID
 }
 
