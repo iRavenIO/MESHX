@@ -1,7 +1,7 @@
 # MESHX Module 2 - PR-7: BBR Congestion Control
 
 **Date**: 2026-01-26
-**Commit**: (to be updated)
+**Commit**: `ab399ae` - Module 2 PR-7: BBR Congestion Control
 **Status**: COMPLETE
 **Lines Added**: ~850 (implementation + tests)
 **Tests**: 27 new tests, 222 total tests passing
