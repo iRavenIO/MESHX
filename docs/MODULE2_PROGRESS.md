@@ -1077,7 +1077,7 @@ Race detector: CLEAN (go test -race)
 
 ### PR-6: Delay-Aware Multipath Scheduler ✅
 
-**Commit**: (to be added)
+**Commit**: `613edae` - Module 2 PR-6: Delay-Aware Multipath Scheduler
 **Date**: 2026-01-26
 **Files**: 3 files (2 new, 1 modified), ~555 lines added
 **Tests**: 13 new tests, 195 total tests passing

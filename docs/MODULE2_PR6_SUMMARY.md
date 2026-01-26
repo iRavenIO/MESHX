@@ -1,7 +1,7 @@
 # MESHX Module 2 - PR-6: Delay-Aware Multipath Scheduler
 
 **Date**: 2026-01-26
-**Commit**: (to be updated)
+**Commit**: `613edae` - Module 2 PR-6: Delay-Aware Multipath Scheduler
 **Status**: COMPLETE
 **Lines Added**: ~550 (implementation + tests)
 **Tests**: 13 new tests, 195 total tests passing
