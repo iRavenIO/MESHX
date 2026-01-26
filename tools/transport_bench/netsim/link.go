@@ -18,14 +18,20 @@ type Link struct {
 	OneWayDelay  time.Duration
 	JitterPct    float64 // Jitter as percentage of base delay (0.0 = no jitter)
 	MaxQueueSize int
+	LossModel    LossModel // Loss model (nil = no loss)
 	rng          *DeterministicRNG
 
 	queue      *packetQueue
 	queueMu    sync.Mutex
 	stopCh     chan struct{}
 	deliveryCh chan []byte
-	droppedPkt uint64
-	sentPkt    uint64
+
+	// Statistics
+	sentPkt        uint64 // Packets successfully queued
+	droppedPkt     uint64 // Packets dropped (loss + queue full)
+	lossDroppedPkt uint64 // Packets dropped due to loss model
+	sentBytes      uint64 // Bytes sent
+	droppedBytes   uint64 // Bytes dropped
 }
 
 // NewLink creates a new network link with the given parameters.
@@ -35,11 +41,21 @@ func NewLink(name string, oneWayDelay time.Duration, jitterPct float64, maxQueue
 		OneWayDelay:  oneWayDelay,
 		JitterPct:    jitterPct,
 		MaxQueueSize: maxQueueSize,
+		LossModel:    &NoLoss{}, // Default: no loss
 		rng:          rng,
 		queue:        newPacketQueue(),
 		stopCh:       make(chan struct{}),
 		deliveryCh:   make(chan []byte, maxQueueSize),
 	}
+}
+
+// NewLinkWithLoss creates a new network link with a loss model.
+func NewLinkWithLoss(name string, oneWayDelay time.Duration, jitterPct float64, maxQueueSize int, lossModel LossModel, rng *DeterministicRNG) *Link {
+	link := NewLink(name, oneWayDelay, jitterPct, maxQueueSize, rng)
+	if lossModel != nil {
+		link.LossModel = lossModel
+	}
+	return link
 }
 
 // Start begins processing packets on this link.
@@ -57,9 +73,21 @@ func (l *Link) Send(data []byte) error {
 	l.queueMu.Lock()
 	defer l.queueMu.Unlock()
 
+	pktSize := len(data)
+	now := time.Now()
+
+	// Apply loss model first
+	if l.LossModel != nil && l.LossModel.ShouldDrop(now, pktSize, l.rng) {
+		l.droppedPkt++
+		l.lossDroppedPkt++
+		l.droppedBytes += uint64(pktSize)
+		return nil // Drop due to loss model
+	}
+
 	// Check queue capacity
 	if l.queue.Len() >= l.MaxQueueSize {
 		l.droppedPkt++
+		l.droppedBytes += uint64(pktSize)
 		return nil // Drop silently (tracked in stats)
 	}
 
@@ -71,7 +99,7 @@ func (l *Link) Send(data []byte) error {
 		delay = time.Duration(jitteredMs) * time.Millisecond
 	}
 
-	deliverAt := time.Now().Add(delay)
+	deliverAt := now.Add(delay)
 	pkt := &Packet{
 		Data:      data,
 		DeliverAt: deliverAt,
@@ -79,6 +107,7 @@ func (l *Link) Send(data []byte) error {
 
 	heap.Push(l.queue, pkt)
 	l.sentPkt++
+	l.sentBytes += uint64(pktSize)
 
 	return nil
 }
@@ -130,6 +159,28 @@ func (l *Link) Stats() (sent uint64, dropped uint64) {
 	l.queueMu.Lock()
 	defer l.queueMu.Unlock()
 	return l.sentPkt, l.droppedPkt
+}
+
+// DetailedStats returns detailed link statistics.
+type LinkStats struct {
+	SentPkt        uint64
+	DroppedPkt     uint64
+	LossDroppedPkt uint64
+	SentBytes      uint64
+	DroppedBytes   uint64
+}
+
+// GetDetailedStats returns detailed statistics.
+func (l *Link) GetDetailedStats() LinkStats {
+	l.queueMu.Lock()
+	defer l.queueMu.Unlock()
+	return LinkStats{
+		SentPkt:        l.sentPkt,
+		DroppedPkt:     l.droppedPkt,
+		LossDroppedPkt: l.lossDroppedPkt,
+		SentBytes:      l.sentBytes,
+		DroppedBytes:   l.droppedBytes,
+	}
 }
 
 // packetQueue is a min-heap of packets ordered by delivery time.

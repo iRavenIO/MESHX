@@ -385,3 +385,185 @@ func TestRunner_S0_Smoke(t *testing.T) {
 	t.Logf("S0 smoke test results: TTFB P95=%.2fms, Goodput=%.2f Mbps",
 		result.TTFB.P95, result.Goodput)
 }
+
+// TestScenarios_S2 tests that S2 scenario can be retrieved.
+func TestScenarios_S2(t *testing.T) {
+	config, err := GetScenario("S2", 456, 16, 30)
+	if err != nil {
+		t.Fatalf("GetScenario(S2) failed: %v", err)
+	}
+
+	if config.Name != "S2" {
+		t.Errorf("Expected scenario name S2, got %s", config.Name)
+	}
+
+	// Create topology to verify it's valid
+	topo, err := config.TopologyFunc(config.Seed)
+	if err != nil {
+		t.Fatalf("TopologyFunc failed: %v", err)
+	}
+	defer topo.NetSim().Stop()
+}
+
+// TestScenarios_S3 tests that S3 scenario can be retrieved.
+func TestScenarios_S3(t *testing.T) {
+	config, err := GetScenario("S3", 789, 32, 30)
+	if err != nil {
+		t.Fatalf("GetScenario(S3) failed: %v", err)
+	}
+
+	if config.Name != "S3" {
+		t.Errorf("Expected scenario name S3, got %s", config.Name)
+	}
+
+	// Create topology to verify it's valid
+	topo, err := config.TopologyFunc(config.Seed)
+	if err != nil {
+		t.Fatalf("TopologyFunc failed: %v", err)
+	}
+	defer topo.NetSim().Stop()
+}
+
+// TestRunner_S2_Smoke is a smoke test for S2 scenario (random loss).
+func TestRunner_S2_Smoke(t *testing.T) {
+	config, err := GetScenario("S2", 123, 1, 5) // 1 MB, 5 seconds
+	if err != nil {
+		t.Fatalf("GetScenario failed: %v", err)
+	}
+
+	runner := NewRunner(config, false)
+	result, err := runner.Run()
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	// Validate result
+	if err := result.Validate(); err != nil {
+		t.Errorf("Result validation failed: %v", err)
+	}
+
+	// Check expected properties for S2
+	if result.Scenario != "S2" {
+		t.Errorf("Expected scenario S2, got %s", result.Scenario)
+	}
+
+	if result.TTFB.P95 <= 0 {
+		t.Error("Expected positive TTFB P95")
+	}
+
+	if result.Goodput <= 0 {
+		t.Error("Expected positive goodput")
+	}
+
+	// S2 should not have retransmit storm
+	if result.StormDetected {
+		t.Error("S2 should not trigger storm detection")
+	}
+
+	t.Logf("S2 smoke test results: TTFB P95=%.2fms, Goodput=%.2f Mbps, Storm=%v",
+		result.TTFB.P95, result.Goodput, result.StormDetected)
+}
+
+// TestRunner_S3_Smoke is a smoke test for S3 scenario (burst loss).
+func TestRunner_S3_Smoke(t *testing.T) {
+	config, err := GetScenario("S3", 123, 2, 5) // 2 MB, 5 seconds
+	if err != nil {
+		t.Fatalf("GetScenario failed: %v", err)
+	}
+
+	runner := NewRunner(config, false)
+	result, err := runner.Run()
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	// Validate result
+	if err := result.Validate(); err != nil {
+		t.Errorf("Result validation failed: %v", err)
+	}
+
+	// Check expected properties for S3
+	if result.Scenario != "S3" {
+		t.Errorf("Expected scenario S3, got %s", result.Scenario)
+	}
+
+	if result.TTFB.P95 <= 0 {
+		t.Error("Expected positive TTFB P95")
+	}
+
+	if result.Goodput <= 0 {
+		t.Error("Expected positive goodput")
+	}
+
+	// S3 should not have retransmit storm
+	if result.StormDetected {
+		t.Error("S3 should not trigger storm detection")
+	}
+
+	t.Logf("S3 smoke test results: TTFB P95=%.2fms, Goodput=%.2f Mbps, Storm=%v",
+		result.TTFB.P95, result.Goodput, result.StormDetected)
+}
+
+// TestJSONSchema_NewFields tests that new fields are properly serialized.
+func TestJSONSchema_NewFields(t *testing.T) {
+	result := &BenchmarkResult{
+		Version:   1,
+		Scenario:  "S2",
+		Seed:      123,
+		DurationS: 30.0,
+		TTFB: PercentileMetrics{
+			P50: 45.0,
+			P95: 48.0,
+			P99: 50.0,
+		},
+		Goodput: 150.0,
+		Failover: PercentileMetrics{
+			P50: 0,
+			P95: 0,
+			P99: 0,
+		},
+		Reorder:       0.02,
+		Retransmit:    0.05,
+		RTOFires:      10,
+		DupAcks:       5,
+		StormDetected: false,
+		PathSwitches:  0,
+		PerPathBytes: map[string]uint64{
+			"relay1": 16777216,
+		},
+		Resources: ResourceMetrics{
+			GoroutinesPeak:  10,
+			HeapBytesPeak:   1024000,
+			AllocBytesTotal: 2048000,
+			AllocsTotal:     5000,
+		},
+	}
+
+	// Write to temp file
+	tmpFile := "/tmp/test_result_pr3.json"
+	defer os.Remove(tmpFile)
+
+	err := result.WriteJSON(tmpFile)
+	if err != nil {
+		t.Fatalf("WriteJSON failed: %v", err)
+	}
+
+	// Load back
+	loaded, err := LoadJSON(tmpFile)
+	if err != nil {
+		t.Fatalf("LoadJSON failed: %v", err)
+	}
+
+	// Verify new fields
+	if loaded.RTOFires != result.RTOFires {
+		t.Errorf("RTOFires mismatch: got %d, want %d", loaded.RTOFires, result.RTOFires)
+	}
+
+	if loaded.DupAcks != result.DupAcks {
+		t.Errorf("DupAcks mismatch: got %d, want %d", loaded.DupAcks, result.DupAcks)
+	}
+
+	if loaded.StormDetected != result.StormDetected {
+		t.Errorf("StormDetected mismatch: got %v, want %v", loaded.StormDetected, result.StormDetected)
+	}
+}

@@ -95,6 +95,11 @@ func (r *Runner) runFlow(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]
 		paths = []string{"relay1"}
 	} else if r.config.Name == "S1" {
 		paths = []string{"relay1", "relay2"} // Fast and slow paths
+	} else if r.config.Name == "S2" || r.config.Name == "S3" {
+		paths = []string{"relay1"} // S2/S3 use single path with loss
+	} else {
+		// Default to single path
+		paths = []string{"relay1"}
 	}
 
 	// Simulate chunk transmission
@@ -182,19 +187,25 @@ func (r *Runner) computeResult(
 		AllocsTotal:     endMem.Mallocs,
 	}
 
+	// Detect retransmit storm (simplified: check if retransmit ratio > 0.5)
+	stormDetected := snapshot.RetransmitRatio > 0.5
+
 	return &BenchmarkResult{
-		Version:      1,
-		Scenario:     r.config.Name,
-		Seed:         r.config.Seed,
-		DurationS:    duration.Seconds(),
-		TTFB:         ttfbMetrics,
-		Goodput:      goodputMbps,
-		Failover:     failoverMetrics,
-		Reorder:      snapshot.ReorderRatio,
-		Retransmit:   snapshot.RetransmitRatio,
-		PathSwitches: snapshot.PathSwitches,
-		PerPathBytes: perPathBytes,
-		Resources:    resources,
+		Version:       1,
+		Scenario:      r.config.Name,
+		Seed:          r.config.Seed,
+		DurationS:     duration.Seconds(),
+		TTFB:          ttfbMetrics,
+		Goodput:       goodputMbps,
+		Failover:      failoverMetrics,
+		Reorder:       snapshot.ReorderRatio,
+		Retransmit:    snapshot.RetransmitRatio,
+		RTOFires:      snapshot.RTOFires,
+		DupAcks:       0, // Not tracked yet
+		StormDetected: stormDetected,
+		PathSwitches:  snapshot.PathSwitches,
+		PerPathBytes:  perPathBytes,
+		Resources:     resources,
 	}
 }
 

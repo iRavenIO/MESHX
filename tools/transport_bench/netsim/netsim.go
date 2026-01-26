@@ -14,8 +14,9 @@ type LinkConfig struct {
 	From         NodeID
 	To           NodeID
 	OneWayDelay  time.Duration
-	JitterPct    float64 // 0.0 = no jitter
+	JitterPct    float64   // 0.0 = no jitter
 	MaxQueueSize int
+	LossModel    LossModel // nil = no loss
 }
 
 // NetSim provides a deterministic in-process network simulator.
@@ -55,13 +56,25 @@ func (ns *NetSim) AddLink(config LinkConfig) error {
 		maxQueueSize = 1000 // Default
 	}
 
-	link := NewLink(
-		linkKey,
-		config.OneWayDelay,
-		config.JitterPct,
-		maxQueueSize,
-		linkRNG,
-	)
+	var link *Link
+	if config.LossModel != nil {
+		link = NewLinkWithLoss(
+			linkKey,
+			config.OneWayDelay,
+			config.JitterPct,
+			maxQueueSize,
+			config.LossModel,
+			linkRNG,
+		)
+	} else {
+		link = NewLink(
+			linkKey,
+			config.OneWayDelay,
+			config.JitterPct,
+			maxQueueSize,
+			linkRNG,
+		)
+	}
 
 	link.Start()
 	ns.links[linkKey] = link
@@ -107,6 +120,19 @@ func (ns *NetSim) GetLinkStats(from, to NodeID) (sent uint64, dropped uint64, er
 
 	sent, dropped = link.Stats()
 	return sent, dropped, nil
+}
+
+// GetDetailedLinkStats returns detailed statistics for a link.
+func (ns *NetSim) GetDetailedLinkStats(from, to NodeID) (LinkStats, error) {
+	ns.mu.RLock()
+	link, exists := ns.links[linkKey(from, to)]
+	ns.mu.RUnlock()
+
+	if !exists {
+		return LinkStats{}, fmt.Errorf("no link from %s to %s", from, to)
+	}
+
+	return link.GetDetailedStats(), nil
 }
 
 // Stop halts all links.
@@ -179,6 +205,7 @@ func (t *Topology) AddParallelPaths(pathConfigs []PathConfig) error {
 				To:          pc.Nodes[i+1],
 				OneWayDelay: pc.OneWayDelay,
 				JitterPct:   pc.JitterPct,
+				LossModel:   pc.LossModel,
 			})
 			if err != nil {
 				return err
@@ -190,6 +217,7 @@ func (t *Topology) AddParallelPaths(pathConfigs []PathConfig) error {
 				To:          pc.Nodes[i],
 				OneWayDelay: pc.OneWayDelay,
 				JitterPct:   pc.JitterPct,
+				LossModel:   pc.LossModel,
 			})
 			if err != nil {
 				return err
@@ -209,4 +237,5 @@ type PathConfig struct {
 	Nodes       []NodeID
 	OneWayDelay time.Duration
 	JitterPct   float64
+	LossModel   LossModel // nil = no loss
 }

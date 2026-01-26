@@ -40,6 +40,26 @@ func GetScenario(name string, seed uint64, payloadMB, durationS int) (*ScenarioC
 			TopologyFunc: createS1Topology,
 		}, nil
 
+	case "S2":
+		return &ScenarioConfig{
+			Name:         "S2",
+			Description:  "Random loss: 3% packet loss, stable RTT",
+			Seed:         seed,
+			PayloadMB:    payloadMB,
+			DurationS:    durationS,
+			TopologyFunc: createS2Topology,
+		}, nil
+
+	case "S3":
+		return &ScenarioConfig{
+			Name:         "S3",
+			Description:  "Burst loss: 10% loss for 2s every 30s",
+			Seed:         seed,
+			PayloadMB:    payloadMB,
+			DurationS:    durationS,
+			TopologyFunc: createS3Topology,
+		}, nil
+
 	default:
 		return nil, fmt.Errorf("unknown scenario: %s", name)
 	}
@@ -90,7 +110,97 @@ func createS1Topology(seed uint64) (*netsim.Topology, error) {
 	return topo, nil
 }
 
+// createS2Topology creates the topology for S2 (random loss).
+// Topology: Client -> Relay1 -> Exit
+// Each hop: 10ms one-way delay
+// Loss: 3% random loss on each link
+func createS2Topology(seed uint64) (*netsim.Topology, error) {
+	topo := netsim.NewTopology(seed)
+
+	// Create loss model (3% random loss)
+	lossModel := netsim.NewRandomLoss(0.03)
+
+	// Create path with loss
+	nodes := []netsim.NodeID{"client", "relay1", "exit"}
+	for i := 0; i < len(nodes)-1; i++ {
+		// Forward link with loss
+		err := topo.NetSim().AddLink(netsim.LinkConfig{
+			From:        nodes[i],
+			To:          nodes[i+1],
+			OneWayDelay: 10 * time.Millisecond,
+			JitterPct:   0.0,
+			LossModel:   lossModel,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add forward link: %w", err)
+		}
+
+		// Reverse link with loss
+		err = topo.NetSim().AddLink(netsim.LinkConfig{
+			From:        nodes[i+1],
+			To:          nodes[i],
+			OneWayDelay: 10 * time.Millisecond,
+			JitterPct:   0.0,
+			LossModel:   lossModel,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add reverse link: %w", err)
+		}
+	}
+
+	return topo, nil
+}
+
+// createS3Topology creates the topology for S3 (burst loss).
+// Topology: Client -> Relay1 -> Exit
+// Each hop: 10ms one-way delay
+// Loss: 10% loss for 2s every 30s (burst pattern)
+func createS3Topology(seed uint64) (*netsim.Topology, error) {
+	topo := netsim.NewTopology(seed)
+
+	// Create burst loss model
+	// Period: 30s, Burst duration: 2s, Burst drop: 10%, Base drop: 0%
+	startTime := time.Now()
+	lossModel := netsim.NewBurstLoss(
+		30*time.Second,  // period
+		2*time.Second,   // burst duration
+		0.10,            // burst drop probability
+		0.0,             // base drop probability
+		startTime,
+	)
+
+	// Create path with burst loss
+	nodes := []netsim.NodeID{"client", "relay1", "exit"}
+	for i := 0; i < len(nodes)-1; i++ {
+		// Forward link with burst loss
+		err := topo.NetSim().AddLink(netsim.LinkConfig{
+			From:        nodes[i],
+			To:          nodes[i+1],
+			OneWayDelay: 10 * time.Millisecond,
+			JitterPct:   0.0,
+			LossModel:   lossModel,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add forward link: %w", err)
+		}
+
+		// Reverse link with burst loss
+		err = topo.NetSim().AddLink(netsim.LinkConfig{
+			From:        nodes[i+1],
+			To:          nodes[i],
+			OneWayDelay: 10 * time.Millisecond,
+			JitterPct:   0.0,
+			LossModel:   lossModel,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add reverse link: %w", err)
+		}
+	}
+
+	return topo, nil
+}
+
 // AvailableScenarios returns a list of all available scenario names.
 func AvailableScenarios() []string {
-	return []string{"S0", "S1"}
+	return []string{"S0", "S1", "S2", "S3"}
 }

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "scenario": "S3",
+  "seed": 123,
+  "duration_s": 0.310932708,
+  "ttfb_ms": {
+    "p50": 50,
+    "p95": 50,
+    "p99": 50
+  },
+  "goodput_mbps": 863.326668414104,
+  "failover_disruption_ms": {
+    "p50": 0,
+    "p95": 0,
+    "p99": 0
+  },
+  "reorder_ratio": 0,
+  "retransmit_ratio": 0,
+  "rto_fires_total": 0,
+  "storm_detected": false,
+  "path_switches": 0,
+  "per_path_bytes_sent": {
+    "relay1": 33554432
+  },
+  "resources": {
+    "goroutines_peak": 5,
+    "heap_bytes_peak": 293320,
+    "alloc_bytes_total": 293320,
+    "allocs_total": 529
+  }
+}
