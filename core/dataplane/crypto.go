@@ -13,6 +13,7 @@ import (
 )
 
 // ChunkCrypto handles E2E chunk encryption/decryption using ChaCha20-Poly1305 AEAD
+// Uses standard ChaCha20-Poly1305 with 12-byte nonces (RFC 8439)
 type ChunkCrypto struct {
 	flowID     FlowID
 	direction  Direction
@@ -32,7 +33,8 @@ func NewChunkCrypto(flowID FlowID, direction Direction, chainKey [32]byte) (*Chu
 		return nil, fmt.Errorf("derive encryption key: %w", err)
 	}
 
-	aead, err := chacha20poly1305.NewX(encKey[:])
+	// Use standard ChaCha20-Poly1305 (12-byte nonces, RFC 8439)
+	aead, err := chacha20poly1305.New(encKey[:])
 	if err != nil {
 		return nil, fmt.Errorf("create AEAD: %w", err)
 	}
@@ -46,24 +48,42 @@ func NewChunkCrypto(flowID FlowID, direction Direction, chainKey [32]byte) (*Chu
 	}, nil
 }
 
-// constructNonce builds a deterministic nonce from flowID + seq + direction
-// Nonce format: flowID[0:8] || seq(8 bytes) || direction(1 byte) || padding(7 bytes)
-// This ensures uniqueness: same (flowID, seq, direction) never reused
-func (cc *ChunkCrypto) constructNonce(seq uint64) []byte {
-	nonce := make([]byte, chacha20poly1305.NonceSizeX) // 24 bytes for XChaCha20
+// constructNonce builds a deterministic 12-byte nonce from (flowID, seq, direction)
+// Derivation: nonce12 = SHA256(flowID || seq || direction)[0:12]
+// This ensures:
+//   - Determinism: same inputs always produce the same nonce
+//   - Uniqueness: different seq => different nonce (for fixed flowID/direction)
+//   - Direction separation: uplink/downlink use different nonces
+// Nonce size: 12 bytes (required by ChaCha20-Poly1305, RFC 8439)
+func (cc *ChunkCrypto) constructNonce(seq uint64) [12]byte {
+	// Build input: flowID(16) || seq(8) || direction(1)
+	input := make([]byte, 16+8+1)
+	copy(input[0:16], cc.flowID[:])
+	binary.BigEndian.PutUint64(input[16:24], seq)
+	input[24] = byte(cc.direction)
 
-	// FlowID prefix (first 8 bytes)
-	copy(nonce[0:8], cc.flowID[:8])
-
-	// Sequence number (8 bytes)
-	binary.BigEndian.PutUint64(nonce[8:16], seq)
-
-	// Direction (1 byte)
-	nonce[16] = byte(cc.direction)
-
-	// Remaining 7 bytes are zero (padding)
+	// Hash and truncate to 12 bytes
+	hash := sha256.Sum256(input)
+	var nonce [12]byte
+	copy(nonce[:], hash[0:12])
 
 	return nonce
+}
+
+// constructAD builds authenticated associated data from immutable fields
+// AD includes: flowID || seq || direction || payload_len
+// This binds the ciphertext to specific context, preventing:
+//   - Ciphertext reuse across flows
+//   - Seq number manipulation
+//   - Direction confusion
+//   - Length manipulation
+func (cc *ChunkCrypto) constructAD(seq uint64, payloadLen int) []byte {
+	ad := make([]byte, 16+8+1+4)
+	copy(ad[0:16], cc.flowID[:])
+	binary.BigEndian.PutUint64(ad[16:24], seq)
+	ad[24] = byte(cc.direction)
+	binary.BigEndian.PutUint32(ad[25:29], uint32(payloadLen))
+	return ad
 }
 
 // Encrypt encrypts a chunk payload with AEAD
@@ -79,8 +99,11 @@ func (cc *ChunkCrypto) Encrypt(seq uint64, payload []byte, additionalData []byte
 
 	nonce := cc.constructNonce(seq)
 
+	// Construct AD from immutable fields (ignore provided AD if any)
+	ad := cc.constructAD(seq, len(payload))
+
 	// AEAD encrypt (appends auth tag automatically)
-	ciphertext := cc.aead.Seal(nil, nonce, payload, additionalData)
+	ciphertext := cc.aead.Seal(nil, nonce[:], payload, ad)
 
 	return ciphertext, nil
 }
@@ -94,8 +117,14 @@ func (cc *ChunkCrypto) Decrypt(seq uint64, ciphertext []byte, additionalData []b
 
 	nonce := cc.constructNonce(seq)
 
+	// Compute expected payload length from ciphertext
+	payloadLen := len(ciphertext) - cc.aead.Overhead()
+
+	// Construct AD from immutable fields (ignore provided AD if any)
+	ad := cc.constructAD(seq, payloadLen)
+
 	// AEAD decrypt (verifies auth tag automatically)
-	plaintext, err := cc.aead.Open(nil, nonce, ciphertext, additionalData)
+	plaintext, err := cc.aead.Open(nil, nonce[:], ciphertext, ad)
 	if err != nil {
 		return nil, fmt.Errorf("authentication failed: %w", err)
 	}
@@ -111,7 +140,7 @@ const (
 )
 
 // HopCrypto handles per-hop header encryption for relay forwarding
-// This is a simplified version - full implementation would derive per-hop keys
+// Uses standard ChaCha20-Poly1305 with random 12-byte nonces
 type HopCrypto struct {
 	hopKey [32]byte
 	aead   cipher.AEAD
@@ -119,7 +148,8 @@ type HopCrypto struct {
 
 // NewHopCrypto creates a new hop crypto instance
 func NewHopCrypto(hopKey [32]byte) (*HopCrypto, error) {
-	aead, err := chacha20poly1305.NewX(hopKey[:])
+	// Use standard ChaCha20-Poly1305 (12-byte nonces)
+	aead, err := chacha20poly1305.New(hopKey[:])
 	if err != nil {
 		return nil, fmt.Errorf("create AEAD: %w", err)
 	}
@@ -132,13 +162,13 @@ func NewHopCrypto(hopKey [32]byte) (*HopCrypto, error) {
 
 // EncryptHopHeader encrypts a hop header for relay forwarding
 func (hc *HopCrypto) EncryptHopHeader(header []byte) ([]byte, error) {
-	// Generate random nonce for hop header (not deterministic, fine for relay layer)
-	nonce := make([]byte, chacha20poly1305.NonceSizeX)
+	// Generate random 12-byte nonce for hop header
+	nonce := make([]byte, chacha20poly1305.NonceSize)
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("generate nonce: %w", err)
 	}
 
-	// Encrypt header
+	// Encrypt header (nonce prepended to ciphertext)
 	ciphertext := hc.aead.Seal(nonce, nonce, header, nil)
 
 	return ciphertext, nil
@@ -146,13 +176,14 @@ func (hc *HopCrypto) EncryptHopHeader(header []byte) ([]byte, error) {
 
 // DecryptHopHeader decrypts a hop header at relay
 func (hc *HopCrypto) DecryptHopHeader(ciphertext []byte) ([]byte, error) {
-	if len(ciphertext) < chacha20poly1305.NonceSizeX+hc.aead.Overhead() {
+	nonceSize := chacha20poly1305.NonceSize
+	if len(ciphertext) < nonceSize+hc.aead.Overhead() {
 		return nil, fmt.Errorf("ciphertext too short")
 	}
 
 	// Extract nonce (prepended)
-	nonce := ciphertext[:chacha20poly1305.NonceSizeX]
-	encrypted := ciphertext[chacha20poly1305.NonceSizeX:]
+	nonce := ciphertext[:nonceSize]
+	encrypted := ciphertext[nonceSize:]
 
 	// Decrypt
 	plaintext, err := hc.aead.Open(nil, nonce, encrypted, nil)

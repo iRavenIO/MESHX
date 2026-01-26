@@ -284,6 +284,53 @@ func TestE2E_ReplayAttack(t *testing.T) {
 	t.Log("✓ Replay protection verified")
 }
 
+// PR-4.1: TestE2E_ReplayViaWindow tests that duplicate chunks are rejected via replay window
+func TestE2E_ReplayViaWindow(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	cfg := DefaultReceiverConfig()
+	cfg.ReplayWindowSize = 64
+
+	receiver := NewFlowReceiver(flowID, DirectionUplink, 0, cfg)
+
+	testPayload1 := []byte("First chunk")
+	testPayload2 := []byte("Second chunk")
+
+	// Send seq=5 (should be accepted)
+	delivered, _, err := receiver.OnChunk(5, testPayload1, false, false)
+	if err != nil {
+		t.Fatalf("OnChunk seq=5 first time: %v", err)
+	}
+	if len(delivered) != 0 {
+		// Out of order, won't be delivered yet
+		t.Logf("Delivered %d chunks (expected 0 for out-of-order)", len(delivered))
+	}
+
+	// Send seq=5 again (replay, should be rejected)
+	delivered, _, err = receiver.OnChunk(5, testPayload1, false, false)
+	if err != ErrDuplicate {
+		t.Fatalf("Expected ErrDuplicate for seq=5 replay, got %v", err)
+	}
+	if delivered != nil {
+		t.Error("Replay should not deliver chunks")
+	}
+
+	// Send seq=10 (should be accepted)
+	delivered, _, err = receiver.OnChunk(10, testPayload2, false, false)
+	if err != nil {
+		t.Fatalf("OnChunk seq=10: %v", err)
+	}
+
+	// Send seq=10 again (replay, should be rejected)
+	delivered, _, err = receiver.OnChunk(10, testPayload2, false, false)
+	if err != ErrDuplicate {
+		t.Fatalf("Expected ErrDuplicate for seq=10 replay, got %v", err)
+	}
+
+	t.Log("✓ Replay detection via window verified (ErrDuplicate returned)")
+}
+
 // TestE2E_TamperDetection tests that tampered chunks are rejected
 func TestE2E_TamperDetection(t *testing.T) {
 	var flowID FlowID

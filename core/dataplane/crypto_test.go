@@ -302,6 +302,199 @@ func TestDeriveFlowKeys(t *testing.T) {
 	}
 }
 
+// PR-4.1: Nonce correctness tests
+
+func TestChunkCrypto_NonceLength(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var chainKey [32]byte
+	rand.Read(chainKey[:])
+
+	crypto, err := NewChunkCrypto(flowID, DirectionUplink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto: %v", err)
+	}
+
+	// Nonce must be exactly 12 bytes (ChaCha20-Poly1305 requirement)
+	nonce := crypto.constructNonce(42)
+	if len(nonce) != 12 {
+		t.Errorf("Nonce length: got %d, want 12", len(nonce))
+	}
+}
+
+func TestChunkCrypto_NonceDeterminism12Bytes(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var chainKey [32]byte
+	rand.Read(chainKey[:])
+
+	crypto, err := NewChunkCrypto(flowID, DirectionUplink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto: %v", err)
+	}
+
+	seq := uint64(123)
+
+	// Construct nonce twice with same parameters
+	nonce1 := crypto.constructNonce(seq)
+	nonce2 := crypto.constructNonce(seq)
+
+	// Must be identical (deterministic)
+	if !bytes.Equal(nonce1[:], nonce2[:]) {
+		t.Error("Nonces differ with same seq (should be deterministic)")
+	}
+
+	// Must be exactly 12 bytes
+	if len(nonce1) != 12 {
+		t.Errorf("Nonce length: got %d, want 12", len(nonce1))
+	}
+}
+
+func TestChunkCrypto_NonceUniquenessAcrossSeq(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var chainKey [32]byte
+	rand.Read(chainKey[:])
+
+	crypto, err := NewChunkCrypto(flowID, DirectionUplink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto: %v", err)
+	}
+
+	// Generate nonces for different seq numbers
+	nonces := make(map[string]bool)
+	for seq := uint64(0); seq < 100; seq++ {
+		nonce := crypto.constructNonce(seq)
+		nonceStr := string(nonce[:])
+
+		if nonces[nonceStr] {
+			t.Errorf("Duplicate nonce for seq=%d", seq)
+		}
+		nonces[nonceStr] = true
+	}
+}
+
+func TestChunkCrypto_NonceDirectionSeparation(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var chainKey [32]byte
+	rand.Read(chainKey[:])
+
+	cryptoUp, err := NewChunkCrypto(flowID, DirectionUplink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto uplink: %v", err)
+	}
+
+	cryptoDown, err := NewChunkCrypto(flowID, DirectionDownlink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto downlink: %v", err)
+	}
+
+	seq := uint64(42)
+
+	// Same flowID and seq, different direction
+	nonceUp := cryptoUp.constructNonce(seq)
+	nonceDown := cryptoDown.constructNonce(seq)
+
+	// Nonces must differ (direction separation)
+	if bytes.Equal(nonceUp[:], nonceDown[:]) {
+		t.Error("Uplink and downlink nonces are identical (should differ)")
+	}
+}
+
+// PR-4.1: Associated data tampering tests
+
+func TestChunkCrypto_AssociatedDataTamperDetection(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var chainKey [32]byte
+	rand.Read(chainKey[:])
+
+	crypto, err := NewChunkCrypto(flowID, DirectionUplink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto: %v", err)
+	}
+
+	testPayload := []byte("test payload for AD tamper")
+	seq := uint64(100)
+
+	// Encrypt with correct AD
+	ciphertext, err := crypto.Encrypt(seq, testPayload, nil)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+
+	// Try to decrypt with correct seq (should succeed)
+	_, err = crypto.Decrypt(seq, ciphertext, nil)
+	if err != nil {
+		t.Fatalf("Decrypt with correct seq: %v", err)
+	}
+
+	// Try to decrypt with wrong seq (AD mismatch, should fail)
+	_, err = crypto.Decrypt(seq+1, ciphertext, nil)
+	if err == nil {
+		t.Error("Expected decryption to fail with wrong seq (AD mismatch)")
+	}
+
+	// Try with different direction (AD mismatch, should fail)
+	cryptoDown, err := NewChunkCrypto(flowID, DirectionDownlink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto downlink: %v", err)
+	}
+
+	_, err = cryptoDown.Decrypt(seq, ciphertext, nil)
+	if err == nil {
+		t.Error("Expected decryption to fail with wrong direction (AD mismatch)")
+	}
+}
+
+func TestChunkCrypto_CiphertextTamperDetection(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var chainKey [32]byte
+	rand.Read(chainKey[:])
+
+	crypto, err := NewChunkCrypto(flowID, DirectionUplink, chainKey)
+	if err != nil {
+		t.Fatalf("NewChunkCrypto: %v", err)
+	}
+
+	testPayload := []byte("test payload for ciphertext tamper")
+	seq := uint64(50)
+
+	ciphertext, err := crypto.Encrypt(seq, testPayload, nil)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+
+	// Tamper with ciphertext body
+	tamperedCiphertext := make([]byte, len(ciphertext))
+	copy(tamperedCiphertext, ciphertext)
+	tamperedCiphertext[len(tamperedCiphertext)/2] ^= 0xFF
+
+	// Decryption must fail (AEAD auth tag verification)
+	_, err = crypto.Decrypt(seq, tamperedCiphertext, nil)
+	if err == nil {
+		t.Error("Expected decryption to fail with tampered ciphertext")
+	}
+
+	// Tamper with auth tag
+	tamperedTag := make([]byte, len(ciphertext))
+	copy(tamperedTag, ciphertext)
+	tamperedTag[len(tamperedTag)-1] ^= 0x01
+
+	_, err = crypto.Decrypt(seq, tamperedTag, nil)
+	if err == nil {
+		t.Error("Expected decryption to fail with tampered auth tag")
+	}
+}
+
 func BenchmarkChunkCrypto_Encrypt(b *testing.B) {
 	var flowID FlowID
 	rand.Read(flowID[:])
