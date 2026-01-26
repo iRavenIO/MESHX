@@ -33,6 +33,9 @@ type Flow struct {
 	// Receiver state (if Exit or Client receiving)
 	Receiver *ReceiverState
 
+	// Lifecycle management (PR-9)
+	Lifecycle *FlowLifecycleManager
+
 	// Metrics (for Module 2.1 transport invariants)
 	Metrics *FlowMetrics
 
@@ -87,6 +90,9 @@ type SenderState struct {
 
 	// Flow control
 	SendWindow uint32 // Receiver window size (in chunks)
+
+	// Backpressure management (PR-9)
+	Backpressure *BackpressureManager
 
 	mu sync.Mutex
 }
@@ -240,6 +246,7 @@ func NewFlow(flowID FlowID, exitNodeID NodeID, mode proto.FlowMode) *Flow {
 		ExitNodeID:   exitNodeID,
 		Mode:         mode,
 		State:        FlowStateHandshake,
+		Lifecycle:    NewFlowLifecycleManager(),
 		CreatedAt:    time.Now(),
 		LastActiveAt: time.Now(),
 	}

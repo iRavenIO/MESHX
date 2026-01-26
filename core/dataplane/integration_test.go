@@ -453,3 +453,234 @@ func TestE2E_WrongKeyRejection(t *testing.T) {
 
 	t.Log("✓ Wrong key rejection verified")
 }
+
+// ===========================
+// PR-9 Integration Tests
+// ===========================
+
+// TestE2E_FlowLifecycleTransitions tests flow lifecycle state transitions
+func TestE2E_FlowLifecycleTransitions(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var exitNodeID NodeID
+	rand.Read(exitNodeID[:])
+
+	flow := NewFlow(flowID, exitNodeID, proto.FlowMode_FLOW_MODE_OST)
+
+	// Initially in establishing state
+	if flow.Lifecycle.GetState() != FlowLifecycleEstablishing {
+		t.Errorf("Expected FlowLifecycleEstablishing, got %s", flow.Lifecycle.GetState())
+	}
+
+	// Transition to active
+	err := flow.Lifecycle.Establish()
+	if err != nil {
+		t.Fatalf("Establish: %v", err)
+	}
+
+	if flow.Lifecycle.GetState() != FlowLifecycleActive {
+		t.Errorf("Expected FlowLifecycleActive, got %s", flow.Lifecycle.GetState())
+	}
+
+	// Transition to draining
+	err = flow.Lifecycle.BeginDrain()
+	if err != nil {
+		t.Fatalf("BeginDrain: %v", err)
+	}
+
+	if flow.Lifecycle.GetState() != FlowLifecycleDraining {
+		t.Errorf("Expected FlowLifecycleDraining, got %s", flow.Lifecycle.GetState())
+	}
+
+	// Transition to closed
+	err = flow.Lifecycle.Close()
+	if err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if flow.Lifecycle.GetState() != FlowLifecycleClosed {
+		t.Errorf("Expected FlowLifecycleClosed, got %s", flow.Lifecycle.GetState())
+	}
+
+	if !flow.Lifecycle.IsTerminal() {
+		t.Error("Expected flow to be in terminal state")
+	}
+
+	t.Log("✓ Flow lifecycle transitions verified")
+}
+
+// TestE2E_FlowLifecycleAbort tests abort from any state
+func TestE2E_FlowLifecycleAbort(t *testing.T) {
+	var flowID FlowID
+	rand.Read(flowID[:])
+
+	var exitNodeID NodeID
+	rand.Read(exitNodeID[:])
+
+	// Test abort from establishing
+	flow1 := NewFlow(flowID, exitNodeID, proto.FlowMode_FLOW_MODE_OST)
+	flow1.Lifecycle.Abort("test abort from establishing")
+
+	if flow1.Lifecycle.GetState() != FlowLifecycleAborted {
+		t.Error("Expected FlowLifecycleAborted from establishing")
+	}
+
+	// Test abort from active
+	flow2 := NewFlow(flowID, exitNodeID, proto.FlowMode_FLOW_MODE_OST)
+	flow2.Lifecycle.Establish()
+	flow2.Lifecycle.Abort("test abort from active")
+
+	if flow2.Lifecycle.GetState() != FlowLifecycleAborted {
+		t.Error("Expected FlowLifecycleAborted from active")
+	}
+
+	// Test abort from draining
+	flow3 := NewFlow(flowID, exitNodeID, proto.FlowMode_FLOW_MODE_OST)
+	flow3.Lifecycle.Establish()
+	flow3.Lifecycle.BeginDrain()
+	flow3.Lifecycle.Abort("test abort from draining")
+
+	if flow3.Lifecycle.GetState() != FlowLifecycleAborted {
+		t.Error("Expected FlowLifecycleAborted from draining")
+	}
+
+	t.Log("✓ Flow lifecycle abort verified")
+}
+
+// TestE2E_BackpressureWindowClamping tests sender respects receiver window
+func TestE2E_BackpressureWindowClamping(t *testing.T) {
+	bpm := NewBackpressureManager(100) // Initial window: 100 chunks
+
+	// Test clamping below window
+	clamped := bpm.ClampInflight(50)
+	if clamped != 50 {
+		t.Errorf("Expected 50, got %d (should not clamp below window)", clamped)
+	}
+
+	// Test clamping above window
+	clamped = bpm.ClampInflight(150)
+	if clamped != 100 {
+		t.Errorf("Expected 100, got %d (should clamp to window)", clamped)
+	}
+
+	// Update window and test again
+	bpm.UpdateAdvertisedWindow(200)
+	clamped = bpm.ClampInflight(150)
+	if clamped != 150 {
+		t.Errorf("Expected 150 after window increase, got %d", clamped)
+	}
+
+	t.Log("✓ Backpressure window clamping verified")
+}
+
+// TestE2E_BackpressurePacingRateReduction tests pacing rate reduction under pressure
+func TestE2E_BackpressurePacingRateReduction(t *testing.T) {
+	bpm := NewBackpressureManager(100)
+
+	basePacingRate := 1000000.0 // 1 Mbps
+
+	// No backoff initially
+	rate := bpm.ComputePacingRateWithBackoff(basePacingRate)
+	if rate != basePacingRate {
+		t.Errorf("Expected %f, got %f (no backoff initially)", basePacingRate, rate)
+	}
+
+	// Activate backoff with high pressure
+	bpm.UpdateBufferPressure(85.0)
+
+	if !bpm.ShouldBackoff() {
+		t.Error("Expected backoff to be active at 85% pressure")
+	}
+
+	// Pacing rate should be reduced by 50%
+	rate = bpm.ComputePacingRateWithBackoff(basePacingRate)
+	expectedRate := basePacingRate * 0.5
+	if rate != expectedRate {
+		t.Errorf("Expected %f (50%% reduction), got %f", expectedRate, rate)
+	}
+
+	t.Log("✓ Backpressure pacing rate reduction verified")
+}
+
+// TestE2E_RelayQueueCongestion tests relay queue watermark congestion detection
+func TestE2E_RelayQueueCongestion(t *testing.T) {
+	rqw := NewRelayQueueWatermark(1000)
+
+	// Initially not congested
+	if rqw.IsCongested() {
+		t.Error("Expected not congested initially")
+	}
+
+	// Update to below high watermark (700/1000 = 70%)
+	congested := rqw.UpdateQueueSize(700)
+	if congested {
+		t.Error("Expected not congested at 70%")
+	}
+
+	// Update to above high watermark (850/1000 = 85%)
+	congested = rqw.UpdateQueueSize(850)
+	if !congested {
+		t.Error("Expected congestion detected at 85%")
+	}
+
+	if !rqw.IsCongested() {
+		t.Error("Expected congested state to be active")
+	}
+
+	// Hysteresis: reduce to mid-range (600) - still congested
+	rqw.UpdateQueueSize(600)
+	if !rqw.IsCongested() {
+		t.Error("Expected congested due to hysteresis at 60%")
+	}
+
+	// Reduce below low watermark (400) - no longer congested
+	rqw.UpdateQueueSize(400)
+	if rqw.IsCongested() {
+		t.Error("Expected not congested below low watermark")
+	}
+
+	t.Log("✓ Relay queue congestion detection verified")
+}
+
+// TestE2E_RelayQueueUtilization tests queue utilization calculation
+func TestE2E_RelayQueueUtilization(t *testing.T) {
+	var relayNodeID NodeID
+	rand.Read(relayNodeID[:])
+
+	var hopKey [32]byte
+	rand.Read(hopKey[:])
+
+	relay, err := NewRelayForwarder(relayNodeID, hopKey, 100)
+	if err != nil {
+		t.Fatalf("NewRelayForwarder: %v", err)
+	}
+
+	// Simulate getting a flow
+	flowKey := "test-flow-123"
+	flow, err := relay.getOrCreateFlow(flowKey)
+	if err != nil {
+		t.Fatalf("getOrCreateFlow: %v", err)
+	}
+
+	// Update queue size and check utilization
+	flow.UpdateQueueSize(0)
+	util := flow.GetQueueUtilization()
+	if util != 0.0 {
+		t.Errorf("Expected 0%% utilization, got %f%%", util)
+	}
+
+	flow.UpdateQueueSize(500)
+	util = flow.GetQueueUtilization()
+	if util != 50.0 {
+		t.Errorf("Expected 50%% utilization, got %f%%", util)
+	}
+
+	flow.UpdateQueueSize(1000)
+	util = flow.GetQueueUtilization()
+	if util != 100.0 {
+		t.Errorf("Expected 100%% utilization, got %f%%", util)
+	}
+
+	t.Log("✓ Relay queue utilization calculation verified")
+}

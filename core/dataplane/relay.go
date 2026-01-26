@@ -46,6 +46,10 @@ type RelayFlow struct {
 	refillRate   float64 // tokens per second
 	lastRefill   time.Time
 
+	// Queue watermark (PR-9)
+	QueueWatermark *RelayQueueWatermark
+	QueueSize      uint32 // Current queue size
+
 	mu sync.Mutex
 }
 
@@ -169,13 +173,15 @@ func (rf *RelayForwarder) getOrCreateFlow(flowKey string) (*RelayFlow, error) {
 	copy(localFlowID[:], flowKey)
 
 	newFlow := &RelayFlow{
-		LocalFlowID: localFlowID,
-		CreatedAt:   time.Now(),
-		LastSeenAt:  time.Now(),
-		tokens:      100.0, // Initial token bucket
-		maxTokens:   100.0,
-		refillRate:  10.0, // 10 tokens/sec
-		lastRefill:  time.Now(),
+		LocalFlowID:    localFlowID,
+		CreatedAt:      time.Now(),
+		LastSeenAt:     time.Now(),
+		tokens:         100.0, // Initial token bucket
+		maxTokens:      100.0,
+		refillRate:     10.0, // 10 tokens/sec
+		lastRefill:     time.Now(),
+		QueueWatermark: NewRelayQueueWatermark(1000), // 1000 chunk capacity
+		QueueSize:      0,
 	}
 
 	rf.activeFlows[flowKey] = newFlow
@@ -252,6 +258,40 @@ type RelayStats struct {
 	ChunksDrop      uint64
 	ChunksOversized uint64
 	ChunksTampered  uint64
+}
+
+// UpdateQueueSize updates the relay queue size and checks for congestion
+func (rf *RelayFlow) UpdateQueueSize(size uint32) bool {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	rf.QueueSize = size
+	if rf.QueueWatermark != nil {
+		return rf.QueueWatermark.UpdateQueueSize(size)
+	}
+	return false
+}
+
+// IsCongested returns true if the relay queue is congested
+func (rf *RelayFlow) IsCongested() bool {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	if rf.QueueWatermark != nil {
+		return rf.QueueWatermark.IsCongested()
+	}
+	return false
+}
+
+// GetQueueUtilization returns queue utilization percentage
+func (rf *RelayFlow) GetQueueUtilization() float64 {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	if rf.QueueWatermark != nil {
+		return rf.QueueWatermark.GetUtilization()
+	}
+	return 0.0
 }
 
 // min returns the minimum of two float64 values
