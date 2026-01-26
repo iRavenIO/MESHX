@@ -21,156 +21,88 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// PresenceState enum
-type PresenceState int32
+// LossBucket represents coarse packet loss ranges
+type LossBucket int32
 
 const (
-	PresenceState_PRESENCE_STATE_UNSPECIFIED   PresenceState = 0
-	PresenceState_PRESENCE_STATE_RECENTLY_SEEN PresenceState = 1 // Seen in window, not connected
-	PresenceState_PRESENCE_STATE_CONNECTED     PresenceState = 2 // Active session
+	LossBucket_LOSS_BUCKET_UNKNOWN LossBucket = 0
+	LossBucket_LOSS_BUCKET_0_1     LossBucket = 1 // 0-1%
+	LossBucket_LOSS_BUCKET_1_5     LossBucket = 2 // 1-5%
+	LossBucket_LOSS_BUCKET_GT_5    LossBucket = 3 // >5%
 )
 
-// Enum value maps for PresenceState.
+// Enum value maps for LossBucket.
 var (
-	PresenceState_name = map[int32]string{
-		0: "PRESENCE_STATE_UNSPECIFIED",
-		1: "PRESENCE_STATE_RECENTLY_SEEN",
-		2: "PRESENCE_STATE_CONNECTED",
+	LossBucket_name = map[int32]string{
+		0: "LOSS_BUCKET_UNKNOWN",
+		1: "LOSS_BUCKET_0_1",
+		2: "LOSS_BUCKET_1_5",
+		3: "LOSS_BUCKET_GT_5",
 	}
-	PresenceState_value = map[string]int32{
-		"PRESENCE_STATE_UNSPECIFIED":   0,
-		"PRESENCE_STATE_RECENTLY_SEEN": 1,
-		"PRESENCE_STATE_CONNECTED":     2,
+	LossBucket_value = map[string]int32{
+		"LOSS_BUCKET_UNKNOWN": 0,
+		"LOSS_BUCKET_0_1":     1,
+		"LOSS_BUCKET_1_5":     2,
+		"LOSS_BUCKET_GT_5":    3,
 	}
 )
 
-func (x PresenceState) Enum() *PresenceState {
-	p := new(PresenceState)
+func (x LossBucket) Enum() *LossBucket {
+	p := new(LossBucket)
 	*p = x
 	return p
 }
 
-func (x PresenceState) String() string {
+func (x LossBucket) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (PresenceState) Descriptor() protoreflect.EnumDescriptor {
+func (LossBucket) Descriptor() protoreflect.EnumDescriptor {
 	return file_core_proto_observability_proto_enumTypes[0].Descriptor()
 }
 
-func (PresenceState) Type() protoreflect.EnumType {
+func (LossBucket) Type() protoreflect.EnumType {
 	return &file_core_proto_observability_proto_enumTypes[0]
 }
 
-func (x PresenceState) Number() protoreflect.EnumNumber {
+func (x LossBucket) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use PresenceState.Descriptor instead.
-func (PresenceState) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use LossBucket.Descriptor instead.
+func (LossBucket) EnumDescriptor() ([]byte, []int) {
 	return file_core_proto_observability_proto_rawDescGZIP(), []int{0}
 }
 
-// GetPresenceReportRequest polls Exit for presence data
-type GetPresenceReportRequest struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Proto          uint32                 `protobuf:"varint,1,opt,name=proto,proto3" json:"proto,omitempty"`                                        // Protocol version (0x0003)
-	WindowSeconds  int64                  `protobuf:"varint,2,opt,name=window_seconds,json=windowSeconds,proto3" json:"window_seconds,omitempty"`   // Requested window (default 600 = 10min)
-	Timestamp      int64                  `protobuf:"varint,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`                                // Request timestamp (replay protection)
-	AdminNonce     []byte                 `protobuf:"bytes,4,opt,name=admin_nonce,json=adminNonce,proto3" json:"admin_nonce,omitempty"`             // Random nonce (16 bytes)
-	AdminSignature []byte                 `protobuf:"bytes,5,opt,name=admin_signature,json=adminSignature,proto3" json:"admin_signature,omitempty"` // Admin signature (optional mTLS)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *GetPresenceReportRequest) Reset() {
-	*x = GetPresenceReportRequest{}
-	mi := &file_core_proto_observability_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetPresenceReportRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetPresenceReportRequest) ProtoMessage() {}
-
-func (x *GetPresenceReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_proto_observability_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetPresenceReportRequest.ProtoReflect.Descriptor instead.
-func (*GetPresenceReportRequest) Descriptor() ([]byte, []int) {
-	return file_core_proto_observability_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *GetPresenceReportRequest) GetProto() uint32 {
-	if x != nil {
-		return x.Proto
-	}
-	return 0
-}
-
-func (x *GetPresenceReportRequest) GetWindowSeconds() int64 {
-	if x != nil {
-		return x.WindowSeconds
-	}
-	return 0
-}
-
-func (x *GetPresenceReportRequest) GetTimestamp() int64 {
-	if x != nil {
-		return x.Timestamp
-	}
-	return 0
-}
-
-func (x *GetPresenceReportRequest) GetAdminNonce() []byte {
-	if x != nil {
-		return x.AdminNonce
-	}
-	return nil
-}
-
-func (x *GetPresenceReportRequest) GetAdminSignature() []byte {
-	if x != nil {
-		return x.AdminSignature
-	}
-	return nil
-}
-
-// GetPresenceReportResponse contains signed presence report
-type GetPresenceReportResponse struct {
+// PresenceNode represents a single node's presence metadata
+type PresenceNode struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Report        *PresenceReport        `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
+	NodeId        []byte                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`                                          // 32-byte NodeID
+	Role          NodeRole               `protobuf:"varint,2,opt,name=role,proto3,enum=meshx.proto.NodeRole" json:"role,omitempty"`                                 // Client/Relay/Exit
+	FirstSeen     int64                  `protobuf:"varint,3,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`                                // Unix timestamp (seconds)
+	LastSeen      int64                  `protobuf:"varint,4,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`                                   // Unix timestamp (seconds)
+	RegionOrAsn   string                 `protobuf:"bytes,5,opt,name=region_or_asn,json=regionOrAsn,proto3" json:"region_or_asn,omitempty"`                         // Coarse location (region tag or ASN)
+	SrttMsBucket  uint32                 `protobuf:"varint,6,opt,name=srtt_ms_bucket,json=srttMsBucket,proto3" json:"srtt_ms_bucket,omitempty"`                     // SRTT rounded to bucket (0, 10, 25, 50, 100, 250, 500+)
+	LossBucket    LossBucket             `protobuf:"varint,7,opt,name=loss_bucket,json=lossBucket,proto3,enum=meshx.proto.LossBucket" json:"loss_bucket,omitempty"` // Coarse loss rate
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *GetPresenceReportResponse) Reset() {
-	*x = GetPresenceReportResponse{}
-	mi := &file_core_proto_observability_proto_msgTypes[1]
+func (x *PresenceNode) Reset() {
+	*x = PresenceNode{}
+	mi := &file_core_proto_observability_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *GetPresenceReportResponse) String() string {
+func (x *PresenceNode) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*GetPresenceReportResponse) ProtoMessage() {}
+func (*PresenceNode) ProtoMessage() {}
 
-func (x *GetPresenceReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_proto_observability_proto_msgTypes[1]
+func (x *PresenceNode) ProtoReflect() protoreflect.Message {
+	mi := &file_core_proto_observability_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -181,35 +113,78 @@ func (x *GetPresenceReportResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use GetPresenceReportResponse.ProtoReflect.Descriptor instead.
-func (*GetPresenceReportResponse) Descriptor() ([]byte, []int) {
-	return file_core_proto_observability_proto_rawDescGZIP(), []int{1}
+// Deprecated: Use PresenceNode.ProtoReflect.Descriptor instead.
+func (*PresenceNode) Descriptor() ([]byte, []int) {
+	return file_core_proto_observability_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *GetPresenceReportResponse) GetReport() *PresenceReport {
+func (x *PresenceNode) GetNodeId() []byte {
 	if x != nil {
-		return x.Report
+		return x.NodeId
 	}
 	return nil
 }
 
-// PresenceReport is signed by Exit identity key
+func (x *PresenceNode) GetRole() NodeRole {
+	if x != nil {
+		return x.Role
+	}
+	return NodeRole_NODE_ROLE_UNSPECIFIED
+}
+
+func (x *PresenceNode) GetFirstSeen() int64 {
+	if x != nil {
+		return x.FirstSeen
+	}
+	return 0
+}
+
+func (x *PresenceNode) GetLastSeen() int64 {
+	if x != nil {
+		return x.LastSeen
+	}
+	return 0
+}
+
+func (x *PresenceNode) GetRegionOrAsn() string {
+	if x != nil {
+		return x.RegionOrAsn
+	}
+	return ""
+}
+
+func (x *PresenceNode) GetSrttMsBucket() uint32 {
+	if x != nil {
+		return x.SrttMsBucket
+	}
+	return 0
+}
+
+func (x *PresenceNode) GetLossBucket() LossBucket {
+	if x != nil {
+		return x.LossBucket
+	}
+	return LossBucket_LOSS_BUCKET_UNKNOWN
+}
+
+// PresenceReport is a signed snapshot of node presence from an Exit
 type PresenceReport struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	ProtocolVersion uint32                 `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"` // 0x0003
-	ExitId          []byte                 `protobuf:"bytes,2,opt,name=exit_id,json=exitId,proto3" json:"exit_id,omitempty"`                             // 32 bytes (Exit NodeID)
-	WindowStart     int64                  `protobuf:"varint,3,opt,name=window_start,json=windowStart,proto3" json:"window_start,omitempty"`             // Unix timestamp (nanoseconds)
-	WindowEnd       int64                  `protobuf:"varint,4,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"`                   // Unix timestamp (nanoseconds)
-	GeneratedAt     int64                  `protobuf:"varint,5,opt,name=generated_at,json=generatedAt,proto3" json:"generated_at,omitempty"`             // Unix timestamp (nanoseconds)
-	Entries         []*PresenceEntry       `protobuf:"bytes,6,rep,name=entries,proto3" json:"entries,omitempty"`                                         // Bounded by config
-	Signature       []byte                 `protobuf:"bytes,7,opt,name=signature,proto3" json:"signature,omitempty"`                                     // Ed25519 (64 bytes)
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProtoVersion  uint32                 `protobuf:"varint,1,opt,name=proto_version,json=protoVersion,proto3" json:"proto_version,omitempty"`   // Protocol version (0x0003)
+	ExitId        []byte                 `protobuf:"bytes,2,opt,name=exit_id,json=exitId,proto3" json:"exit_id,omitempty"`                      // 32-byte Exit NodeID
+	ReportId      []byte                 `protobuf:"bytes,3,opt,name=report_id,json=reportId,proto3" json:"report_id,omitempty"`                // 16-byte unique report ID
+	WindowStart   int64                  `protobuf:"varint,4,opt,name=window_start,json=windowStart,proto3" json:"window_start,omitempty"`      // Unix timestamp (seconds)
+	WindowEnd     int64                  `protobuf:"varint,5,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"`            // Unix timestamp (seconds)
+	GeneratedAt   int64                  `protobuf:"varint,6,opt,name=generated_at,json=generatedAt,proto3" json:"generated_at,omitempty"`      // Unix timestamp (seconds)
+	Nodes         []*PresenceNode        `protobuf:"bytes,7,rep,name=nodes,proto3" json:"nodes,omitempty"`                                      // Node presence list (max 5000)
+	ExitSignature []byte                 `protobuf:"bytes,8,opt,name=exit_signature,json=exitSignature,proto3" json:"exit_signature,omitempty"` // Ed25519 signature over canonical report
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PresenceReport) Reset() {
 	*x = PresenceReport{}
-	mi := &file_core_proto_observability_proto_msgTypes[2]
+	mi := &file_core_proto_observability_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -221,7 +196,7 @@ func (x *PresenceReport) String() string {
 func (*PresenceReport) ProtoMessage() {}
 
 func (x *PresenceReport) ProtoReflect() protoreflect.Message {
-	mi := &file_core_proto_observability_proto_msgTypes[2]
+	mi := &file_core_proto_observability_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -234,12 +209,12 @@ func (x *PresenceReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceReport.ProtoReflect.Descriptor instead.
 func (*PresenceReport) Descriptor() ([]byte, []int) {
-	return file_core_proto_observability_proto_rawDescGZIP(), []int{2}
+	return file_core_proto_observability_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *PresenceReport) GetProtocolVersion() uint32 {
+func (x *PresenceReport) GetProtoVersion() uint32 {
 	if x != nil {
-		return x.ProtocolVersion
+		return x.ProtoVersion
 	}
 	return 0
 }
@@ -247,6 +222,13 @@ func (x *PresenceReport) GetProtocolVersion() uint32 {
 func (x *PresenceReport) GetExitId() []byte {
 	if x != nil {
 		return x.ExitId
+	}
+	return nil
+}
+
+func (x *PresenceReport) GetReportId() []byte {
+	if x != nil {
+		return x.ReportId
 	}
 	return nil
 }
@@ -272,51 +254,115 @@ func (x *PresenceReport) GetGeneratedAt() int64 {
 	return 0
 }
 
-func (x *PresenceReport) GetEntries() []*PresenceEntry {
+func (x *PresenceReport) GetNodes() []*PresenceNode {
 	if x != nil {
-		return x.Entries
+		return x.Nodes
 	}
 	return nil
 }
 
-func (x *PresenceReport) GetSignature() []byte {
+func (x *PresenceReport) GetExitSignature() []byte {
 	if x != nil {
-		return x.Signature
+		return x.ExitSignature
 	}
 	return nil
 }
 
-// PresenceEntry represents a single observed node
-type PresenceEntry struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	NodeId    []byte                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`           // 32 bytes
-	Role      NodeRole               `protobuf:"varint,2,opt,name=role,proto3,enum=meshx.proto.NodeRole" json:"role,omitempty"`  // Client, Relay, Exit
-	FirstSeen int64                  `protobuf:"varint,3,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"` // Unix timestamp (nanoseconds)
-	LastSeen  int64                  `protobuf:"varint,4,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`    // Unix timestamp (nanoseconds)
-	State     PresenceState          `protobuf:"varint,5,opt,name=state,proto3,enum=meshx.proto.PresenceState" json:"state,omitempty"`
-	// Optional fields (privacy-aware)
-	ObservedSrcIp string `protobuf:"bytes,6,opt,name=observed_src_ip,json=observedSrcIp,proto3" json:"observed_src_ip,omitempty"` // Coarse or hashed (e.g., "1.2.3.0/24")
-	Asn           uint32 `protobuf:"varint,7,opt,name=asn,proto3" json:"asn,omitempty"`                                           // Autonomous System Number
-	Region        string `protobuf:"bytes,8,opt,name=region,proto3" json:"region,omitempty"`                                      // Coarse region tag (e.g., "us-west")
-	SrttMs        int64  `protobuf:"varint,9,opt,name=srtt_ms,json=srttMs,proto3" json:"srtt_ms,omitempty"`                       // Smoothed RTT (milliseconds)
+// PresenceReportRequest is sent by Admin to query an Exit
+type PresenceReportRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AdminId        []byte                 `protobuf:"bytes,1,opt,name=admin_id,json=adminId,proto3" json:"admin_id,omitempty"`                      // Admin's NodeID (for logging)
+	Timestamp      int64                  `protobuf:"varint,2,opt,name=timestamp,proto3" json:"timestamp,omitempty"`                                // Request timestamp
+	Nonce          []byte                 `protobuf:"bytes,3,opt,name=nonce,proto3" json:"nonce,omitempty"`                                         // 16-byte request nonce
+	AdminSignature []byte                 `protobuf:"bytes,4,opt,name=admin_signature,json=adminSignature,proto3" json:"admin_signature,omitempty"` // Admin signature over (exit_id || timestamp || nonce)
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PresenceReportRequest) Reset() {
+	*x = PresenceReportRequest{}
+	mi := &file_core_proto_observability_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PresenceReportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PresenceReportRequest) ProtoMessage() {}
+
+func (x *PresenceReportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_proto_observability_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PresenceReportRequest.ProtoReflect.Descriptor instead.
+func (*PresenceReportRequest) Descriptor() ([]byte, []int) {
+	return file_core_proto_observability_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *PresenceReportRequest) GetAdminId() []byte {
+	if x != nil {
+		return x.AdminId
+	}
+	return nil
+}
+
+func (x *PresenceReportRequest) GetTimestamp() int64 {
+	if x != nil {
+		return x.Timestamp
+	}
+	return 0
+}
+
+func (x *PresenceReportRequest) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *PresenceReportRequest) GetAdminSignature() []byte {
+	if x != nil {
+		return x.AdminSignature
+	}
+	return nil
+}
+
+// PresenceReportResponse wraps the report or error
+type PresenceReportResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Result:
+	//
+	//	*PresenceReportResponse_Report
+	//	*PresenceReportResponse_Error
+	Result        isPresenceReportResponse_Result `protobuf_oneof:"result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PresenceEntry) Reset() {
-	*x = PresenceEntry{}
+func (x *PresenceReportResponse) Reset() {
+	*x = PresenceReportResponse{}
 	mi := &file_core_proto_observability_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PresenceEntry) String() string {
+func (x *PresenceReportResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PresenceEntry) ProtoMessage() {}
+func (*PresenceReportResponse) ProtoMessage() {}
 
-func (x *PresenceEntry) ProtoReflect() protoreflect.Message {
+func (x *PresenceReportResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_core_proto_observability_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -328,112 +374,149 @@ func (x *PresenceEntry) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PresenceEntry.ProtoReflect.Descriptor instead.
-func (*PresenceEntry) Descriptor() ([]byte, []int) {
+// Deprecated: Use PresenceReportResponse.ProtoReflect.Descriptor instead.
+func (*PresenceReportResponse) Descriptor() ([]byte, []int) {
 	return file_core_proto_observability_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *PresenceEntry) GetNodeId() []byte {
+func (x *PresenceReportResponse) GetResult() isPresenceReportResponse_Result {
 	if x != nil {
-		return x.NodeId
+		return x.Result
 	}
 	return nil
 }
 
-func (x *PresenceEntry) GetRole() NodeRole {
+func (x *PresenceReportResponse) GetReport() *PresenceReport {
 	if x != nil {
-		return x.Role
+		if x, ok := x.Result.(*PresenceReportResponse_Report); ok {
+			return x.Report
+		}
 	}
-	return NodeRole_NODE_ROLE_UNSPECIFIED
+	return nil
 }
 
-func (x *PresenceEntry) GetFirstSeen() int64 {
+func (x *PresenceReportResponse) GetError() *ErrorResponse {
 	if x != nil {
-		return x.FirstSeen
+		if x, ok := x.Result.(*PresenceReportResponse_Error); ok {
+			return x.Error
+		}
 	}
-	return 0
+	return nil
 }
 
-func (x *PresenceEntry) GetLastSeen() int64 {
-	if x != nil {
-		return x.LastSeen
-	}
-	return 0
+type isPresenceReportResponse_Result interface {
+	isPresenceReportResponse_Result()
 }
 
-func (x *PresenceEntry) GetState() PresenceState {
-	if x != nil {
-		return x.State
-	}
-	return PresenceState_PRESENCE_STATE_UNSPECIFIED
+type PresenceReportResponse_Report struct {
+	Report *PresenceReport `protobuf:"bytes,1,opt,name=report,proto3,oneof"`
 }
 
-func (x *PresenceEntry) GetObservedSrcIp() string {
+type PresenceReportResponse_Error struct {
+	Error *ErrorResponse `protobuf:"bytes,2,opt,name=error,proto3,oneof"`
+}
+
+func (*PresenceReportResponse_Report) isPresenceReportResponse_Result() {}
+
+func (*PresenceReportResponse_Error) isPresenceReportResponse_Result() {}
+
+// ErrorResponse indicates observability is disabled or unavailable
+type ErrorResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ErrorCode     string                 `protobuf:"bytes,1,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"` // "DISABLED", "UNAUTHORIZED", "RATE_LIMITED"
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ErrorResponse) Reset() {
+	*x = ErrorResponse{}
+	mi := &file_core_proto_observability_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ErrorResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ErrorResponse) ProtoMessage() {}
+
+func (x *ErrorResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_proto_observability_proto_msgTypes[4]
 	if x != nil {
-		return x.ObservedSrcIp
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ErrorResponse.ProtoReflect.Descriptor instead.
+func (*ErrorResponse) Descriptor() ([]byte, []int) {
+	return file_core_proto_observability_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ErrorResponse) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
 	}
 	return ""
 }
 
-func (x *PresenceEntry) GetAsn() uint32 {
+func (x *ErrorResponse) GetMessage() string {
 	if x != nil {
-		return x.Asn
-	}
-	return 0
-}
-
-func (x *PresenceEntry) GetRegion() string {
-	if x != nil {
-		return x.Region
+		return x.Message
 	}
 	return ""
-}
-
-func (x *PresenceEntry) GetSrttMs() int64 {
-	if x != nil {
-		return x.SrttMs
-	}
-	return 0
 }
 
 var File_core_proto_observability_proto protoreflect.FileDescriptor
 
 const file_core_proto_observability_proto_rawDesc = "" +
 	"\n" +
-	"\x1ecore/proto/observability.proto\x12\vmeshx.proto\x1a\x16core/proto/admin.proto\"\xbf\x01\n" +
-	"\x18GetPresenceReportRequest\x12\x14\n" +
-	"\x05proto\x18\x01 \x01(\rR\x05proto\x12%\n" +
-	"\x0ewindow_seconds\x18\x02 \x01(\x03R\rwindowSeconds\x12\x1c\n" +
-	"\ttimestamp\x18\x03 \x01(\x03R\ttimestamp\x12\x1f\n" +
-	"\vadmin_nonce\x18\x04 \x01(\fR\n" +
-	"adminNonce\x12'\n" +
-	"\x0fadmin_signature\x18\x05 \x01(\fR\x0eadminSignature\"P\n" +
-	"\x19GetPresenceReportResponse\x123\n" +
-	"\x06report\x18\x01 \x01(\v2\x1b.meshx.proto.PresenceReportR\x06report\"\x8d\x02\n" +
-	"\x0ePresenceReport\x12)\n" +
-	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x17\n" +
-	"\aexit_id\x18\x02 \x01(\fR\x06exitId\x12!\n" +
-	"\fwindow_start\x18\x03 \x01(\x03R\vwindowStart\x12\x1d\n" +
-	"\n" +
-	"window_end\x18\x04 \x01(\x03R\twindowEnd\x12!\n" +
-	"\fgenerated_at\x18\x05 \x01(\x03R\vgeneratedAt\x124\n" +
-	"\aentries\x18\x06 \x03(\v2\x1a.meshx.proto.PresenceEntryR\aentries\x12\x1c\n" +
-	"\tsignature\x18\a \x01(\fR\tsignature\"\xac\x02\n" +
-	"\rPresenceEntry\x12\x17\n" +
+	"\x1ecore/proto/observability.proto\x12\vmeshx.proto\x1a\x16core/proto/admin.proto\"\x92\x02\n" +
+	"\fPresenceNode\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\fR\x06nodeId\x12)\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x15.meshx.proto.NodeRoleR\x04role\x12\x1d\n" +
 	"\n" +
 	"first_seen\x18\x03 \x01(\x03R\tfirstSeen\x12\x1b\n" +
-	"\tlast_seen\x18\x04 \x01(\x03R\blastSeen\x120\n" +
-	"\x05state\x18\x05 \x01(\x0e2\x1a.meshx.proto.PresenceStateR\x05state\x12&\n" +
-	"\x0fobserved_src_ip\x18\x06 \x01(\tR\robservedSrcIp\x12\x10\n" +
-	"\x03asn\x18\a \x01(\rR\x03asn\x12\x16\n" +
-	"\x06region\x18\b \x01(\tR\x06region\x12\x17\n" +
-	"\asrtt_ms\x18\t \x01(\x03R\x06srttMs*o\n" +
-	"\rPresenceState\x12\x1e\n" +
-	"\x1aPRESENCE_STATE_UNSPECIFIED\x10\x00\x12 \n" +
-	"\x1cPRESENCE_STATE_RECENTLY_SEEN\x10\x01\x12\x1c\n" +
-	"\x18PRESENCE_STATE_CONNECTED\x10\x02B&Z$github.com/iRavenIO/MESHX/core/protob\x06proto3"
+	"\tlast_seen\x18\x04 \x01(\x03R\blastSeen\x12\"\n" +
+	"\rregion_or_asn\x18\x05 \x01(\tR\vregionOrAsn\x12$\n" +
+	"\x0esrtt_ms_bucket\x18\x06 \x01(\rR\fsrttMsBucket\x128\n" +
+	"\vloss_bucket\x18\a \x01(\x0e2\x17.meshx.proto.LossBucketR\n" +
+	"lossBucket\"\xa8\x02\n" +
+	"\x0ePresenceReport\x12#\n" +
+	"\rproto_version\x18\x01 \x01(\rR\fprotoVersion\x12\x17\n" +
+	"\aexit_id\x18\x02 \x01(\fR\x06exitId\x12\x1b\n" +
+	"\treport_id\x18\x03 \x01(\fR\breportId\x12!\n" +
+	"\fwindow_start\x18\x04 \x01(\x03R\vwindowStart\x12\x1d\n" +
+	"\n" +
+	"window_end\x18\x05 \x01(\x03R\twindowEnd\x12!\n" +
+	"\fgenerated_at\x18\x06 \x01(\x03R\vgeneratedAt\x12/\n" +
+	"\x05nodes\x18\a \x03(\v2\x19.meshx.proto.PresenceNodeR\x05nodes\x12%\n" +
+	"\x0eexit_signature\x18\b \x01(\fR\rexitSignature\"\x8f\x01\n" +
+	"\x15PresenceReportRequest\x12\x19\n" +
+	"\badmin_id\x18\x01 \x01(\fR\aadminId\x12\x1c\n" +
+	"\ttimestamp\x18\x02 \x01(\x03R\ttimestamp\x12\x14\n" +
+	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12'\n" +
+	"\x0fadmin_signature\x18\x04 \x01(\fR\x0eadminSignature\"\x8d\x01\n" +
+	"\x16PresenceReportResponse\x125\n" +
+	"\x06report\x18\x01 \x01(\v2\x1b.meshx.proto.PresenceReportH\x00R\x06report\x122\n" +
+	"\x05error\x18\x02 \x01(\v2\x1a.meshx.proto.ErrorResponseH\x00R\x05errorB\b\n" +
+	"\x06result\"H\n" +
+	"\rErrorResponse\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x01 \x01(\tR\terrorCode\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage*e\n" +
+	"\n" +
+	"LossBucket\x12\x17\n" +
+	"\x13LOSS_BUCKET_UNKNOWN\x10\x00\x12\x13\n" +
+	"\x0fLOSS_BUCKET_0_1\x10\x01\x12\x13\n" +
+	"\x0fLOSS_BUCKET_1_5\x10\x02\x12\x14\n" +
+	"\x10LOSS_BUCKET_GT_5\x10\x03B&Z$github.com/iRavenIO/MESHX/core/protob\x06proto3"
 
 var (
 	file_core_proto_observability_proto_rawDescOnce sync.Once
@@ -448,25 +531,27 @@ func file_core_proto_observability_proto_rawDescGZIP() []byte {
 }
 
 var file_core_proto_observability_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_core_proto_observability_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_core_proto_observability_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_core_proto_observability_proto_goTypes = []any{
-	(PresenceState)(0),                // 0: meshx.proto.PresenceState
-	(*GetPresenceReportRequest)(nil),  // 1: meshx.proto.GetPresenceReportRequest
-	(*GetPresenceReportResponse)(nil), // 2: meshx.proto.GetPresenceReportResponse
-	(*PresenceReport)(nil),            // 3: meshx.proto.PresenceReport
-	(*PresenceEntry)(nil),             // 4: meshx.proto.PresenceEntry
-	(NodeRole)(0),                     // 5: meshx.proto.NodeRole
+	(LossBucket)(0),                // 0: meshx.proto.LossBucket
+	(*PresenceNode)(nil),           // 1: meshx.proto.PresenceNode
+	(*PresenceReport)(nil),         // 2: meshx.proto.PresenceReport
+	(*PresenceReportRequest)(nil),  // 3: meshx.proto.PresenceReportRequest
+	(*PresenceReportResponse)(nil), // 4: meshx.proto.PresenceReportResponse
+	(*ErrorResponse)(nil),          // 5: meshx.proto.ErrorResponse
+	(NodeRole)(0),                  // 6: meshx.proto.NodeRole
 }
 var file_core_proto_observability_proto_depIdxs = []int32{
-	3, // 0: meshx.proto.GetPresenceReportResponse.report:type_name -> meshx.proto.PresenceReport
-	4, // 1: meshx.proto.PresenceReport.entries:type_name -> meshx.proto.PresenceEntry
-	5, // 2: meshx.proto.PresenceEntry.role:type_name -> meshx.proto.NodeRole
-	0, // 3: meshx.proto.PresenceEntry.state:type_name -> meshx.proto.PresenceState
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	6, // 0: meshx.proto.PresenceNode.role:type_name -> meshx.proto.NodeRole
+	0, // 1: meshx.proto.PresenceNode.loss_bucket:type_name -> meshx.proto.LossBucket
+	1, // 2: meshx.proto.PresenceReport.nodes:type_name -> meshx.proto.PresenceNode
+	2, // 3: meshx.proto.PresenceReportResponse.report:type_name -> meshx.proto.PresenceReport
+	5, // 4: meshx.proto.PresenceReportResponse.error:type_name -> meshx.proto.ErrorResponse
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_core_proto_observability_proto_init() }
@@ -475,13 +560,17 @@ func file_core_proto_observability_proto_init() {
 		return
 	}
 	file_core_proto_admin_proto_init()
+	file_core_proto_observability_proto_msgTypes[3].OneofWrappers = []any{
+		(*PresenceReportResponse_Report)(nil),
+		(*PresenceReportResponse_Error)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_core_proto_observability_proto_rawDesc), len(file_core_proto_observability_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
