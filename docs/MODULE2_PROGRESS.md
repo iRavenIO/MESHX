@@ -985,7 +985,7 @@ All completed work adheres to Module 2 hard constraints:
 
 ### PR-5: Multipath Path Management ✅
 
-**Commit**: (to be added)
+**Commit**: `da57a2a` - Module 2 PR-5: Multipath Path Management
 **Date**: 2026-01-26
 **Files**: 2 files modified, ~400 lines added
 **Tests**: 8 new tests, 182 total tests passing
