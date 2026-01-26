@@ -20,14 +20,14 @@ type Harness struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	nodes   []*TestNode
-	network *NetworkController
+	Network *NetworkController
 	mu      sync.RWMutex
 
 	// Test configuration
 	ciMode bool // Shorter durations for CI
 
 	// Metrics collection
-	metrics *MetricsCollector
+	Metrics *MetricsCollector
 }
 
 // TestNode represents a node under test
@@ -96,9 +96,9 @@ func NewHarness(t *testing.T) *Harness {
 		ctx:     ctx,
 		cancel:  cancel,
 		nodes:   make([]*TestNode, 0),
-		network: NewNetworkController(logger),
+		Network: NewNetworkController(logger),
 		ciMode:  ciMode,
-		metrics: NewMetricsCollector(),
+		Metrics: NewMetricsCollector(),
 	}
 }
 
@@ -335,7 +335,7 @@ func (h *Harness) Cleanup() {
 	}
 
 	// Clean up network
-	h.network.Cleanup()
+	h.Network.Cleanup()
 
 	// Cancel context
 	h.cancel()
