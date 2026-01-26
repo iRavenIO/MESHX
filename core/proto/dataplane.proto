@@ -1,0 +1,108 @@
+syntax = "proto3";
+package meshx.proto;
+option go_package = "github.com/iRavenIO/MESHX/core/proto";
+
+// FlowSetup initiates a flow from Client to Exit
+message FlowSetup {
+  uint32 proto = 1;                    // Protocol version (0x0002 for Module 2)
+  bytes flow_id = 2;                   // 16 bytes (random)
+  bytes exit_node_id = 3;              // 32 bytes
+  bytes dest_endpoint = 4;             // "host:port" or IP:port
+  FlowMode mode = 5;                   // OST (ordered stream) vs ODG (datagram)
+  bytes client_eph_pub = 6;            // X25519 ephemeral public key (32 bytes)
+  bytes sig_client = 7;                // Ed25519 signature (64 bytes)
+  int64 timestamp = 8;                 // Unix timestamp (replay protection)
+}
+
+message FlowSetupAck {
+  uint32 proto = 1;
+  bytes flow_id = 2;
+  bytes exit_eph_pub = 3;              // X25519 ephemeral public key
+  uint32 recv_window_chunks = 4;       // Receiver window size
+  bytes sig_exit = 5;                  // Ed25519 signature
+  int64 timestamp = 6;
+}
+
+enum FlowMode {
+  FLOW_MODE_UNSPECIFIED = 0;
+  FLOW_MODE_OST = 1;                   // Ordered Stream Transport
+  FLOW_MODE_ODG = 2;                   // Ordered Datagram (future)
+}
+
+// Chunk carries E2E encrypted payload over multiple hops
+message Chunk {
+  // Hop header (relay-visible, AEAD per hop)
+  bytes hop_header_ciphertext = 1;     // Encrypted HopHeader
+
+  // E2E payload (client-exit only)
+  bytes e2e_ciphertext = 2;            // Encrypted ChunkPayload
+}
+
+// HopHeader (plaintext after per-hop decryption)
+message HopHeader {
+  bytes local_flow_id = 1;             // 8 bytes (per-hop flow ID)
+  uint32 path_id = 2;                  // Path identifier (for multi-path)
+  uint64 chunk_seq = 3;                // Monotonic sequence number
+  uint32 ttl = 4;                      // Hop limit (decrement per relay)
+  uint32 flags = 5;                    // ECN (2 bits), ACK (1 bit), PROBE (1 bit)
+  bytes next_hop_token = 6;            // 16 bytes (identifies next relay session)
+  uint32 e2e_len = 7;                  // Length of e2e_ciphertext (for validation)
+  bytes hop_auth_tag = 8;              // 16 bytes (AEAD tag, computed per hop)
+}
+
+// ChunkPayload (plaintext after E2E decryption)
+message ChunkPayload {
+  uint64 seq = 1;                      // E2E sequence number (for reassembly)
+  uint64 offset = 2;                   // Byte offset in stream (OST mode)
+  bytes payload = 3;                   // Application data
+  uint32 flags = 4;                    // FIN (1 bit), reserved
+}
+
+// Ack acknowledges received chunks
+message Ack {
+  uint32 proto = 1;
+  bytes flow_id = 2;
+  uint64 cumulative_ack = 3;           // All chunks <= this seq received
+  repeated SackRange sack_ranges = 4;  // Selective ACKs (max 4 ranges)
+  uint32 recv_window_chunks = 5;       // Updated receiver window
+  uint32 ecn_marks = 6;                // Count of ECN-marked chunks
+  int64 timestamp = 7;                 // For RTT calculation
+  bytes sig = 8;                       // Signature (optional, for control ACKs)
+}
+
+message SackRange {
+  uint64 start = 1;                    // Inclusive
+  uint64 end = 2;                      // Inclusive
+}
+
+// CongestionEvent signals severe congestion from relay to sender
+message CongestionEvent {
+  uint32 proto = 1;
+  bytes flow_id = 2;
+  uint32 path_id = 3;
+  CongestionSignal signal = 4;
+  uint32 queue_depth_pct = 5;          // 0-100
+  int64 timestamp = 6;
+}
+
+enum CongestionSignal {
+  CONGESTION_SIGNAL_UNSPECIFIED = 0;
+  CONGESTION_SIGNAL_ECN_MARK = 1;
+  CONGESTION_SIGNAL_QUEUE_BUILDUP = 2;
+  CONGESTION_SIGNAL_DROP = 3;
+}
+
+// Probe checks path health
+message Probe {
+  uint32 proto = 1;
+  bytes probe_id = 2;                  // 16 bytes (random)
+  bytes path_hint = 3;                 // Optional: suggested path
+  int64 timestamp = 4;
+}
+
+message ProbeAck {
+  uint32 proto = 1;
+  bytes probe_id = 2;
+  int64 timestamp = 3;                 // Echo timestamp from Probe
+  int64 reply_timestamp = 4;           // ProbeAck generation time
+}

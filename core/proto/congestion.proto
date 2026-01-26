@@ -1,0 +1,31 @@
+syntax = "proto3";
+package meshx.proto;
+option go_package = "github.com/iRavenIO/MESHX/core/proto";
+
+// BBRState captures BBR congestion control state
+message BBRState {
+  double btl_bw_bps = 1;               // Bottleneck bandwidth (bits/sec)
+  int64 rtprop_us = 2;                 // Round-trip propagation delay (microseconds)
+  double pacing_rate_bps = 3;          // Current pacing rate
+  uint32 cwnd_chunks = 4;              // Congestion window (in chunks)
+  BBRMode mode = 5;
+  uint32 cycle_index = 6;              // Pacing gain cycle index
+}
+
+enum BBRMode {
+  BBR_MODE_STARTUP = 0;
+  BBR_MODE_DRAIN = 1;
+  BBR_MODE_PROBE_BW = 2;
+  BBR_MODE_PROBE_RTT = 3;
+}
+
+// PathMetrics captures measured path performance
+message PathMetrics {
+  int64 srtt_us = 1;                   // Smoothed RTT (microseconds)
+  int64 rttvar_us = 2;                 // RTT variance
+  int64 rto_us = 3;                    // Retransmission timeout
+  double loss_rate = 4;                // 0.0 - 1.0
+  double delivery_rate_bps = 5;        // Measured delivery rate
+  uint32 ecn_marks = 6;                // Count of ECN marks
+  int64 last_probe_time = 7;           // Unix timestamp (nanoseconds)
+}
