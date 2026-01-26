@@ -1,0 +1,8 @@
+# Build artifacts
+meshx-bench
+*.test
+*.out
+
+# Temporary test outputs
+/tmp/
+*.json.tmp

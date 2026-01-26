@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "scenario": "S1",
+  "seed": 123,
+  "duration_s": 0.624703833,
+  "ttfb_ms": {
+    "p50": 53,
+    "p95": 53,
+    "p99": 53
+  },
+  "goodput_mbps": 214.85059071106033,
+  "failover_disruption_ms": {
+    "p50": 0,
+    "p95": 0,
+    "p99": 0
+  },
+  "reorder_ratio": 0,
+  "retransmit_ratio": 0,
+  "path_switches": 0,
+  "per_path_bytes_sent": {
+    "relay1": 8388608,
+    "relay2": 8388608
+  },
+  "resources": {
+    "goroutines_peak": 9,
+    "heap_bytes_peak": 401224,
+    "alloc_bytes_total": 401224,
+    "allocs_total": 586
+  }
+}

@@ -1,0 +1,387 @@
+package bench
+
+import (
+	"os"
+	"testing"
+)
+
+// TestJSONSchema_ValidResult tests that a valid result passes validation.
+func TestJSONSchema_ValidResult(t *testing.T) {
+	result := &BenchmarkResult{
+		Version:   1,
+		Scenario:  "S0",
+		Seed:      123,
+		DurationS: 30.5,
+		TTFB: PercentileMetrics{
+			P50: 45.0,
+			P95: 48.0,
+			P99: 50.0,
+		},
+		Goodput: 150.0,
+		Failover: PercentileMetrics{
+			P50: 0,
+			P95: 0,
+			P99: 0,
+		},
+		Reorder:      0.02,
+		Retransmit:   0.01,
+		PathSwitches: 0,
+		PerPathBytes: map[string]uint64{
+			"relay1": 16777216,
+		},
+		Resources: ResourceMetrics{
+			GoroutinesPeak:  10,
+			HeapBytesPeak:   1024000,
+			AllocBytesTotal: 2048000,
+			AllocsTotal:     5000,
+		},
+	}
+
+	if err := result.Validate(); err != nil {
+		t.Errorf("Valid result failed validation: %v", err)
+	}
+}
+
+// TestJSONSchema_InvalidVersion tests that invalid version fails validation.
+func TestJSONSchema_InvalidVersion(t *testing.T) {
+	result := &BenchmarkResult{
+		Version:  999,
+		Scenario: "S0",
+		Seed:     123,
+	}
+
+	if err := result.Validate(); err == nil {
+		t.Error("Expected validation error for invalid version")
+	}
+}
+
+// TestJSONSchema_NegativeValues tests that negative values fail validation.
+func TestJSONSchema_NegativeValues(t *testing.T) {
+	tests := []struct {
+		name   string
+		result *BenchmarkResult
+	}{
+		{
+			name: "negative duration",
+			result: &BenchmarkResult{
+				Version:   1,
+				Scenario:  "S0",
+				DurationS: -1.0,
+			},
+		},
+		{
+			name: "negative goodput",
+			result: &BenchmarkResult{
+				Version:   1,
+				Scenario:  "S0",
+				DurationS: 30.0,
+				Goodput:   -100.0,
+			},
+		},
+		{
+			name: "reorder ratio out of range",
+			result: &BenchmarkResult{
+				Version:   1,
+				Scenario:  "S0",
+				DurationS: 30.0,
+				Goodput:   100.0,
+				Reorder:   1.5,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.result.Validate(); err == nil {
+				t.Errorf("Expected validation error for %s", tt.name)
+			}
+		})
+	}
+}
+
+// TestJSONSchema_PercentileMonotonicity tests that percentiles must be monotonic.
+func TestJSONSchema_PercentileMonotonicity(t *testing.T) {
+	result := &BenchmarkResult{
+		Version:   1,
+		Scenario:  "S0",
+		Seed:      123,
+		DurationS: 30.0,
+		TTFB: PercentileMetrics{
+			P50: 100.0,
+			P95: 50.0, // Invalid: P95 < P50
+			P99: 120.0,
+		},
+		Goodput:  100.0,
+		Failover: PercentileMetrics{},
+	}
+
+	if err := result.Validate(); err == nil {
+		t.Error("Expected validation error for non-monotonic percentiles")
+	}
+}
+
+// TestJSONSchema_WriteAndLoad tests writing and loading JSON files.
+func TestJSONSchema_WriteAndLoad(t *testing.T) {
+	result := &BenchmarkResult{
+		Version:   1,
+		Scenario:  "S0",
+		Seed:      123,
+		DurationS: 30.5,
+		TTFB: PercentileMetrics{
+			P50: 45.0,
+			P95: 48.0,
+			P99: 50.0,
+		},
+		Goodput: 150.0,
+		Failover: PercentileMetrics{
+			P50: 0,
+			P95: 0,
+			P99: 0,
+		},
+		Reorder:      0.02,
+		Retransmit:   0.01,
+		PathSwitches: 0,
+		PerPathBytes: map[string]uint64{
+			"relay1": 16777216,
+		},
+		Resources: ResourceMetrics{
+			GoroutinesPeak:  10,
+			HeapBytesPeak:   1024000,
+			AllocBytesTotal: 2048000,
+			AllocsTotal:     5000,
+		},
+	}
+
+	// Write to temp file
+	tmpFile := "/tmp/test_result.json"
+	defer os.Remove(tmpFile)
+
+	err := result.WriteJSON(tmpFile)
+	if err != nil {
+		t.Fatalf("WriteJSON failed: %v", err)
+	}
+
+	// Load back
+	loaded, err := LoadJSON(tmpFile)
+	if err != nil {
+		t.Fatalf("LoadJSON failed: %v", err)
+	}
+
+	// Verify key fields
+	if loaded.Version != result.Version {
+		t.Errorf("Version mismatch: got %d, want %d", loaded.Version, result.Version)
+	}
+	if loaded.Scenario != result.Scenario {
+		t.Errorf("Scenario mismatch: got %s, want %s", loaded.Scenario, result.Scenario)
+	}
+	if loaded.Seed != result.Seed {
+		t.Errorf("Seed mismatch: got %d, want %d", loaded.Seed, result.Seed)
+	}
+	if loaded.TTFB.P95 != result.TTFB.P95 {
+		t.Errorf("TTFB P95 mismatch: got %.2f, want %.2f", loaded.TTFB.P95, result.TTFB.P95)
+	}
+}
+
+// TestComputePercentiles tests percentile computation.
+func TestComputePercentiles(t *testing.T) {
+	values := []float64{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
+
+	metrics := ComputePercentiles(values)
+
+	// P50 should be around 55 (median)
+	if metrics.P50 < 50 || metrics.P50 > 60 {
+		t.Errorf("P50 out of expected range: got %.2f", metrics.P50)
+	}
+
+	// P95 should be around 95
+	if metrics.P95 < 90 || metrics.P95 > 100 {
+		t.Errorf("P95 out of expected range: got %.2f", metrics.P95)
+	}
+
+	// P99 should be close to 100
+	if metrics.P99 < 95 || metrics.P99 > 100 {
+		t.Errorf("P99 out of expected range: got %.2f", metrics.P99)
+	}
+
+	// Check monotonicity
+	if err := metrics.Validate(); err != nil {
+		t.Errorf("Computed percentiles failed validation: %v", err)
+	}
+}
+
+// TestCompareWithBaseline tests baseline comparison logic.
+func TestCompareWithBaseline(t *testing.T) {
+	baseline := &BenchmarkResult{
+		Version:   1,
+		Scenario:  "S0",
+		Seed:      123,
+		DurationS: 30.0,
+		TTFB: PercentileMetrics{
+			P50: 45.0,
+			P95: 48.0,
+			P99: 50.0,
+		},
+		Goodput:    150.0,
+		Reorder:    0.02,
+		Retransmit: 0.01,
+	}
+
+	tests := []struct {
+		name      string
+		result    *BenchmarkResult
+		tolerance float64
+		wantError bool
+	}{
+		{
+			name: "within tolerance",
+			result: &BenchmarkResult{
+				Version:  1,
+				Scenario: "S0",
+				Seed:     456,
+				TTFB: PercentileMetrics{
+					P95: 50.0, // +4.2% from baseline (48.0)
+				},
+				Goodput:    148.0, // -1.3% from baseline (150.0)
+				Reorder:    0.021,
+				Retransmit: 0.011,
+			},
+			tolerance: 20.0, // 20% tolerance
+			wantError: false,
+		},
+		{
+			name: "TTFB regression",
+			result: &BenchmarkResult{
+				Version:  1,
+				Scenario: "S0",
+				Seed:     456,
+				TTFB: PercentileMetrics{
+					P95: 100.0, // +108% from baseline
+				},
+				Goodput:    150.0,
+				Reorder:    0.02,
+				Retransmit: 0.01,
+			},
+			tolerance: 20.0,
+			wantError: true,
+		},
+		{
+			name: "goodput regression",
+			result: &BenchmarkResult{
+				Version:  1,
+				Scenario: "S0",
+				Seed:     456,
+				TTFB: PercentileMetrics{
+					P95: 48.0,
+				},
+				Goodput:    50.0, // -67% from baseline
+				Reorder:    0.02,
+				Retransmit: 0.01,
+			},
+			tolerance: 20.0,
+			wantError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CompareWithBaseline(tt.result, baseline, tt.tolerance)
+			if (err != nil) != tt.wantError {
+				t.Errorf("CompareWithBaseline() error = %v, wantError %v", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// TestScenarios_S0 tests that S0 scenario can be retrieved and has correct properties.
+func TestScenarios_S0(t *testing.T) {
+	config, err := GetScenario("S0", 123, 16, 30)
+	if err != nil {
+		t.Fatalf("GetScenario(S0) failed: %v", err)
+	}
+
+	if config.Name != "S0" {
+		t.Errorf("Expected scenario name S0, got %s", config.Name)
+	}
+
+	if config.Seed != 123 {
+		t.Errorf("Expected seed 123, got %d", config.Seed)
+	}
+
+	// Create topology to verify it's valid
+	topo, err := config.TopologyFunc(config.Seed)
+	if err != nil {
+		t.Fatalf("TopologyFunc failed: %v", err)
+	}
+	defer topo.NetSim().Stop()
+}
+
+// TestScenarios_S1 tests that S1 scenario can be retrieved.
+func TestScenarios_S1(t *testing.T) {
+	config, err := GetScenario("S1", 456, 16, 30)
+	if err != nil {
+		t.Fatalf("GetScenario(S1) failed: %v", err)
+	}
+
+	if config.Name != "S1" {
+		t.Errorf("Expected scenario name S1, got %s", config.Name)
+	}
+
+	// Create topology to verify it's valid
+	topo, err := config.TopologyFunc(config.Seed)
+	if err != nil {
+		t.Fatalf("TopologyFunc failed: %v", err)
+	}
+	defer topo.NetSim().Stop()
+}
+
+// TestScenarios_Invalid tests that invalid scenario name returns error.
+func TestScenarios_Invalid(t *testing.T) {
+	_, err := GetScenario("INVALID", 123, 16, 30)
+	if err == nil {
+		t.Error("Expected error for invalid scenario")
+	}
+}
+
+// TestRunner_S0_Smoke is a smoke test for S0 scenario with small payload.
+func TestRunner_S0_Smoke(t *testing.T) {
+	config, err := GetScenario("S0", 123, 1, 5) // 1 MB, 5 seconds
+	if err != nil {
+		t.Fatalf("GetScenario failed: %v", err)
+	}
+
+	runner := NewRunner(config, false)
+	result, err := runner.Run()
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	// Validate result
+	if err := result.Validate(); err != nil {
+		t.Errorf("Result validation failed: %v", err)
+	}
+
+	// Check expected properties for S0
+	if result.Scenario != "S0" {
+		t.Errorf("Expected scenario S0, got %s", result.Scenario)
+	}
+
+	if result.TTFB.P95 <= 0 {
+		t.Error("Expected positive TTFB P95")
+	}
+
+	if result.Goodput <= 0 {
+		t.Error("Expected positive goodput")
+	}
+
+	// S0 should have low reorder and retransmit ratios
+	if result.Reorder > 0.05 {
+		t.Errorf("Reorder ratio too high for S0: %.4f", result.Reorder)
+	}
+
+	if result.Retransmit > 0.05 {
+		t.Errorf("Retransmit ratio too high for S0: %.4f", result.Retransmit)
+	}
+
+	t.Logf("S0 smoke test results: TTFB P95=%.2fms, Goodput=%.2f Mbps",
+		result.TTFB.P95, result.Goodput)
+}
