@@ -14,9 +14,10 @@ type LinkConfig struct {
 	From         NodeID
 	To           NodeID
 	OneWayDelay  time.Duration
-	JitterPct    float64   // 0.0 = no jitter
+	JitterPct    float64      // 0.0 = no jitter
 	MaxQueueSize int
-	LossModel    LossModel // nil = no loss
+	LossModel    LossModel    // nil = no loss
+	ReorderModel ReorderModel // nil = no reordering
 }
 
 // NetSim provides a deterministic in-process network simulator.
@@ -57,13 +58,14 @@ func (ns *NetSim) AddLink(config LinkConfig) error {
 	}
 
 	var link *Link
-	if config.LossModel != nil {
-		link = NewLinkWithLoss(
+	if config.LossModel != nil || config.ReorderModel != nil {
+		link = NewLinkWithImpairments(
 			linkKey,
 			config.OneWayDelay,
 			config.JitterPct,
 			maxQueueSize,
 			config.LossModel,
+			config.ReorderModel,
 			linkRNG,
 		)
 	} else {
@@ -201,11 +203,12 @@ func (t *Topology) AddParallelPaths(pathConfigs []PathConfig) error {
 		// Add forward links
 		for i := 0; i < len(pc.Nodes)-1; i++ {
 			err := t.ns.AddLink(LinkConfig{
-				From:        pc.Nodes[i],
-				To:          pc.Nodes[i+1],
-				OneWayDelay: pc.OneWayDelay,
-				JitterPct:   pc.JitterPct,
-				LossModel:   pc.LossModel,
+				From:         pc.Nodes[i],
+				To:           pc.Nodes[i+1],
+				OneWayDelay:  pc.OneWayDelay,
+				JitterPct:    pc.JitterPct,
+				LossModel:    pc.LossModel,
+				ReorderModel: pc.ReorderModel,
 			})
 			if err != nil {
 				return err
@@ -213,11 +216,12 @@ func (t *Topology) AddParallelPaths(pathConfigs []PathConfig) error {
 
 			// Add reverse link
 			err = t.ns.AddLink(LinkConfig{
-				From:        pc.Nodes[i+1],
-				To:          pc.Nodes[i],
-				OneWayDelay: pc.OneWayDelay,
-				JitterPct:   pc.JitterPct,
-				LossModel:   pc.LossModel,
+				From:         pc.Nodes[i+1],
+				To:           pc.Nodes[i],
+				OneWayDelay:  pc.OneWayDelay,
+				JitterPct:    pc.JitterPct,
+				LossModel:    pc.LossModel,
+				ReorderModel: pc.ReorderModel,
 			})
 			if err != nil {
 				return err
@@ -234,8 +238,9 @@ func (t *Topology) NetSim() *NetSim {
 
 // PathConfig defines a path through the network.
 type PathConfig struct {
-	Nodes       []NodeID
-	OneWayDelay time.Duration
-	JitterPct   float64
-	LossModel   LossModel // nil = no loss
+	Nodes        []NodeID
+	OneWayDelay  time.Duration
+	JitterPct    float64
+	LossModel    LossModel    // nil = no loss
+	ReorderModel ReorderModel // nil = no reordering
 }

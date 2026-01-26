@@ -18,7 +18,8 @@ type Link struct {
 	OneWayDelay  time.Duration
 	JitterPct    float64 // Jitter as percentage of base delay (0.0 = no jitter)
 	MaxQueueSize int
-	LossModel    LossModel // Loss model (nil = no loss)
+	LossModel    LossModel    // Loss model (nil = no loss)
+	ReorderModel ReorderModel // Reorder model (nil = no reordering)
 	rng          *DeterministicRNG
 
 	queue      *packetQueue
@@ -31,6 +32,7 @@ type Link struct {
 	droppedPkt       uint64 // Packets dropped (loss + queue full)
 	lossDroppedPkt   uint64 // Packets dropped due to loss model
 	blackholeDropped uint64 // Packets dropped due to blackhole (subset of lossDroppedPkt)
+	reorderedPkt     uint64 // Packets that were reordered
 	sentBytes        uint64 // Bytes sent
 	droppedBytes     uint64 // Bytes dropped
 }
@@ -55,6 +57,18 @@ func NewLinkWithLoss(name string, oneWayDelay time.Duration, jitterPct float64, 
 	link := NewLink(name, oneWayDelay, jitterPct, maxQueueSize, rng)
 	if lossModel != nil {
 		link.LossModel = lossModel
+	}
+	return link
+}
+
+// NewLinkWithImpairments creates a new network link with loss and reorder models.
+func NewLinkWithImpairments(name string, oneWayDelay time.Duration, jitterPct float64, maxQueueSize int, lossModel LossModel, reorderModel ReorderModel, rng *DeterministicRNG) *Link {
+	link := NewLink(name, oneWayDelay, jitterPct, maxQueueSize, rng)
+	if lossModel != nil {
+		link.LossModel = lossModel
+	}
+	if reorderModel != nil {
+		link.ReorderModel = reorderModel
 	}
 	return link
 }
@@ -104,6 +118,14 @@ func (l *Link) Send(data []byte) error {
 		delayMs := float64(delay.Milliseconds())
 		jitteredMs := l.rng.Jitter(delayMs, l.JitterPct)
 		delay = time.Duration(jitteredMs) * time.Millisecond
+	}
+
+	// Apply reordering if enabled
+	if l.ReorderModel != nil && l.ReorderModel.ShouldReorder(now, pktSize, l.rng) {
+		// Add additional delay to reorder this packet
+		reorderDelay := l.ReorderModel.ReorderDelay(now, pktSize, l.rng)
+		delay += reorderDelay
+		l.reorderedPkt++
 	}
 
 	deliverAt := now.Add(delay)
@@ -174,6 +196,7 @@ type LinkStats struct {
 	DroppedPkt       uint64
 	LossDroppedPkt   uint64
 	BlackholeDropped uint64
+	ReorderedPkt     uint64
 	SentBytes        uint64
 	DroppedBytes     uint64
 }
@@ -187,6 +210,7 @@ func (l *Link) GetDetailedStats() LinkStats {
 		DroppedPkt:       l.droppedPkt,
 		LossDroppedPkt:   l.lossDroppedPkt,
 		BlackholeDropped: l.blackholeDropped,
+		ReorderedPkt:     l.reorderedPkt,
 		SentBytes:        l.sentBytes,
 		DroppedBytes:     l.droppedBytes,
 	}

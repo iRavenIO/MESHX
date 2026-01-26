@@ -70,6 +70,16 @@ func GetScenario(name string, seed uint64, payloadMB, durationS int) (*ScenarioC
 			TopologyFunc: createS4Topology,
 		}, nil
 
+	case "S5":
+		return &ScenarioConfig{
+			Name:         "S5",
+			Description:  "Controlled reordering: multipath with packet reordering",
+			Seed:         seed,
+			PayloadMB:    payloadMB,
+			DurationS:    durationS,
+			TopologyFunc: createS5Topology,
+		}, nil
+
 	default:
 		return nil, fmt.Errorf("unknown scenario: %s", name)
 	}
@@ -247,7 +257,50 @@ func createS4Topology(seed uint64) (*netsim.Topology, error) {
 	return topo, nil
 }
 
+// createS5Topology creates the topology for S5 (controlled reordering).
+// Topology:
+//   Path A (fast): Client -> Relay1 -> Exit with 5ms one-way delay per hop
+//   Path B (slow): Client -> Relay2 -> Exit with 40ms one-way delay per hop
+// Both paths have reordering enabled (5-10% target)
+// No loss, no blackhole
+func createS5Topology(seed uint64) (*netsim.Topology, error) {
+	topo := netsim.NewTopology(seed)
+
+	// Create reorder model (8% reorder probability, 20-50ms delay)
+	// This will cause packets to arrive out-of-order within a bounded window
+	reorderModel := netsim.NewProbabilisticReorder(
+		0.08,                    // 8% reorder probability
+		20*time.Millisecond,     // Min additional delay
+		50*time.Millisecond,     // Max additional delay
+	)
+
+	// Path A (fast) with reordering
+	pathA := netsim.PathConfig{
+		Nodes:        []netsim.NodeID{"client", "relay1", "exit"},
+		OneWayDelay:  5 * time.Millisecond,
+		JitterPct:    0.0,
+		LossModel:    nil, // No loss
+		ReorderModel: reorderModel,
+	}
+
+	// Path B (slow) with reordering
+	pathB := netsim.PathConfig{
+		Nodes:        []netsim.NodeID{"client", "relay2", "exit"},
+		OneWayDelay:  40 * time.Millisecond,
+		JitterPct:    0.0,
+		LossModel:    nil, // No loss
+		ReorderModel: reorderModel,
+	}
+
+	err := topo.AddParallelPaths([]netsim.PathConfig{pathA, pathB})
+	if err != nil {
+		return nil, fmt.Errorf("add parallel paths: %w", err)
+	}
+
+	return topo, nil
+}
+
 // AvailableScenarios returns a list of all available scenario names.
 func AvailableScenarios() []string {
-	return []string{"S0", "S1", "S2", "S3", "S4"}
+	return []string{"S0", "S1", "S2", "S3", "S4", "S5"}
 }

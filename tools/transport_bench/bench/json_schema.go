@@ -8,21 +8,23 @@ import (
 
 // BenchmarkResult represents the JSON output of a benchmark run.
 type BenchmarkResult struct {
-	Version      int                    `json:"version"`
-	Scenario     string                 `json:"scenario"`
-	Seed         uint64                 `json:"seed"`
-	DurationS    float64                `json:"duration_s"`
-	TTFB         PercentileMetrics      `json:"ttfb_ms"`
-	Goodput      float64                `json:"goodput_mbps"`
-	Failover     PercentileMetrics      `json:"failover_disruption_ms"`
-	Reorder      float64                `json:"reorder_ratio"`
-	Retransmit   float64                `json:"retransmit_ratio"`
-	RTOFires     uint64                 `json:"rto_fires_total"`
-	DupAcks      uint64                 `json:"dup_ack_total,omitempty"` // Optional
-	StormDetected bool                  `json:"storm_detected"`
-	PathSwitches uint64                 `json:"path_switches"`
-	PerPathBytes map[string]uint64      `json:"per_path_bytes_sent"`
-	Resources    ResourceMetrics        `json:"resources"`
+	Version       int                    `json:"version"`
+	Scenario      string                 `json:"scenario"`
+	Seed          uint64                 `json:"seed"`
+	DurationS     float64                `json:"duration_s"`
+	TTFB          PercentileMetrics      `json:"ttfb_ms"`
+	Goodput       float64                `json:"goodput_mbps"`
+	Failover      PercentileMetrics      `json:"failover_disruption_ms"`
+	Reorder       float64                `json:"reorder_ratio"`
+	Retransmit    float64                `json:"retransmit_ratio"`
+	RTOFires      uint64                 `json:"rto_fires_total"`
+	DupAcks       uint64                 `json:"dup_ack_total,omitempty"` // Optional
+	StormDetected bool                   `json:"storm_detected"`
+	PathSwitches  uint64                 `json:"path_switches"`
+	PerPathBytes  map[string]uint64      `json:"per_path_bytes_sent"`
+	HoLEvents     uint64                 `json:"hol_events_total,omitempty"`   // Optional: HoL blocking events
+	HoLStall      PercentileMetrics      `json:"hol_stall_ms,omitempty"`       // Optional: HoL stall duration
+	Resources     ResourceMetrics        `json:"resources"`
 }
 
 // PercentileMetrics holds P50, P95, P99 values.

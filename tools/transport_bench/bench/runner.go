@@ -46,7 +46,7 @@ func (r *Runner) Run() (*BenchmarkResult, error) {
 
 	// Run the flow simulation
 	startTime := time.Now()
-	metrics, perPathBytes, err := r.runFlow(topo.NetSim())
+	metrics, perPathBytes, holMetrics, err := r.runFlow(topo.NetSim())
 	if err != nil {
 		return nil, fmt.Errorf("run flow: %w", err)
 	}
@@ -57,7 +57,7 @@ func (r *Runner) Run() (*BenchmarkResult, error) {
 	endGoroutines := runtime.NumGoroutine()
 
 	// Compute results
-	result := r.computeResult(metrics, perPathBytes, duration, startMem, endMem, startGoroutines, endGoroutines)
+	result := r.computeResult(metrics, perPathBytes, holMetrics, duration, startMem, endMem, startGoroutines, endGoroutines)
 
 	if r.verbose {
 		fmt.Printf("Completed in %.2fs\n", duration.Seconds())
@@ -67,9 +67,15 @@ func (r *Runner) Run() (*BenchmarkResult, error) {
 	return result, nil
 }
 
+// HoLMetrics tracks Head-of-Line blocking events (harness-only, diagnostic).
+type HoLMetrics struct {
+	Events      uint64          // Total HoL events detected
+	StallTimes  []time.Duration // Stall durations for each event
+}
+
 // runFlow simulates a flow through the network and collects metrics.
-func (r *Runner) runFlow(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, error) {
-	// For scenarios S0-S3 (non-failover), use simplified simulation
+func (r *Runner) runFlow(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, *HoLMetrics, error) {
+	// For scenarios S0-S3, S5 (non-failover), use simplified simulation
 	if r.config.Name != "S4" {
 		return r.runFlowSimplified(ns)
 	}
@@ -78,8 +84,12 @@ func (r *Runner) runFlow(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]
 	return r.runFlowThroughNetSim(ns)
 }
 
-// runFlowSimplified is the original simplified simulation for S0-S3.
-func (r *Runner) runFlowSimplified(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, error) {
+// runFlowSimplified is the original simplified simulation for S0-S3, S5.
+func (r *Runner) runFlowSimplified(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, *HoLMetrics, error) {
+	holMetrics := &HoLMetrics{
+		Events:     0,
+		StallTimes: make([]time.Duration, 0),
+	}
 	metrics := dataplane.NewFlowMetrics()
 
 	// Record flow initiation
@@ -102,7 +112,7 @@ func (r *Runner) runFlowSimplified(ns *netsim.NetSim) (*dataplane.FlowMetrics, m
 	var paths []string
 	if r.config.Name == "S0" {
 		paths = []string{"relay1"}
-	} else if r.config.Name == "S1" {
+	} else if r.config.Name == "S1" || r.config.Name == "S5" {
 		paths = []string{"relay1", "relay2"} // Fast and slow paths
 	} else if r.config.Name == "S2" || r.config.Name == "S3" {
 		paths = []string{"relay1"} // S2/S3 use single path with loss
@@ -111,9 +121,15 @@ func (r *Runner) runFlowSimplified(ns *netsim.NetSim) (*dataplane.FlowMetrics, m
 		paths = []string{"relay1"}
 	}
 
+	// Track HoL blocking for S5 (reordering scenario)
+	enableHoLTracking := r.config.Name == "S5"
+	chunkArrivalTimes := make(map[int]time.Time)   // seq -> arrival time
+	chunkDeliveryTimes := make(map[int]time.Time)  // seq -> delivery time
+	nextExpectedSeq := 0
+
 	// Simulate chunk transmission
 	for i := 0; i < numChunks; i++ {
-		// Select path (round-robin for S1, single path for S0)
+		// Select path (round-robin for S1/S5, single path for S0)
 		pathIdx := i % len(paths)
 		path := paths[pathIdx]
 
@@ -127,16 +143,67 @@ func (r *Runner) runFlowSimplified(ns *netsim.NetSim) (*dataplane.FlowMetrics, m
 		} else {
 			delay = 80 * time.Millisecond // Slow path
 		}
+
+		// For S5, simulate reordering: 8% of chunks get additional delay
+		reordered := false
+		if r.config.Name == "S5" {
+			// Simplified deterministic reordering: every 12th chunk gets reordered (≈8%)
+			if i%12 == 0 && i > 0 {
+				reordered = true
+				delay += 25 * time.Millisecond // Additional delay causes reordering
+			}
+		}
+
 		time.Sleep(delay / 100) // Scale down for faster simulation
 
-		// Record chunk delivered (with potential reordering in S1)
+		// Track arrival time for HoL detection
+		arrivalTime := time.Now()
+		if enableHoLTracking {
+			chunkArrivalTimes[i] = arrivalTime
+		}
+
+		// Detect HoL blocking: if later chunks arrived before earlier chunks were delivered
+		if enableHoLTracking && i > nextExpectedSeq {
+			// Check if we have a HoL stall
+			for seq := nextExpectedSeq; seq < i; seq++ {
+				if _, arrived := chunkArrivalTimes[seq]; arrived {
+					if _, delivered := chunkDeliveryTimes[seq]; !delivered {
+						// HoL event: chunk 'seq' arrived but not delivered, blocking chunk 'i'
+						holMetrics.Events++
+						// Estimate stall duration: time between later chunk arrival and earlier chunk delivery
+						// (simplified: use a fixed stall estimate based on reorder delay)
+						stallDuration := 20 * time.Millisecond
+						holMetrics.StallTimes = append(holMetrics.StallTimes, stallDuration)
+					}
+				}
+			}
+		}
+
+		// Record chunk delivered (with potential reordering)
 		outOfOrder := false
 		if r.config.Name == "S1" && pathIdx == 1 && i > 0 {
 			// Chunks on slow path may arrive out of order
 			// Simplified: 2% reorder rate
 			outOfOrder = (i % 50) == 0
+		} else if r.config.Name == "S5" && reordered {
+			// S5: reordered chunks are marked out-of-order
+			outOfOrder = true
 		}
 		metrics.RecordChunkDelivered(chunkSize, outOfOrder)
+
+		// Track delivery time
+		deliveryTime := time.Now()
+		if enableHoLTracking {
+			chunkDeliveryTimes[i] = deliveryTime
+			// Update next expected sequence
+			for nextExpectedSeq < numChunks {
+				if _, delivered := chunkDeliveryTimes[nextExpectedSeq]; delivered {
+					nextExpectedSeq++
+				} else {
+					break
+				}
+			}
+		}
 
 		// Track per-path bytes
 		perPathBytes[path] += uint64(chunkSize)
@@ -145,11 +212,12 @@ func (r *Runner) runFlowSimplified(ns *netsim.NetSim) (*dataplane.FlowMetrics, m
 	// Record flow closed
 	metrics.RecordFlowClosed()
 
-	return metrics, perPathBytes, nil
+	return metrics, perPathBytes, holMetrics, nil
 }
 
 // runFlowThroughNetSim runs a real flow through NetSim (for S4).
-func (r *Runner) runFlowThroughNetSim(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, error) {
+func (r *Runner) runFlowThroughNetSim(ns *netsim.NetSim) (*dataplane.FlowMetrics, map[string]uint64, *HoLMetrics, error) {
+	holMetrics := &HoLMetrics{} // S4 doesn't track HoL
 	// For now, use simplified simulation with manual path switching
 	// Future PRs will integrate full FlowSimulator with real packet tracking
 
@@ -221,13 +289,14 @@ func (r *Runner) runFlowThroughNetSim(ns *netsim.NetSim) (*dataplane.FlowMetrics
 		}
 	}
 
-	return metrics, perPathBytes, nil
+	return metrics, perPathBytes, holMetrics, nil
 }
 
 // computeResult extracts metrics and builds the JSON result.
 func (r *Runner) computeResult(
 	metrics *dataplane.FlowMetrics,
 	perPathBytes map[string]uint64,
+	holMetrics *HoLMetrics,
 	duration time.Duration,
 	startMem, endMem memStats,
 	startGoroutines, endGoroutines int,
@@ -276,7 +345,22 @@ func (r *Runner) computeResult(
 	// Detect retransmit storm (simplified: check if retransmit ratio > 0.5)
 	stormDetected := snapshot.RetransmitRatio > 0.5
 
-	return &BenchmarkResult{
+	// Compute HoL metrics if available (PR5: diagnostic only)
+	var holStallMetrics PercentileMetrics
+	holEvents := uint64(0)
+	if holMetrics != nil && holMetrics.Events > 0 {
+		holEvents = holMetrics.Events
+		// Convert stall times to float64 milliseconds for percentile calculation
+		stallSamples := make([]float64, len(holMetrics.StallTimes))
+		for i, d := range holMetrics.StallTimes {
+			stallSamples[i] = float64(d.Milliseconds())
+		}
+		if len(stallSamples) > 0 {
+			holStallMetrics = ComputePercentiles(stallSamples)
+		}
+	}
+
+	result := &BenchmarkResult{
 		Version:       1,
 		Scenario:      r.config.Name,
 		Seed:          r.config.Seed,
@@ -293,6 +377,14 @@ func (r *Runner) computeResult(
 		PerPathBytes:  perPathBytes,
 		Resources:     resources,
 	}
+
+	// Add HoL metrics if present (S5 only)
+	if holEvents > 0 {
+		result.HoLEvents = holEvents
+		result.HoLStall = holStallMetrics
+	}
+
+	return result
 }
 
 // memStats captures relevant memory statistics.
