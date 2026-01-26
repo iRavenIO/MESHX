@@ -270,15 +270,15 @@ func bucketSRTT(srttMs uint32) uint32 {
 	switch {
 	case srttMs == 0:
 		return 0
-	case srttMs < 10:
+	case srttMs <= 10:
 		return 10
-	case srttMs < 25:
+	case srttMs <= 25:
 		return 25
-	case srttMs < 50:
+	case srttMs <= 50:
 		return 50
-	case srttMs < 100:
+	case srttMs <= 100:
 		return 100
-	case srttMs < 250:
+	case srttMs <= 250:
 		return 250
 	default:
 		return 500
