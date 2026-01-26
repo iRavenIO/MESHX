@@ -95,3 +95,37 @@ func NewBurstLoss(period, burstDuration time.Duration, burstDropProb, baseDropPr
 		StartTime:     startTime,
 	}
 }
+
+// BlackholeLoss drops all packets within a time window.
+// This simulates a link failure or complete network partition.
+type BlackholeLoss struct {
+	StartTime time.Time     // When blackhole begins
+	Duration  time.Duration // How long blackhole lasts
+	BaseModel LossModel     // Optional base loss model outside blackhole window
+}
+
+// ShouldDrop returns true if within blackhole window, otherwise delegates to BaseModel.
+func (bl *BlackholeLoss) ShouldDrop(now time.Time, pktSize int, rng *DeterministicRNG) bool {
+	elapsed := now.Sub(bl.StartTime)
+
+	// Check if we're in blackhole window
+	if elapsed >= 0 && elapsed < bl.Duration {
+		return true // Drop everything during blackhole
+	}
+
+	// Outside blackhole window, use base model if present
+	if bl.BaseModel != nil {
+		return bl.BaseModel.ShouldDrop(now, pktSize, rng)
+	}
+
+	return false
+}
+
+// NewBlackholeLoss creates a blackhole loss model.
+func NewBlackholeLoss(startTime time.Time, duration time.Duration, baseModel LossModel) *BlackholeLoss {
+	return &BlackholeLoss{
+		StartTime: startTime,
+		Duration:  duration,
+		BaseModel: baseModel,
+	}
+}

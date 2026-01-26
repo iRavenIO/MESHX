@@ -60,6 +60,16 @@ func GetScenario(name string, seed uint64, payloadMB, durationS int) (*ScenarioC
 			TopologyFunc: createS3Topology,
 		}, nil
 
+	case "S4":
+		return &ScenarioConfig{
+			Name:         "S4",
+			Description:  "Failover: relay kill mid-flow, measure disruption",
+			Seed:         seed,
+			PayloadMB:    payloadMB,
+			DurationS:    durationS,
+			TopologyFunc: createS4Topology,
+		}, nil
+
 	default:
 		return nil, fmt.Errorf("unknown scenario: %s", name)
 	}
@@ -200,7 +210,44 @@ func createS3Topology(seed uint64) (*netsim.Topology, error) {
 	return topo, nil
 }
 
+// createS4Topology creates the topology for S4 (failover).
+// Topology:
+//   Path A (fast): Client -> Relay1 -> Exit with 5ms one-way delay per hop
+//   Path B (slow): Client -> Relay2 -> Exit with 40ms one-way delay per hop
+// Failover: Blackhole Path A starting at 1 second for 5 seconds
+func createS4Topology(seed uint64) (*netsim.Topology, error) {
+	topo := netsim.NewTopology(seed)
+
+	// Path A (fast) - will be blackholed mid-flow
+	// Blackhole starts at 1 second into the scenario for 5 seconds
+	startTime := time.Now().Add(1 * time.Second)
+	blackholeDuration := 5 * time.Second
+	blackholeModel := netsim.NewBlackholeLoss(startTime, blackholeDuration, nil)
+
+	pathA := netsim.PathConfig{
+		Nodes:       []netsim.NodeID{"client", "relay1", "exit"},
+		OneWayDelay: 5 * time.Millisecond,
+		JitterPct:   0.0,
+		LossModel:   blackholeModel,
+	}
+
+	// Path B (slow) - remains available during blackhole
+	pathB := netsim.PathConfig{
+		Nodes:       []netsim.NodeID{"client", "relay2", "exit"},
+		OneWayDelay: 40 * time.Millisecond,
+		JitterPct:   0.0,
+		LossModel:   nil, // No loss on backup path
+	}
+
+	err := topo.AddParallelPaths([]netsim.PathConfig{pathA, pathB})
+	if err != nil {
+		return nil, fmt.Errorf("add parallel paths: %w", err)
+	}
+
+	return topo, nil
+}
+
 // AvailableScenarios returns a list of all available scenario names.
 func AvailableScenarios() []string {
-	return []string{"S0", "S1", "S2", "S3"}
+	return []string{"S0", "S1", "S2", "S3", "S4"}
 }

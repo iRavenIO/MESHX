@@ -27,11 +27,12 @@ type Link struct {
 	deliveryCh chan []byte
 
 	// Statistics
-	sentPkt        uint64 // Packets successfully queued
-	droppedPkt     uint64 // Packets dropped (loss + queue full)
-	lossDroppedPkt uint64 // Packets dropped due to loss model
-	sentBytes      uint64 // Bytes sent
-	droppedBytes   uint64 // Bytes dropped
+	sentPkt          uint64 // Packets successfully queued
+	droppedPkt       uint64 // Packets dropped (loss + queue full)
+	lossDroppedPkt   uint64 // Packets dropped due to loss model
+	blackholeDropped uint64 // Packets dropped due to blackhole (subset of lossDroppedPkt)
+	sentBytes        uint64 // Bytes sent
+	droppedBytes     uint64 // Bytes dropped
 }
 
 // NewLink creates a new network link with the given parameters.
@@ -81,6 +82,12 @@ func (l *Link) Send(data []byte) error {
 		l.droppedPkt++
 		l.lossDroppedPkt++
 		l.droppedBytes += uint64(pktSize)
+
+		// Check if this was a blackhole drop
+		if _, ok := l.LossModel.(*BlackholeLoss); ok {
+			l.blackholeDropped++
+		}
+
 		return nil // Drop due to loss model
 	}
 
@@ -163,11 +170,12 @@ func (l *Link) Stats() (sent uint64, dropped uint64) {
 
 // DetailedStats returns detailed link statistics.
 type LinkStats struct {
-	SentPkt        uint64
-	DroppedPkt     uint64
-	LossDroppedPkt uint64
-	SentBytes      uint64
-	DroppedBytes   uint64
+	SentPkt          uint64
+	DroppedPkt       uint64
+	LossDroppedPkt   uint64
+	BlackholeDropped uint64
+	SentBytes        uint64
+	DroppedBytes     uint64
 }
 
 // GetDetailedStats returns detailed statistics.
@@ -175,11 +183,12 @@ func (l *Link) GetDetailedStats() LinkStats {
 	l.queueMu.Lock()
 	defer l.queueMu.Unlock()
 	return LinkStats{
-		SentPkt:        l.sentPkt,
-		DroppedPkt:     l.droppedPkt,
-		LossDroppedPkt: l.lossDroppedPkt,
-		SentBytes:      l.sentBytes,
-		DroppedBytes:   l.droppedBytes,
+		SentPkt:          l.sentPkt,
+		DroppedPkt:       l.droppedPkt,
+		LossDroppedPkt:   l.lossDroppedPkt,
+		BlackholeDropped: l.blackholeDropped,
+		SentBytes:        l.sentBytes,
+		DroppedBytes:     l.droppedBytes,
 	}
 }
 

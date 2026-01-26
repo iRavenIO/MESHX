@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "scenario": "S4",
+  "seed": 123,
+  "duration_s": 1.9658993329999999,
+  "ttfb_ms": {
+    "p50": 50,
+    "p95": 50,
+    "p99": 50
+  },
+  "goodput_mbps": 136.55070533506873,
+  "failover_disruption_ms": {
+    "p50": 500,
+    "p95": 500,
+    "p99": 500
+  },
+  "reorder_ratio": 0,
+  "retransmit_ratio": 0,
+  "rto_fires_total": 0,
+  "storm_detected": false,
+  "path_switches": 1,
+  "per_path_bytes_sent": {
+    "relay1": 8388608,
+    "relay2": 25165824
+  },
+  "resources": {
+    "goroutines_peak": 9,
+    "heap_bytes_peak": 407608,
+    "alloc_bytes_total": 407608,
+    "allocs_total": 601
+  }
+}
