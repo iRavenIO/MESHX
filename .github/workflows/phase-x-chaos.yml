@@ -1,0 +1,310 @@
+name: Phase X Chaos Testing
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Run full chaos suite nightly
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Test mode (ci or full)'
+        required: false
+        default: 'ci'
+
+jobs:
+  chaos-quick:
+    name: Quick Chaos Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Run Phase X scenarios (CI mode)
+        env:
+          CHAOS_CI_MODE: "1"
+        run: |
+          cd tools/chaos
+          chmod +x run_phase_x.sh
+          ./run_phase_x.sh
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-test-results-ci
+          path: |
+            tools/chaos/test-results/
+            tools/chaos/test-metrics/
+          retention-days: 7
+
+      - name: Check for invariant violations
+        if: always()
+        run: |
+          VIOLATIONS=$(grep -r "CRITICAL INVARIANT VIOLATION" tools/chaos/test-results/ | wc -l || echo 0)
+          echo "Found $VIOLATIONS critical violations"
+          if [ "$VIOLATIONS" -gt 0 ]; then
+            echo "❌ Phase X FAILED: $VIOLATIONS critical invariant violations detected"
+            exit 1
+          fi
+          echo "✓ Phase X PASSED: No critical violations"
+
+      - name: Comment PR with results
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const resultsPath = 'tools/chaos/test-metrics/results.txt';
+
+            let body = '## Phase X Chaos Test Results\n\n';
+
+            if (fs.existsSync(resultsPath)) {
+              const results = fs.readFileSync(resultsPath, 'utf8');
+              const lines = results.split('\n').filter(l => l.trim());
+
+              const passed = lines.filter(l => l.includes('PASSED')).length;
+              const failed = lines.filter(l => l.includes('FAILED')).length;
+
+              body += `**Summary**: ${passed} passed, ${failed} failed\n\n`;
+              body += '| Scenario | Result | Duration |\n';
+              body += '|----------|--------|----------|\n';
+
+              lines.forEach(line => {
+                const parts = line.split(' ');
+                const scenario = parts[0];
+                const result = parts[1];
+                const duration = parts[2] + 's';
+                const emoji = result === 'PASSED' ? '✓' : '✗';
+                body += `| ${scenario} | ${emoji} ${result} | ${duration} |\n`;
+              });
+            } else {
+              body += '⚠️ Results file not found\n';
+            }
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+
+  chaos-individual:
+    name: Individual Scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - name: "S1 Internet Flapping"
+            test: "TestScenario_S1_InternetFlapping"
+            timeout: "10m"
+          - name: "S1 RTT Spikes"
+            test: "TestScenario_S1_RTTSpikes"
+            timeout: "10m"
+          - name: "S2 Long Partition"
+            test: "TestScenario_S2_LongPartition"
+            timeout: "15m"
+          - name: "S3 Gossip Attack"
+            test: "TestScenario_S3_GossipAttack"
+            timeout: "10m"
+          - name: "S4 Seed Failure"
+            test: "TestScenario_S4_SeedFailure"
+            timeout: "10m"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Run ${{ matrix.scenario.name }}
+        env:
+          CHAOS_CI_MODE: "1"
+        run: |
+          cd tools/chaos
+          go test -v -timeout ${{ matrix.scenario.timeout }} \
+            -run "^${{ matrix.scenario.test }}$" \
+            ./scenarios/...
+
+      - name: Check for violations
+        if: failure()
+        run: |
+          echo "Test failed - checking for invariant violations"
+          # Could parse test output for specific violation types
+
+  chaos-full:
+    name: Full Chaos Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Determine test mode
+        id: mode
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "full" ]; then
+            echo "ci_mode=0" >> $GITHUB_OUTPUT
+            echo "Running in FULL mode (extended durations)"
+          else
+            echo "ci_mode=1" >> $GITHUB_OUTPUT
+            echo "Running in CI mode (reduced durations)"
+          fi
+
+      - name: Run Phase X scenarios
+        env:
+          CHAOS_CI_MODE: ${{ steps.mode.outputs.ci_mode }}
+        run: |
+          cd tools/chaos
+          chmod +x run_phase_x.sh
+          ./run_phase_x.sh
+
+      - name: Generate tuning report
+        if: always()
+        run: |
+          chmod +x tools/chaos/generate_sample_report.sh
+          tools/chaos/generate_sample_report.sh
+
+      - name: Upload full results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-test-results-full
+          path: |
+            tools/chaos/test-results/
+            tools/chaos/test-metrics/
+            SAMPLE_TUNING_REPORT.md
+          retention-days: 30
+
+      - name: Analyze metrics
+        if: always()
+        run: |
+          echo "## Chaos Test Metrics" > metrics-summary.md
+          echo "" >> metrics-summary.md
+
+          if [ -f tools/chaos/test-metrics/results.txt ]; then
+            echo "### Test Results" >> metrics-summary.md
+            cat tools/chaos/test-metrics/results.txt >> metrics-summary.md
+          fi
+
+          cat metrics-summary.md
+
+      - name: Create issue on failure
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '🚨 Phase X Chaos Tests Failed',
+              body: `Phase X chaos testing suite failed in nightly run.
+
+              **Run**: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}
+              **Commit**: ${context.sha}
+
+              Please review the test results and investigate any invariant violations.`,
+              labels: ['phase-x', 'chaos-testing', 'bug']
+            });
+
+  chaos-soak:
+    name: Soak Test (Extended)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'full')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Run S5 Soak Test (CI mode)
+        env:
+          CHAOS_CI_MODE: "1"
+        run: |
+          cd tools/chaos
+          go test -v -timeout 20m \
+            -run "TestScenario_S5_SoakTest" \
+            ./scenarios/...
+
+      - name: Check memory leak indicators
+        if: always()
+        run: |
+          # Parse test output for memory growth warnings
+          if grep -q "WARNING: Memory usage has doubled" tools/chaos/test-results/TestScenario_S5_SoakTest.log 2>/dev/null; then
+            echo "⚠️ Potential memory leak detected"
+            exit 1
+          fi
+
+      - name: Check goroutine leak indicators
+        if: always()
+        run: |
+          # Parse test output for goroutine growth warnings
+          if grep -q "goroutines should not grow unbounded" tools/chaos/test-results/TestScenario_S5_SoakTest.log 2>/dev/null; then
+            echo "⚠️ Potential goroutine leak detected"
+            exit 1
+          fi
+
+  invariant-analysis:
+    name: Invariant Violation Analysis
+    runs-on: ubuntu-latest
+    needs: [chaos-quick]
+    if: always()
+
+    steps:
+      - name: Download test results
+        uses: actions/download-artifact@v4
+        with:
+          name: chaos-test-results-ci
+
+      - name: Analyze violations
+        run: |
+          echo "## Invariant Violation Analysis" > analysis.md
+          echo "" >> analysis.md
+
+          # Count violations by type
+          for invariant in NO_SELF_REVOCATION BOUNDED_RESOURCES NO_RETRY_STORM NO_OSCILLATION CONTROL_PLANE_PRIORITY AUTH_BOUNDARY FORWARD_SECRECY; do
+            count=$(grep -r "$invariant" test-results/ 2>/dev/null | wc -l || echo 0)
+            echo "- $invariant: $count violations" >> analysis.md
+          done
+
+          cat analysis.md
+
+      - name: Upload analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: invariant-analysis
+          path: analysis.md
+          retention-days: 7
