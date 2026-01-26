@@ -1,9 +1,11 @@
 package dataplane
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/iRavenIO/MESHX/core/pathcache"
 	"github.com/iRavenIO/MESHX/core/proto"
 )
 
@@ -66,6 +68,12 @@ func (fs FlowState) String() string {
 	}
 }
 
+// Errors specific to path management
+var (
+	ErrNoCandidatePaths  = fmt.Errorf("no candidate paths for promotion")
+	ErrPathAlreadyActive = fmt.Errorf("path already active")
+)
+
 // SenderState tracks sender-side flow state
 type SenderState struct {
 	NextSeq  uint64                    // Next sequence number to send
@@ -110,7 +118,7 @@ type PathSet struct {
 	FlowID       FlowID
 	ExitID       NodeID
 	ActivePaths  []*ActivePath
-	PathCacheRef interface{} // Reference to PathCache from Module 1
+	PathCache    pathcache.PathCache // Reference to PathCache from Module 1
 
 	// Hysteresis for promotion/demotion
 	PromotionHysteresis time.Duration // Default 5s
@@ -122,7 +130,7 @@ type PathSet struct {
 // ActivePath represents a path currently in use by a flow
 type ActivePath struct {
 	PathID uint32
-	Path   interface{} // Reference to pathcache.Path
+	Path   *pathcache.Path // Reference to pathcache.Path
 
 	Health *PathHealth
 
@@ -346,6 +354,116 @@ func (ps *PathSet) GetActivePaths() []*ActivePath {
 	paths := make([]*ActivePath, len(ps.ActivePaths))
 	copy(paths, ps.ActivePaths)
 	return paths
+}
+
+// Initialize populates the PathSet with top k paths from PathCache
+func (ps *PathSet) Initialize(k int) error {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+
+	if ps.PathCache == nil {
+		return fmt.Errorf("PathCache not set")
+	}
+
+	// Convert NodeID to pathcache.NodeID (they're both [32]byte, so direct assignment works)
+	var exitID pathcache.NodeID
+	copy(exitID[:], ps.ExitID[:])
+
+	// Get top k paths from PathCache
+	paths := ps.PathCache.GetPaths(exitID, k)
+	if len(paths) == 0 {
+		return ErrNoPathsAvailable
+	}
+
+	// Populate ActivePaths
+	for i, path := range paths {
+		activePath := &ActivePath{
+			PathID:     uint32(i),
+			Path:       path,
+			Health:     NewPathHealth(),
+			BBR:        NewBBRState(),
+			PromotedAt: time.Now(),
+		}
+		ps.ActivePaths = append(ps.ActivePaths, activePath)
+	}
+
+	return nil
+}
+
+// OnPathFailure handles path failure and promotes a replacement if available
+func (ps *PathSet) OnPathFailure(pathID uint32) error {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+
+	// Remove failed path
+	for i, ap := range ps.ActivePaths {
+		if ap.PathID == pathID {
+			ps.ActivePaths = append(ps.ActivePaths[:i], ps.ActivePaths[i+1:]...)
+			break
+		}
+	}
+
+	// Attempt to promote a replacement path
+	return ps.promoteCandidatePathLocked()
+}
+
+// promoteCandidatePathLocked promotes the best candidate path from PathCache
+// Must be called with ps.mu held
+func (ps *PathSet) promoteCandidatePathLocked() error {
+	if ps.PathCache == nil {
+		return fmt.Errorf("PathCache not set")
+	}
+
+	// Convert NodeID
+	var exitID pathcache.NodeID
+	copy(exitID[:], ps.ExitID[:])
+
+	// Get candidate paths from cache (top 5 to have options)
+	candidates := ps.PathCache.GetPaths(exitID, 5)
+
+	// Filter out already-active paths
+	var newCandidates []*pathcache.Path
+	for _, cand := range candidates {
+		isActive := false
+		for _, ap := range ps.ActivePaths {
+			if ap.Path != nil && pathIDsEqual(cand.PathID, ap.Path.PathID) {
+				isActive = true
+				break
+			}
+		}
+		if !isActive {
+			newCandidates = append(newCandidates, cand)
+		}
+	}
+
+	if len(newCandidates) == 0 {
+		return ErrNoCandidatePaths
+	}
+
+	// Promote best candidate (first in sorted list)
+	best := newCandidates[0]
+	nextPathID := uint32(len(ps.ActivePaths))
+
+	activePath := &ActivePath{
+		PathID:     nextPathID,
+		Path:       best,
+		Health:     NewPathHealth(),
+		BBR:        NewBBRState(),
+		PromotedAt: time.Now(),
+	}
+	ps.ActivePaths = append(ps.ActivePaths, activePath)
+
+	return nil
+}
+
+// pathIDsEqual compares two pathcache.PathIDs
+func pathIDsEqual(a, b pathcache.PathID) bool {
+	for i := 0; i < len(a); i++ {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // NewPathHealth creates a new path health instance
