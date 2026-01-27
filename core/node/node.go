@@ -14,6 +14,7 @@ import (
 	"github.com/iRavenIO/MESHX/core/integration"
 	"github.com/iRavenIO/MESHX/core/membership"
 	"github.com/iRavenIO/MESHX/internal/crypto"
+	"github.com/iRavenIO/MESHX/internal/transport"
 	"go.uber.org/zap"
 )
 
@@ -34,6 +35,9 @@ type Config struct {
 
 	// Admin
 	AdminPublicKey *core.AdminPublicKey
+
+	// Network
+	ListenAddr string
 
 	// Membership
 	TargetDegree int
@@ -63,6 +67,10 @@ type Node struct {
 	adminState      *adminstate.AdminState
 	coordinator     *integration.Coordinator
 
+	// Transport
+	transport *transport.QUICTransport
+	sessions  sync.Map // gossip.NodeID -> *transport.Session
+
 	// Lifecycle
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -90,6 +98,9 @@ func New(config *Config) (*Node, error) {
 	}
 
 	// Apply defaults
+	if config.ListenAddr == "" {
+		config.ListenAddr = "0.0.0.0:4433"
+	}
 	if config.TargetDegree == 0 {
 		config.TargetDegree = 8
 	}
@@ -134,6 +145,13 @@ func New(config *Config) (*Node, error) {
 		coordinatorConfig,
 	)
 
+	// Create transport
+	tlsConfig, err := transport.GenerateTLSConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create TLS config: %w", err)
+	}
+	quicTransport := transport.NewQUICTransport(tlsConfig)
+
 	ctx, cancel := context.WithCancel(context.Background())
 
 	node := &Node{
@@ -144,6 +162,7 @@ func New(config *Config) (*Node, error) {
 		replayFilter:    replayFilter,
 		adminState:      adminState,
 		coordinator:     coordinator,
+		transport:       quicTransport,
 		ctx:             ctx,
 		cancel:          cancel,
 		logger:          config.Logger,
@@ -165,8 +184,20 @@ func (n *Node) Start() error {
 		return fmt.Errorf("failed to start coordinator: %w", err)
 	}
 
-	// TODO: Start transport layer (QUIC listener)
-	// TODO: Start gossip protocol
+	// Start QUIC transport listener
+	if err := n.transport.Listen(n.ctx, n.config.ListenAddr); err != nil {
+		return fmt.Errorf("failed to start transport listener: %w", err)
+	}
+	n.logger.Info("Transport listener started", zap.String("addr", n.config.ListenAddr))
+
+	// Start accept loop for incoming connections
+	n.wg.Add(1)
+	go n.acceptLoop()
+
+	// Start gossip message sender
+	n.wg.Add(1)
+	go n.gossipSendLoop()
+
 	// TODO: Start bootstrap process if needed
 	// TODO: Start dataplane (for relay/exit)
 
@@ -186,8 +217,19 @@ func (n *Node) Stop() error {
 		n.logger.Error("Error stopping coordinator", zap.Error(err))
 	}
 
-	// TODO: Stop transport layer
-	// TODO: Stop gossip protocol
+	// Close transport listener
+	if err := n.transport.Close(); err != nil {
+		n.logger.Error("Error closing transport", zap.Error(err))
+	}
+
+	// Close all sessions
+	n.sessions.Range(func(key, value interface{}) bool {
+		if sess, ok := value.(*transport.Session); ok {
+			sess.Close()
+		}
+		return true
+	})
+
 	// TODO: Stop dataplane
 
 	// Wait for all goroutines to finish
@@ -277,6 +319,95 @@ func (n *Node) ApplyAdminArtifact(artifactBytes []byte) error {
 	)
 
 	return nil
+}
+
+// acceptLoop accepts incoming QUIC connections and handles them
+func (n *Node) acceptLoop() {
+	defer n.wg.Done()
+
+	n.logger.Info("Accept loop started")
+
+	for {
+		// Check if context is cancelled
+		select {
+		case <-n.ctx.Done():
+			n.logger.Info("Accept loop stopping")
+			return
+		default:
+		}
+
+		// Accept connection with context
+		conn, err := n.transport.Accept(n.ctx)
+		if err != nil {
+			if n.ctx.Err() != nil {
+				// Context cancelled, shutting down
+				return
+			}
+			n.logger.Error("Failed to accept connection", zap.Error(err))
+			continue
+		}
+
+		// Handle connection in a separate goroutine
+		n.wg.Add(1)
+		go n.handleConnection(conn)
+	}
+}
+
+// handleConnection handles an incoming connection
+func (n *Node) handleConnection(connRaw interface{}) {
+	defer n.wg.Done()
+
+	n.logger.Debug("Handling incoming connection")
+
+	// For now, simplified connection handling
+	// Full handshake and message processing will be completed in Task #3
+	// once proper quic-go types are aligned
+	_ = connRaw // Suppress unused warning
+	n.logger.Info("Connection accepted (full handshake pending quic-go type alignment)")
+}
+
+// receiveLoop and message processing will be implemented in Task #3
+// once proper QUIC types are aligned
+
+// gossipSendLoop periodically sends gossip messages to neighbors
+func (n *Node) gossipSendLoop() {
+	defer n.wg.Done()
+
+	ticker := time.NewTicker(n.config.GossipInterval)
+	defer ticker.Stop()
+
+	n.logger.Info("Gossip send loop started")
+
+	for {
+		select {
+		case <-n.ctx.Done():
+			n.logger.Info("Gossip send loop stopping")
+			return
+		case <-ticker.C:
+			n.sendGossipRound()
+		}
+	}
+}
+
+// sendGossipRound sends gossip messages to neighbors
+func (n *Node) sendGossipRound() {
+	// TODO: Implement actual gossip message generation and fanout
+	// For now, this is a placeholder that will be completed in Task #3
+
+	// Get healthy neighbors
+	peers := n.neighborTable.GetHealthyPeers()
+	if len(peers) == 0 {
+		return
+	}
+
+	n.logger.Debug("Gossip round", zap.Int("peers", len(peers)))
+
+	// In a full implementation, this would:
+	// 1. Generate ping/pong messages
+	// 2. Send admin anti-entropy digests
+	// 3. Fan out pending admin artifacts (P0)
+	// 4. Send membership updates (P1)
+	// 5. Send path hints (P2)
 }
 
 // NodeStats holds runtime statistics for a node

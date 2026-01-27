@@ -148,6 +148,7 @@ func runExit(cmd *cobra.Command, args []string) error {
 		IdentityKey:    identityKey,
 		Role:           node.NodeRoleExit,
 		AdminPublicKey: adminPubKey,
+		ListenAddr:     cfg.ListenAddr,
 		TargetDegree:   cfg.TargetDegree,
 		MaxDegree:      cfg.MaxDegree,
 		SeedNodes:      seedDescriptors,
@@ -323,9 +324,7 @@ func loadAdminPublicKey(path string) (*core.AdminPublicKey, error) {
 }
 
 func parseSeedNodes(seeds []string) ([]bootstrap.SeedDescriptor, error) {
-	// TODO: Parse seed node strings into SeedDescriptors
-	// Format: "nodeID@endpoint?region=us-west&role=relay"
-	return []bootstrap.SeedDescriptor{}, nil
+	return node.ParseSeedNodes(seeds)
 }
 
 func startMetricsServer(ctx context.Context, addr string) {
