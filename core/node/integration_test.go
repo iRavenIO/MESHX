@@ -12,6 +12,8 @@ import (
 
 	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/core/node/dataplane_adapter"
+	"github.com/iRavenIO/MESHX/core/proto"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
@@ -360,13 +362,22 @@ func dialNode(t *testing.T, source, target *Node) error {
 	// Register session on source node
 	source.sessions.Store(remoteNodeID, sess)
 
+	// Create dataplane adapter (Phase 5.3)
+	adapter := dataplane_adapter.NewQUICSessionIO(sess, remoteNodeID, 256, source.logger)
+	source.sessionAdapters.Store(remoteNodeID, adapter)
+
+	// Register chunk handler
+	adapter.OnChunk(func(from gossip.NodeID, chunk *proto.Chunk) {
+		source.handleIncomingChunk(from, chunk)
+	})
+
 	t.Logf("Handshake successful from %s to %s",
 		hex.EncodeToString(source.nodeID[:8]),
 		hex.EncodeToString(remoteNodeID[:8]))
 
 	// Start receive loop for this session
 	source.wg.Add(1)
-	go source.receiveLoop(sess, remoteNodeID)
+	go source.receiveLoop(sess, remoteNodeID, adapter)
 
 	return nil
 }
