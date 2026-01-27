@@ -2,7 +2,7 @@
 
 **Module Goal:** Implement offline-first admin tooling for MESHX network governance (node admission, revocation, bootstrap material generation, emergency recovery).
 
-**Status:** 🔄 **IN PROGRESS** (40%)
+**Status:** 🔄 **IN PROGRESS** (47%)
 **Start Date:** 2026-01-27
 
 ---
@@ -24,7 +24,7 @@ Module 4 provides human-in-the-loop governance for MESHX:
 |-------|-------------|--------|-------|-------|---------|
 | **Phase 1** | Admin-core (crypto, formats, audit) | ✅ COMPLETE | 63 | 8 | 1858d7e |
 | **Phase 2** | meshx-admin CLI | ✅ COMPLETE | - | 7 | b19de7c |
-| **Phase 3** | Integration with Module 3 gossip | ❌ NOT STARTED | - | - | - |
+| **Phase 3** | Integration with Module 3 gossip | 🔄 IN PROGRESS | 16 | 2 | e4d9b05 |
 | **Phase 4** | Documentation + threat model | ❌ NOT STARTED | - | - | - |
 | **Phase 5** | Review & freeze | ❌ NOT STARTED | - | - | - |
 
@@ -243,14 +243,53 @@ Artifact ID:  c9d8d45bcc302de128aec0fb1a987aa77710ebeaddb7e05e220a130919bbc0d2
 
 ---
 
-## Phase 3: Integration with Module 3 (NOT STARTED)
+## Phase 3: Integration with Module 3 (IN PROGRESS - 33%)
+
+**Status:** 🔄 IN PROGRESS (Part 1/3 complete)
+**Commit:** e4d9b05
+**Implementation Date:** 2026-01-27
+
+### Part 1/3: AdminState (COMPLETE)
+
+**Files Created:**
+- `core/adminstate/state.go` (480 lines) - Thread-safe admin state management
+- `core/adminstate/state_test.go` (550 lines) - 16 unit tests
+
+**Implemented:**
+- ✅ AdminState structure (nodes, revocations, artifacts by epoch)
+- ✅ ApplyArtifact (AddNode, RevokeNode with validation)
+- ✅ Query interface (IsAuthorized, IsRevoked, RoleOf, GetNodeInfo)
+- ✅ Epoch monotonicity enforcement (rollback prevention)
+- ✅ Split-view detection (conflicting artifacts at same epoch)
+- ✅ Bounded storage with GC (MaxEpochs, MaxAge, revocations always kept)
+- ✅ Anti-entropy support (GetArtifactsByEpochRange)
+- ✅ Signature verification, stats tracking
+- ✅ Thread-safe (RWMutex)
+
+**Test Results:**
+```
+$ go test -v -race ./core/adminstate/...
+PASS: 16 tests
+Race Detector: CLEAN
+```
+
+### Part 2/3: Gossip Transport (NOT STARTED)
 
 **Planned:**
-- Wire admin artifacts into gossip dissemination
-- AdminState in each node (tracks epochs, revocations)
-- Artifact validation at gossip ingress
-- Reject unauthorized/revoked peers
-- Tests: artifact → gossip → node apply
+- Add MessageTypeAdminArtifact to gossip
+- AdminArtifactMessage payload (max 10 artifacts)
+- P0 priority fanout for admin artifacts
+- Anti-entropy synchronization for artifacts
+- Size/throttle limits (max 10 per message, 16KB total)
+
+### Part 3/3: Validation & Integration (NOT STARTED)
+
+**Planned:**
+- ArtifactHandler: validate, apply, forward
+- Wire into Coordinator (check AdminState during message processing)
+- Wire into Membership (authorization check in handshake)
+- Configuration plumbing (admin keyset path, strict mode, GC settings)
+- Integration tests (5 tests: dissemination, validation, revocation, partial propagation, GC)
 
 ---
 
@@ -331,6 +370,7 @@ Artifact ID:  c9d8d45bcc302de128aec0fb1a987aa77710ebeaddb7e05e220a130919bbc0d2
 
 ---
 
-**MODULE 4 STATUS: 🔄 IN PROGRESS (40%)**
-**CURRENT PHASE: Phase 3 (Integration with Module 3)**
+**MODULE 4 STATUS: 🔄 IN PROGRESS (47%)**
+**CURRENT PHASE: Phase 3 (Part 1/3 complete - AdminState)**
+**NEXT: Part 2/3 (Gossip Transport Integration)**
 
