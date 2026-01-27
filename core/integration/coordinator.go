@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iRavenIO/MESHX/core/adminstate"
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
 	"github.com/iRavenIO/MESHX/core/membership"
@@ -20,10 +21,12 @@ type Coordinator struct {
 	localNodeID gossip.NodeID
 
 	// Subsystems
-	table           *membership.NeighborTable
-	recoveryManager *bootstrap.RecoveryManager
-	replayFilter    *gossip.ReplayFilter
-	seedSet         *bootstrap.SeedSet
+	table            *membership.NeighborTable
+	recoveryManager  *bootstrap.RecoveryManager
+	replayFilter     *gossip.ReplayFilter
+	seedSet          *bootstrap.SeedSet
+	adminState       *adminstate.AdminState
+	artifactHandler  *adminstate.ArtifactHandler
 
 	// Configuration
 	targetDegree        int
@@ -73,10 +76,16 @@ func NewCoordinator(
 	recoveryManager *bootstrap.RecoveryManager,
 	replayFilter *gossip.ReplayFilter,
 	seedSet *bootstrap.SeedSet,
+	adminState *adminstate.AdminState,
 	config *CoordinatorConfig,
 ) *Coordinator {
 	if config == nil {
 		config = DefaultCoordinatorConfig()
+	}
+
+	var artifactHandler *adminstate.ArtifactHandler
+	if adminState != nil {
+		artifactHandler = adminstate.NewArtifactHandler(adminState)
 	}
 
 	return &Coordinator{
@@ -85,6 +94,8 @@ func NewCoordinator(
 		recoveryManager:      recoveryManager,
 		replayFilter:         replayFilter,
 		seedSet:              seedSet,
+		adminState:           adminState,
+		artifactHandler:      artifactHandler,
 		targetDegree:         config.TargetDegree,
 		maxDegree:            config.MaxDegree,
 		checkInterval:        config.CheckInterval,
@@ -139,6 +150,8 @@ func (c *Coordinator) ProcessGossipMessage(msg *gossip.MessageEnvelope, publicKe
 		return c.handlePeerLeave(peer, msg)
 	case gossip.MessageTypePeerSuspect:
 		return c.handlePeerSuspect(peer, msg)
+	case gossip.MessageTypeAdminArtifact:
+		return c.handleAdminArtifact(peer, msg)
 	default:
 		// Other message types (PathHint, AntiEntropy) handled elsewhere
 		return nil
@@ -194,6 +207,31 @@ func (c *Coordinator) handlePeerSuspect(peer *membership.Peer, msg *gossip.Messa
 	if peer.IsSuspicious(10 * time.Second) {
 		peer.UpdateState(membership.PeerSuspect)
 	}
+
+	return nil
+}
+
+// handleAdminArtifact processes an admin artifact message
+func (c *Coordinator) handleAdminArtifact(peer *membership.Peer, msg *gossip.MessageEnvelope) error {
+	// Skip if admin support is disabled
+	if c.artifactHandler == nil {
+		return nil
+	}
+
+	// Decode AdminArtifactMessage from payload
+	artifactMsg, err := gossip.DecodeAdminArtifactMessage(msg.Payload)
+	if err != nil {
+		return fmt.Errorf("failed to decode admin artifact message: %w", err)
+	}
+
+	// Process artifacts
+	result, err := c.artifactHandler.ProcessArtifactMessage(artifactMsg)
+	if err != nil {
+		return fmt.Errorf("failed to process artifacts: %w", err)
+	}
+
+	// Log result (in production, emit events or metrics)
+	_ = result // TODO: Emit events for AdminEpochAdvanced, NodeAuthorized, NodeRevoked
 
 	return nil
 }

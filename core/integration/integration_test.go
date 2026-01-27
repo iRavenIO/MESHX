@@ -46,8 +46,8 @@ func CreateTestNode(t *testing.T, region, asn string) *TestNode {
 	recovery := bootstrap.NewRecoveryManager(nodeID, 8, seedSet)
 	replayFilter := gossip.NewReplayFilter(1000, 60*time.Second)
 
-	// Create coordinator
-	coordinator := NewCoordinator(nodeID, table, recovery, replayFilter, seedSet, nil)
+	// Create coordinator (no admin state for integration tests)
+	coordinator := NewCoordinator(nodeID, table, recovery, replayFilter, seedSet, nil, nil)
 
 	return &TestNode{
 		NodeID:       nodeID,

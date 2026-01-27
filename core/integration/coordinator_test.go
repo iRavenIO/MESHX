@@ -32,8 +32,8 @@ func setupCoordinatorTest(t *testing.T) (*Coordinator, gossip.NodeID, ed25519.Pr
 	recoveryMgr := bootstrap.NewRecoveryManager(localNodeID, 8, seedSet)
 	replayFilter := gossip.NewReplayFilter(1000, 60*time.Second)
 
-	// Create coordinator
-	coordinator := NewCoordinator(localNodeID, table, recoveryMgr, replayFilter, seedSet, nil)
+	// Create coordinator (no admin state for basic tests)
+	coordinator := NewCoordinator(localNodeID, table, recoveryMgr, replayFilter, seedSet, nil, nil)
 
 	return coordinator, localNodeID, priv, seedSet
 }
