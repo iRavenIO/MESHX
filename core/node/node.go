@@ -9,6 +9,7 @@ import (
 
 	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/adminstate"
+	"github.com/iRavenIO/MESHX/core/dataplane/normalizer"
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
 	"github.com/iRavenIO/MESHX/core/integration"
@@ -53,6 +54,10 @@ type Config struct {
 	GossipInterval     time.Duration
 	GossipFanout       int
 	AntiEntropyEnabled bool
+
+	// Dataplane (Phase 5.5)
+	NormalizerEnabled bool
+	NormalizerProfile string // "default", "aggressive", "conservative", "stealth"
 
 	// Logging
 	Logger *zap.Logger
@@ -121,6 +126,12 @@ func New(config *Config) (*Node, error) {
 	if config.GossipFanout == 0 {
 		config.GossipFanout = 3
 	}
+	// Normalizer defaults (Phase 5.5)
+	if config.NormalizerProfile == "" {
+		config.NormalizerProfile = "default"
+	}
+	// Normalizer disabled by default for now; can be enabled via config
+	// config.NormalizerEnabled defaults to false
 
 	// Derive node ID (convert crypto.NodeID to gossip.NodeID)
 	cryptoNodeID := crypto.DeriveNodeID(config.IdentityKey.PublicKey)
@@ -389,12 +400,29 @@ func (n *Node) handleConnection(connRaw interface{}) {
 	n.sessions.Store(remoteNodeID, sess)
 
 	// Create dataplane adapter with bounded queue (max 256 chunks)
-	adapter := dataplane_adapter.NewQUICSessionIO(sess, remoteNodeID, 256, n.logger)
+	baseAdapter := dataplane_adapter.NewQUICSessionIO(sess, remoteNodeID, 256, n.logger)
+
+	// Wrap adapter with traffic normalizer (Phase 5.5)
+	var adapter dataplane_adapter.SessionIO = baseAdapter
+	if n.config.NormalizerEnabled {
+		normCfg := n.getNormalizerConfig()
+		norm, err := normalizer.New(baseAdapter, remoteNodeID, normCfg, n.logger)
+		if err != nil {
+			n.logger.Error("Failed to create normalizer, using unwrapped adapter",
+				zap.Error(err))
+		} else {
+			adapter = norm
+			n.logger.Debug("Enabled traffic normalizer for session",
+				zap.String("remote", hex.EncodeToString(remoteNodeID[:8])),
+				zap.String("profile", n.config.NormalizerProfile))
+		}
+	}
+
 	n.sessionAdapters.Store(remoteNodeID, adapter)
 
 	// Register chunk handler (will be set by role-specific logic)
-	// For now, just log incoming chunks
-	adapter.OnChunk(func(from gossip.NodeID, chunk *proto.Chunk) {
+	// Note: We register on the baseAdapter since that's where chunks arrive
+	baseAdapter.OnChunk(func(from gossip.NodeID, chunk *proto.Chunk) {
 		n.handleIncomingChunk(from, chunk)
 	})
 
@@ -403,7 +431,7 @@ func (n *Node) handleConnection(connRaw interface{}) {
 
 	// Start receive loop for this session
 	n.wg.Add(1)
-	go n.receiveLoop(sess, remoteNodeID, adapter)
+	go n.receiveLoop(sess, remoteNodeID, baseAdapter)
 }
 
 // handleIncomingChunk processes incoming dataplane chunks
@@ -475,6 +503,20 @@ func (n *Node) startDataplane() error {
 	}
 
 	return nil
+}
+
+// getNormalizerConfig returns the normalizer configuration based on the profile
+func (n *Node) getNormalizerConfig() normalizer.Config {
+	switch n.config.NormalizerProfile {
+	case "aggressive":
+		return normalizer.AggressiveConfig()
+	case "conservative":
+		return normalizer.ConservativeConfig()
+	case "stealth":
+		return normalizer.StealthConfig()
+	default:
+		return normalizer.DefaultConfig()
+	}
 }
 
 // Gossip methods are now in gossip.go

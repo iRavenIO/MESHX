@@ -27,8 +27,9 @@ type ExitHandler struct {
 
 // FlowContext holds state for an active flow at the exit
 type FlowContext struct {
-	Flow      *dataplane.Flow
-	SessionIO dataplane_adapter.SessionIO
+	Flow       *dataplane.Flow
+	SessionIO  dataplane_adapter.SessionIO
+	PendingAck *proto.FlowSetupAck // Pending FlowSetupAck to send
 
 	cancel context.CancelFunc
 }
@@ -41,8 +42,8 @@ func NewExitHandler(nodeID gossip.NodeID, logger *zap.Logger) *ExitHandler {
 	}
 }
 
-// ProcessFlowSetup handles a flow setup request
-func (eh *ExitHandler) ProcessFlowSetup(setup *proto.FlowSetup, sessionIO dataplane_adapter.SessionIO) error {
+// ProcessFlowSetup handles a flow setup request and returns the FlowSetupAck to send
+func (eh *ExitHandler) ProcessFlowSetup(setup *proto.FlowSetup, sessionIO dataplane_adapter.SessionIO) (*proto.FlowSetupAck, error) {
 	// Convert to dataplane FlowID
 	var flowID dataplane.FlowID
 	copy(flowID[:], setup.FlowId)
@@ -89,19 +90,20 @@ func (eh *ExitHandler) ProcessFlowSetup(setup *proto.FlowSetup, sessionIO datapl
 		eh.handleEchoPayload(flowCtx, payload)
 	})
 
-	// Send FlowSetupAck back to client
+	// Create FlowSetupAck to send back to client
 	// (In full implementation, this would include E2E key exchange)
 	ack := &proto.FlowSetupAck{
 		FlowId:           setup.FlowId,
 		RecvWindowChunks: sendWindow, // Tell client our receive window
+		Proto:            setup.Proto,
+		Timestamp:        setup.Timestamp,
 		// Ephemeral keys, etc. would go here in full implementation
 	}
-	_ = ack // TODO: Serialize and send back via sessionIO in ProcessChunk path
 
 	eh.logger.Info("Flow established",
 		zap.String("flow_id", hex.EncodeToString(flowID[:8])))
 
-	return nil
+	return ack, nil
 }
 
 // ProcessChunk handles an incoming chunk for an established flow

@@ -26,7 +26,9 @@ const (
 	MessageTypePing
 	MessageTypePong
 	MessageTypeAdminArtifact
-	MessageTypeChunk // Dataplane chunk transport
+	MessageTypeChunk        // Dataplane chunk transport
+	MessageTypeFlowSetup    // Flow setup request (Client -> Exit)
+	MessageTypeFlowSetupAck // Flow setup acknowledgment (Exit -> Client)
 )
 
 // String returns string representation of MessageType
@@ -50,6 +52,10 @@ func (mt MessageType) String() string {
 		return "AdminArtifact"
 	case MessageTypeChunk:
 		return "Chunk"
+	case MessageTypeFlowSetup:
+		return "FlowSetup"
+	case MessageTypeFlowSetupAck:
+		return "FlowSetupAck"
 	default:
 		return "Unknown"
 	}

@@ -192,6 +192,10 @@ func (n *Node) processMessage(sess *transport.Session, remoteNodeID gossip.NodeI
 		n.handleAdminArtifact(sess, remoteNodeID, envelope)
 	case gossip.MessageTypeChunk:
 		n.handleChunk(sess, remoteNodeID, envelope)
+	case gossip.MessageTypeFlowSetup:
+		n.handleFlowSetup(sess, remoteNodeID, envelope)
+	case gossip.MessageTypeFlowSetupAck:
+		n.handleFlowSetupAck(sess, remoteNodeID, envelope)
 	default:
 		n.logger.Debug("Unknown message type",
 			zap.Uint8("type", uint8(envelope.Type)))
@@ -286,6 +290,101 @@ func (n *Node) handleChunk(sess *transport.Session, remoteNodeID gossip.NodeID, 
 
 	// Forward to adapter's chunk handler
 	adapter.HandleIncomingChunk(&chunk)
+}
+
+// handleFlowSetup handles flow setup requests (Phase 5.5)
+func (n *Node) handleFlowSetup(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	// Only exit nodes handle FlowSetup
+	if n.config.Role != NodeRoleExit {
+		n.logger.Debug("Received FlowSetup on non-exit node, ignoring")
+		return
+	}
+
+	// Deserialize FlowSetup
+	var flowSetup proto.FlowSetup
+	if err := protobuf.Unmarshal(envelope.Payload, &flowSetup); err != nil {
+		n.logger.Debug("Failed to unmarshal FlowSetup", zap.Error(err))
+		return
+	}
+
+	n.logger.Info("Received FlowSetup",
+		zap.String("from", hex.EncodeToString(remoteNodeID[:8])),
+		zap.String("flow_id", hex.EncodeToString(flowSetup.FlowId[:8])))
+
+	// Look up session adapter
+	adapterRaw, ok := n.sessionAdapters.Load(remoteNodeID)
+	if !ok {
+		n.logger.Debug("No adapter for FlowSetup sender")
+		return
+	}
+
+	adapter, ok := adapterRaw.(dataplane_adapter.SessionIO)
+	if !ok {
+		n.logger.Error("Invalid adapter type")
+		return
+	}
+
+	// Process flow setup via exit handler
+	if n.exitHandler != nil {
+		ack, err := n.exitHandler.ProcessFlowSetup(&flowSetup, adapter)
+		if err != nil {
+			n.logger.Debug("Failed to process FlowSetup", zap.Error(err))
+			return
+		}
+
+		// Send FlowSetupAck back to client
+		ackBytes, err := protobuf.Marshal(ack)
+		if err != nil {
+			n.logger.Error("Failed to marshal FlowSetupAck", zap.Error(err))
+			return
+		}
+
+		// Create message envelope
+		ackEnvelope := gossip.NewMessageEnvelope(gossip.MessageTypeFlowSetupAck, n.nodeID, 5, ackBytes)
+		if err := ackEnvelope.Sign(n.config.IdentityKey.PrivateKey); err != nil {
+			n.logger.Error("Failed to sign FlowSetupAck", zap.Error(err))
+			return
+		}
+
+		// Encode and send
+		envBytes, err := ackEnvelope.Encode()
+		if err != nil {
+			n.logger.Error("Failed to encode FlowSetupAck envelope", zap.Error(err))
+			return
+		}
+
+		if err := sess.SendMessage(envBytes); err != nil {
+			n.logger.Debug("Failed to send FlowSetupAck", zap.Error(err))
+			return
+		}
+
+		n.logger.Info("Sent FlowSetupAck",
+			zap.String("to", hex.EncodeToString(remoteNodeID[:8])),
+			zap.String("flow_id", hex.EncodeToString(flowSetup.FlowId[:8])))
+	}
+}
+
+// handleFlowSetupAck handles flow setup acknowledgments (Phase 5.5)
+func (n *Node) handleFlowSetupAck(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	// Only clients handle FlowSetupAck
+	if n.config.Role != NodeRoleClient {
+		n.logger.Debug("Received FlowSetupAck on non-client node, ignoring")
+		return
+	}
+
+	// Deserialize FlowSetupAck
+	var flowSetupAck proto.FlowSetupAck
+	if err := protobuf.Unmarshal(envelope.Payload, &flowSetupAck); err != nil {
+		n.logger.Debug("Failed to unmarshal FlowSetupAck", zap.Error(err))
+		return
+	}
+
+	n.logger.Info("Received FlowSetupAck",
+		zap.String("from", hex.EncodeToString(remoteNodeID[:8])),
+		zap.String("flow_id", hex.EncodeToString(flowSetupAck.FlowId[:8])))
+
+	// TODO: Forward to client SDK flow handler
+	// This will be wired when we integrate the client SDK more tightly
 }
 
 // SendAdminArtifact sends an admin artifact to all neighbors (P0 priority)

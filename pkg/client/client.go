@@ -218,7 +218,7 @@ func (c *Client) OpenFlow(ctx context.Context, exitNodeID []byte, dest string) (
 
 	// Wrap in gossip envelope
 	envelope := gossip.NewMessageEnvelope(
-		gossip.MessageTypeChunk, // TODO: Add MessageTypeFlowSetup
+		gossip.MessageTypeFlowSetup,
 		c.nodeID,
 		5,
 		setupBytes,
@@ -303,6 +303,13 @@ func (c *Client) handleStream(streamRaw interface{}) {
 
 	// Process message
 	switch envelope.Type {
+	case gossip.MessageTypeFlowSetupAck:
+		var ack proto.FlowSetupAck
+		if err := protobuf.Unmarshal(envelope.Payload, &ack); err != nil {
+			c.logger.Debug("Failed to unmarshal FlowSetupAck", zap.Error(err))
+			return
+		}
+		c.handleFlowSetupAck(&ack)
 	case gossip.MessageTypeChunk:
 		var chunk proto.Chunk
 		if err := protobuf.Unmarshal(envelope.Payload, &chunk); err != nil {
@@ -315,6 +322,38 @@ func (c *Client) handleStream(streamRaw interface{}) {
 		}
 	default:
 		c.logger.Debug("Unknown message type", zap.Uint8("type", uint8(envelope.Type)))
+	}
+}
+
+// handleFlowSetupAck processes a FlowSetupAck from the exit node
+func (c *Client) handleFlowSetupAck(ack *proto.FlowSetupAck) {
+	var flowID dataplane.FlowID
+	copy(flowID[:], ack.FlowId)
+
+	c.logger.Info("Received FlowSetupAck",
+		zap.String("flow_id", hex.EncodeToString(flowID[:8])),
+		zap.Uint32("recv_window", ack.RecvWindowChunks))
+
+	// Look up flow
+	flowVal, ok := c.flows.Load(flowID)
+	if !ok {
+		c.logger.Debug("FlowSetupAck for unknown flow", zap.String("flow_id", hex.EncodeToString(flowID[:8])))
+		return
+	}
+
+	flowConn, ok := flowVal.(*FlowConn)
+	if !ok {
+		c.logger.Error("Invalid flow type in map")
+		return
+	}
+
+	// Update flow state
+	// In full implementation: verify signature, derive E2E keys from ephemeral keys
+	// For Phase 5.5: just mark as established
+	if !flowConn.flow.IsEstablished() {
+		flowConn.flow.SetEstablished()
+		c.logger.Info("Flow fully established",
+			zap.String("flow_id", hex.EncodeToString(flowID[:8])))
 	}
 }
 
