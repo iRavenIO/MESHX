@@ -147,11 +147,14 @@ func (as *AdminState) ApplyArtifact(artifact *core.Artifact) error {
 	// Check for split-view (same epoch, different artifact)
 	if existing, exists := as.artifactsByEpoch[artifact.Epoch]; exists {
 		for _, existingArtifact := range existing {
-			if existingArtifact.ID() != artifact.ID() {
-				as.stats.SplitViewAlerts++
-				return fmt.Errorf("split-view detected: epoch=%d has conflicting artifacts",
-					artifact.Epoch)
+			if existingArtifact.ID() == artifact.ID() {
+				// Already applied this exact artifact - idempotent no-op
+				return nil
 			}
+			// Different artifact ID at same epoch - split-view
+			as.stats.SplitViewAlerts++
+			return fmt.Errorf("split-view detected: epoch=%d has conflicting artifacts",
+				artifact.Epoch)
 		}
 	}
 
