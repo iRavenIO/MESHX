@@ -1,0 +1,428 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/iRavenIO/MESHX/admin/core"
+	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
+	"github.com/iRavenIO/MESHX/core/node"
+	"github.com/iRavenIO/MESHX/internal/crypto"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"gopkg.in/natefinch/lumberjack.v2"
+)
+
+type RelayConfig struct {
+	// Node identity
+	IdentityKeyFile string `mapstructure:"identity_key"`
+	AdminPubKeyFile string `mapstructure:"admin_pub_key"`
+
+	// Network
+	ListenAddr string   `mapstructure:"listen_addr"`
+	SeedNodes  []string `mapstructure:"seed_nodes"`
+
+	// Membership
+	TargetDegree int `mapstructure:"target_degree"`
+	MaxDegree    int `mapstructure:"max_degree"`
+
+	// Relay-specific
+	MaxQueues int `mapstructure:"max_queues"`
+	QueueSize int `mapstructure:"queue_size"`
+
+	// Monitoring
+	MetricsAddr string `mapstructure:"metrics_addr"`
+	HealthAddr  string `mapstructure:"health_addr"`
+	LogLevel    string `mapstructure:"log_level"`
+	LogFile     string `mapstructure:"log_file"`
+}
+
+var (
+	cfgFile    string
+	cfg        RelayConfig
+	meshxNode  *node.Node
+	logger     *zap.Logger
+	reloadChan = make(chan os.Signal, 1)
+)
+
+func main() {
+	rootCmd := &cobra.Command{
+		Use:   "meshx-relay",
+		Short: "MESHX Relay Node",
+		Long:  "Run a MESHX overlay network relay node for forwarding traffic",
+		RunE:  runRelay,
+	}
+
+	rootCmd.Flags().StringVarP(&cfgFile, "config", "c", "", "Config file (default: /etc/meshx/relay.yaml)")
+	rootCmd.Flags().String("listen", "0.0.0.0:4433", "Listen address")
+	rootCmd.Flags().String("identity", "/etc/meshx/relay.key", "Identity private key file")
+	rootCmd.Flags().String("admin-pub", "/etc/meshx/admin.pub", "Admin public key file")
+	rootCmd.Flags().String("metrics", "127.0.0.1:9090", "Metrics HTTP address (localhost only)")
+	rootCmd.Flags().String("health", "127.0.0.1:9091", "Health HTTP address (localhost only)")
+	rootCmd.Flags().String("log-level", "info", "Log level (debug, info, warn, error)")
+	rootCmd.Flags().StringSlice("seeds", []string{}, "Seed node endpoints")
+
+	viper.BindPFlag("listen_addr", rootCmd.Flags().Lookup("listen"))
+	viper.BindPFlag("identity_key", rootCmd.Flags().Lookup("identity"))
+	viper.BindPFlag("admin_pub_key", rootCmd.Flags().Lookup("admin-pub"))
+	viper.BindPFlag("metrics_addr", rootCmd.Flags().Lookup("metrics"))
+	viper.BindPFlag("health_addr", rootCmd.Flags().Lookup("health"))
+	viper.BindPFlag("log_level", rootCmd.Flags().Lookup("log-level"))
+	viper.BindPFlag("seed_nodes", rootCmd.Flags().Lookup("seeds"))
+
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runRelay(cmd *cobra.Command, args []string) error {
+	// Load config
+	if err := loadConfig(); err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+
+	// Setup logger
+	var err error
+	logger, err = setupLogger(cfg.LogLevel, cfg.LogFile)
+	if err != nil {
+		return fmt.Errorf("failed to setup logger: %w", err)
+	}
+	defer logger.Sync()
+
+	logger.Info("Starting MESHX Relay Node",
+		zap.String("listen", cfg.ListenAddr),
+		zap.Int("target_degree", cfg.TargetDegree),
+		zap.Int("max_degree", cfg.MaxDegree),
+		zap.Int("max_queues", cfg.MaxQueues),
+		zap.Int("queue_size", cfg.QueueSize),
+	)
+
+	// Load identity key
+	identityKey, err := loadIdentityKey(cfg.IdentityKeyFile)
+	if err != nil {
+		return fmt.Errorf("failed to load identity key: %w", err)
+	}
+
+	nodeID := crypto.DeriveNodeID(identityKey.PublicKey)
+	logger.Info("Node identity",
+		zap.String("node_id", hex.EncodeToString(nodeID[:])),
+	)
+
+	// Load admin public key (optional)
+	var adminPubKey *core.AdminPublicKey
+	if cfg.AdminPubKeyFile != "" {
+		adminPubKey, err = loadAdminPublicKey(cfg.AdminPubKeyFile)
+		if err != nil {
+			logger.Warn("Failed to load admin public key, continuing without admin support",
+				zap.Error(err))
+		} else {
+			logger.Info("Admin support enabled")
+		}
+	}
+
+	// Parse seed nodes
+	seedDescriptors, err := parseSeedNodes(cfg.SeedNodes)
+	if err != nil {
+		return fmt.Errorf("failed to parse seed nodes: %w", err)
+	}
+
+	// Create node
+	nodeConfig := &node.Config{
+		IdentityKey:    identityKey,
+		Role:           node.NodeRoleRelay,
+		AdminPublicKey: adminPubKey,
+		TargetDegree:   cfg.TargetDegree,
+		MaxDegree:      cfg.MaxDegree,
+		SeedNodes:      seedDescriptors,
+		Logger:         logger,
+	}
+
+	meshxNode, err = node.New(nodeConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create node: %w", err)
+	}
+
+	// Start monitoring endpoints
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go startMetricsServer(ctx, cfg.MetricsAddr)
+	go startHealthServer(ctx, cfg.HealthAddr)
+
+	// Start node
+	if err := meshxNode.Start(); err != nil {
+		return fmt.Errorf("failed to start node: %w", err)
+	}
+
+	// Setup signal handling
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(reloadChan, syscall.SIGHUP)
+
+	logger.Info("Relay node running")
+
+	// Wait for shutdown or reload signal
+	for {
+		sig := <-sigChan
+		switch sig {
+		case syscall.SIGHUP:
+			logger.Info("Received SIGHUP, reloading configuration")
+			if err := handleReload(); err != nil {
+				logger.Error("Config reload failed", zap.Error(err))
+			} else {
+				logger.Info("Config reloaded successfully")
+			}
+		case syscall.SIGINT, syscall.SIGTERM:
+			logger.Info("Received shutdown signal, stopping...")
+			cancel()
+			if err := meshxNode.Stop(); err != nil {
+				logger.Error("Error during shutdown", zap.Error(err))
+			}
+			logger.Info("Shutdown complete")
+			return nil
+		}
+	}
+}
+
+func loadConfig() error {
+	if cfgFile != "" {
+		viper.SetConfigFile(cfgFile)
+	} else {
+		viper.SetConfigName("relay")
+		viper.AddConfigPath("/etc/meshx")
+		viper.AddConfigPath("$HOME/.meshx")
+		viper.AddConfigPath(".")
+	}
+
+	// Set defaults
+	viper.SetDefault("target_degree", 8)
+	viper.SetDefault("max_degree", 16)
+	viper.SetDefault("max_queues", 10000)
+	viper.SetDefault("queue_size", 1000)
+	viper.SetDefault("log_level", "info")
+
+	if err := viper.ReadInConfig(); err != nil {
+		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+			return err
+		}
+		// Config file not found, use defaults
+	}
+
+	return viper.Unmarshal(&cfg)
+}
+
+func setupLogger(level, logFile string) (*zap.Logger, error) {
+	// Parse log level
+	var zapLevel zapcore.Level
+	if err := zapLevel.UnmarshalText([]byte(level)); err != nil {
+		return nil, fmt.Errorf("invalid log level: %s", level)
+	}
+
+	// Configure encoder
+	encoderConfig := zapcore.EncoderConfig{
+		TimeKey:        "ts",
+		LevelKey:       "level",
+		NameKey:        "logger",
+		CallerKey:      "caller",
+		MessageKey:     "msg",
+		StacktraceKey:  "stacktrace",
+		LineEnding:     zapcore.DefaultLineEnding,
+		EncodeLevel:    zapcore.LowercaseLevelEncoder,
+		EncodeTime:     zapcore.ISO8601TimeEncoder,
+		EncodeDuration: zapcore.StringDurationEncoder,
+		EncodeCaller:   zapcore.ShortCallerEncoder,
+	}
+
+	var writeSyncer zapcore.WriteSyncer
+	if logFile != "" {
+		// Use lumberjack for log rotation
+		writeSyncer = zapcore.AddSync(&lumberjack.Logger{
+			Filename:   logFile,
+			MaxSize:    100, // megabytes
+			MaxBackups: 10,
+			MaxAge:     30, // days
+			Compress:   true,
+		})
+	} else {
+		writeSyncer = zapcore.AddSync(os.Stdout)
+	}
+
+	core := zapcore.NewCore(
+		zapcore.NewJSONEncoder(encoderConfig),
+		writeSyncer,
+		zapLevel,
+	)
+
+	return zap.New(core, zap.AddCaller()), nil
+}
+
+func loadIdentityKey(path string) (*crypto.IdentityKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// If key doesn't exist, generate a new one
+		if os.IsNotExist(err) {
+			logger.Info("Identity key not found, generating new key", zap.String("path", path))
+			key, err := crypto.GenerateIdentityKey()
+			if err != nil {
+				return nil, fmt.Errorf("failed to generate key: %w", err)
+			}
+
+			if err := os.WriteFile(path, key.PrivateKey, 0600); err != nil {
+				return nil, fmt.Errorf("failed to save key: %w", err)
+			}
+
+			return key, nil
+		}
+		return nil, err
+	}
+
+	if len(data) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("invalid key size: %d", len(data))
+	}
+
+	privKey := ed25519.PrivateKey(data)
+	pubKey := privKey.Public().(ed25519.PublicKey)
+
+	return &crypto.IdentityKey{
+		PrivateKey: privKey,
+		PublicKey:  pubKey,
+	}, nil
+}
+
+func loadAdminPublicKey(path string) (*core.AdminPublicKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(data) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid admin public key size: %d", len(data))
+	}
+
+	return &core.AdminPublicKey{
+		PublicKey: ed25519.PublicKey(data),
+	}, nil
+}
+
+func parseSeedNodes(seeds []string) ([]bootstrap.SeedDescriptor, error) {
+	// TODO: Parse seed node strings into SeedDescriptors
+	// Format: "nodeID@endpoint?region=us-west&role=relay"
+	return []bootstrap.SeedDescriptor{}, nil
+}
+
+func startMetricsServer(ctx context.Context, addr string) {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+
+	server := &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		server.Shutdown(shutdownCtx)
+	}()
+
+	logger.Info("Metrics server listening", zap.String("addr", addr))
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logger.Error("Metrics server failed", zap.Error(err))
+	}
+}
+
+func startHealthServer(ctx context.Context, addr string) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", handleHealth)
+	mux.HandleFunc("/ready", handleReady)
+	mux.HandleFunc("/stats", handleStats)
+
+	server := &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		server.Shutdown(shutdownCtx)
+	}()
+
+	logger.Info("Health server listening", zap.String("addr", addr))
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logger.Error("Health server failed", zap.Error(err))
+	}
+}
+
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	if meshxNode == nil {
+		http.Error(w, "node not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	health := meshxNode.GetHealth()
+
+	w.Header().Set("Content-Type", "application/json")
+	if health.Status == "healthy" {
+		w.WriteHeader(http.StatusOK)
+	} else {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+
+	json.NewEncoder(w).Encode(health)
+}
+
+func handleReady(w http.ResponseWriter, r *http.Request) {
+	if meshxNode == nil {
+		http.Error(w, "node not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	health := meshxNode.GetHealth()
+
+	if health.Status == "healthy" || health.Status == "degraded" {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("ready\n"))
+	} else {
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
+	}
+}
+
+func handleStats(w http.ResponseWriter, r *http.Request) {
+	if meshxNode == nil {
+		http.Error(w, "node not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	stats := meshxNode.GetStats()
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(stats)
+}
+
+func handleReload() error {
+	// Reload configuration
+	if err := loadConfig(); err != nil {
+		return fmt.Errorf("failed to reload config: %w", err)
+	}
+
+	// TODO: Apply config changes to running node
+	// For now, just log the reload
+	logger.Info("Configuration reloaded (dynamic reconfiguration not yet implemented)")
+
+	return nil
+}

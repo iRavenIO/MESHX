@@ -1,0 +1,301 @@
+package node
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/iRavenIO/MESHX/admin/core"
+	"github.com/iRavenIO/MESHX/core/adminstate"
+	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
+	"github.com/iRavenIO/MESHX/core/integration"
+	"github.com/iRavenIO/MESHX/core/membership"
+	"github.com/iRavenIO/MESHX/internal/crypto"
+	"go.uber.org/zap"
+)
+
+// NodeRole represents the role of this node in the network
+type NodeRole string
+
+const (
+	NodeRoleRelay  NodeRole = "relay"
+	NodeRoleExit   NodeRole = "exit"
+	NodeRoleClient NodeRole = "client"
+)
+
+// Config holds the configuration for a MESHX node
+type Config struct {
+	// Identity
+	IdentityKey *crypto.IdentityKey
+	Role        NodeRole
+
+	// Admin
+	AdminPublicKey *core.AdminPublicKey
+
+	// Membership
+	TargetDegree int
+	MaxDegree    int
+
+	// Bootstrap
+	SeedNodes []bootstrap.SeedDescriptor
+
+	// Gossip
+	GossipInterval     time.Duration
+	GossipFanout       int
+	AntiEntropyEnabled bool
+
+	// Logging
+	Logger *zap.Logger
+}
+
+// Node represents a MESHX overlay network node
+type Node struct {
+	config *Config
+
+	// Core components
+	nodeID          gossip.NodeID
+	neighborTable   *membership.NeighborTable
+	recoveryManager *bootstrap.RecoveryManager
+	replayFilter    *gossip.ReplayFilter
+	adminState      *adminstate.AdminState
+	coordinator     *integration.Coordinator
+
+	// Lifecycle
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	logger *zap.Logger
+}
+
+// New creates a new MESHX node with the given configuration
+func New(config *Config) (*Node, error) {
+	if config == nil {
+		return nil, fmt.Errorf("config cannot be nil")
+	}
+
+	if config.IdentityKey == nil {
+		return nil, fmt.Errorf("identity key is required")
+	}
+
+	if config.Logger == nil {
+		var err error
+		config.Logger, err = zap.NewProduction()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create logger: %w", err)
+		}
+	}
+
+	// Apply defaults
+	if config.TargetDegree == 0 {
+		config.TargetDegree = 8
+	}
+	if config.MaxDegree == 0 {
+		config.MaxDegree = 16
+	}
+	if config.GossipInterval == 0 {
+		config.GossipInterval = 1 * time.Second
+	}
+	if config.GossipFanout == 0 {
+		config.GossipFanout = 3
+	}
+
+	// Derive node ID (convert crypto.NodeID to gossip.NodeID)
+	cryptoNodeID := crypto.DeriveNodeID(config.IdentityKey.PublicKey)
+	var nodeID gossip.NodeID
+	copy(nodeID[:], cryptoNodeID[:])
+
+	// Create core components
+	neighborTable := membership.NewNeighborTable(config.TargetDegree, config.MaxDegree)
+
+	seedSet := bootstrap.NewSeedSet(config.SeedNodes)
+	recoveryManager := bootstrap.NewRecoveryManager(nodeID, config.TargetDegree, seedSet)
+
+	replayFilter := gossip.NewReplayFilter(10000, 5*time.Minute)
+
+	// Create admin state if admin key provided
+	var adminState *adminstate.AdminState
+	if config.AdminPublicKey != nil {
+		adminState = adminstate.NewAdminState(config.AdminPublicKey, adminstate.DefaultConfig())
+	}
+
+	// Create coordinator
+	coordinatorConfig := integration.DefaultCoordinatorConfig()
+	coordinator := integration.NewCoordinator(
+		nodeID,
+		neighborTable,
+		recoveryManager,
+		replayFilter,
+		seedSet,
+		adminState,
+		coordinatorConfig,
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	node := &Node{
+		config:          config,
+		nodeID:          nodeID,
+		neighborTable:   neighborTable,
+		recoveryManager: recoveryManager,
+		replayFilter:    replayFilter,
+		adminState:      adminState,
+		coordinator:     coordinator,
+		ctx:             ctx,
+		cancel:          cancel,
+		logger:          config.Logger,
+	}
+
+	return node, nil
+}
+
+// Start starts the node and all its subsystems
+func (n *Node) Start() error {
+	n.logger.Info("Starting MESHX node",
+		zap.String("node_id", hex.EncodeToString(n.nodeID[:])),
+		zap.String("role", string(n.config.Role)),
+		zap.Int("target_degree", n.config.TargetDegree),
+	)
+
+	// Start coordinator
+	if err := n.coordinator.Start(); err != nil {
+		return fmt.Errorf("failed to start coordinator: %w", err)
+	}
+
+	// TODO: Start transport layer (QUIC listener)
+	// TODO: Start gossip protocol
+	// TODO: Start bootstrap process if needed
+	// TODO: Start dataplane (for relay/exit)
+
+	n.logger.Info("MESHX node started successfully")
+	return nil
+}
+
+// Stop gracefully stops the node and all its subsystems
+func (n *Node) Stop() error {
+	n.logger.Info("Stopping MESHX node")
+
+	// Cancel context to signal shutdown
+	n.cancel()
+
+	// Stop coordinator
+	if err := n.coordinator.Stop(); err != nil {
+		n.logger.Error("Error stopping coordinator", zap.Error(err))
+	}
+
+	// TODO: Stop transport layer
+	// TODO: Stop gossip protocol
+	// TODO: Stop dataplane
+
+	// Wait for all goroutines to finish
+	n.wg.Wait()
+
+	n.logger.Info("MESHX node stopped")
+	return nil
+}
+
+// Wait blocks until the node is stopped
+func (n *Node) Wait() {
+	<-n.ctx.Done()
+}
+
+// GetNodeID returns the node's identifier
+func (n *Node) GetNodeID() gossip.NodeID {
+	return n.nodeID
+}
+
+// GetStats returns current node statistics
+func (n *Node) GetStats() NodeStats {
+	tableStats := n.neighborTable.GetStats()
+	coordinatorStats := n.coordinator.GetStats()
+
+	stats := NodeStats{
+		NodeID:           hex.EncodeToString(n.nodeID[:]),
+		Role:             string(n.config.Role),
+		TotalPeers:       tableStats.TotalPeers,
+		HealthyPeers:     tableStats.StateCount[membership.PeerHealthy],
+		RecoveryState:    n.recoveryManager.GetState().String(),
+		RecoveryTriggers: coordinatorStats.RecoveryTriggers,
+	}
+
+	if n.adminState != nil {
+		adminStats := n.adminState.GetStats()
+		stats.AdminMaxEpoch = adminStats.MaxEpochSeen
+		stats.AdminTotalUpdates = adminStats.ArtifactsStored
+	}
+
+	return stats
+}
+
+// GetHealth returns the node's health status
+func (n *Node) GetHealth() HealthStatus {
+	tableStats := n.neighborTable.GetStats()
+	recoveryState := n.recoveryManager.GetState()
+
+	status := HealthStatus{
+		Healthy:       recoveryState == bootstrap.StateHealthy,
+		RecoveryState: recoveryState.String(),
+		PeerCount:     tableStats.TotalPeers,
+		TargetPeers:   n.config.TargetDegree,
+	}
+
+	// Determine overall health
+	if recoveryState == bootstrap.StateHealthy && tableStats.TotalPeers >= n.config.TargetDegree {
+		status.Status = "healthy"
+	} else if recoveryState == bootstrap.StateDegraded {
+		status.Status = "degraded"
+	} else if recoveryState == bootstrap.StateRecovering {
+		status.Status = "recovering"
+	} else {
+		status.Status = "starting"
+	}
+
+	return status
+}
+
+// ApplyAdminArtifact applies an admin artifact to the node's admin state
+func (n *Node) ApplyAdminArtifact(artifactBytes []byte) error {
+	if n.adminState == nil {
+		return fmt.Errorf("admin state not enabled")
+	}
+
+	artifact, err := core.DeserializeArtifact(artifactBytes)
+	if err != nil {
+		return fmt.Errorf("failed to deserialize artifact: %w", err)
+	}
+
+	if err := n.adminState.ApplyArtifact(artifact); err != nil {
+		return fmt.Errorf("failed to apply artifact: %w", err)
+	}
+
+	n.logger.Info("Applied admin artifact",
+		zap.Uint64("epoch", artifact.Epoch),
+		zap.String("type", string(artifact.Type)),
+	)
+
+	return nil
+}
+
+// NodeStats holds runtime statistics for a node
+type NodeStats struct {
+	NodeID              string
+	Role                string
+	TotalPeers          int
+	HealthyPeers        int
+	RecoveryState       string
+	RecoveryTriggers    uint64
+	AdminMaxEpoch       uint64
+	AdminTotalUpdates   int
+}
+
+// HealthStatus represents the health status of a node
+type HealthStatus struct {
+	Status        string // "healthy", "degraded", "recovering", "starting"
+	Healthy       bool
+	RecoveryState string
+	PeerCount     int
+	TargetPeers   int
+}

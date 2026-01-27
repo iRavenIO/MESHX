@@ -1,0 +1,54 @@
+[Unit]
+Description=MESHX Exit Node
+Documentation=https://github.com/iRavenIO/MESHX
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=meshx
+Group=meshx
+
+# Restart policy
+Restart=on-failure
+RestartSec=10
+StartLimitInterval=300
+StartLimitBurst=5
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Writable directories
+ReadWritePaths=/var/lib/meshx /var/log/meshx
+
+# Process limits
+LimitNOFILE=65536
+LimitNPROC=512
+
+# Environment
+Environment="GOMAXPROCS=4"
+
+# Command
+ExecStart=/usr/local/bin/meshx-exit --config=/etc/meshx/exit.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=meshx-exit
+
+[Install]
+WantedBy=multi-user.target

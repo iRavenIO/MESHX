@@ -1,0 +1,48 @@
+# MESHX Exit Node Configuration
+
+# Node Identity
+identity_key: /etc/meshx/exit.key
+admin_pub_key: /etc/meshx/admin.pub
+
+# Network
+listen_addr: "0.0.0.0:4433"
+
+# Seed Nodes (bootstrap)
+# Format: nodeID@endpoint?region=us-west&role=relay
+seed_nodes:
+  # - "node1_id@seed1.meshx.example.com:4433?region=us-east&role=relay"
+  # - "node2_id@seed2.meshx.example.com:4433?region=eu-west&role=relay"
+
+# Membership Parameters
+target_degree: 8   # Target number of healthy neighbors
+max_degree: 16     # Maximum number of neighbors
+
+# Exit-specific Settings
+max_flows: 10000          # Maximum concurrent flows
+max_bandwidth_mbps: 1000  # Maximum bandwidth in Mbps (0 = unlimited)
+
+# Allowed Destinations (security policy)
+allowed_dests:
+  - "*"  # Allow all destinations (WARNING: production exits should restrict this)
+  # Examples of restrictive policies:
+  # - "*.wikipedia.org"
+  # - "*.archive.org"
+  # - "!*.gov"  # Deny all .gov domains
+  # - "!10.0.0.0/8"  # Deny private IPs
+
+# Monitoring Endpoints (localhost only for security)
+metrics_addr: "127.0.0.1:9090"  # Prometheus metrics
+health_addr: "127.0.0.1:9091"   # Health/ready/stats endpoints
+
+# Logging
+log_level: "info"  # debug, info, warn, error
+log_file: "/var/log/meshx/exit.log"
+
+# Production Notes:
+# 1. Generate identity key: meshx-admin keygen --file /etc/meshx/exit.key
+# 2. Obtain admin public key from network administrator
+# 3. Add at least 3 seed nodes from different regions
+# 4. Exit nodes require careful destination policy configuration
+# 5. Monitor bandwidth usage via metrics endpoint
+# 6. Consider legal implications of running an exit node
+# 7. Set max_bandwidth_mbps to prevent network saturation

@@ -1,0 +1,38 @@
+# MESHX Relay Node Configuration
+
+# Node Identity
+identity_key: /etc/meshx/relay.key
+admin_pub_key: /etc/meshx/admin.pub
+
+# Network
+listen_addr: "0.0.0.0:4433"
+
+# Seed Nodes (bootstrap)
+# Format: nodeID@endpoint?region=us-west&role=relay
+seed_nodes:
+  # - "node1_id@seed1.meshx.example.com:4433?region=us-east&role=relay"
+  # - "node2_id@seed2.meshx.example.com:4433?region=eu-west&role=relay"
+
+# Membership Parameters
+target_degree: 8   # Target number of healthy neighbors
+max_degree: 16     # Maximum number of neighbors
+
+# Relay-specific Settings
+max_queues: 10000  # Maximum relay queues
+queue_size: 1000   # Size of each relay queue (chunks)
+
+# Monitoring Endpoints (localhost only for security)
+metrics_addr: "127.0.0.1:9090"  # Prometheus metrics
+health_addr: "127.0.0.1:9091"   # Health/ready/stats endpoints
+
+# Logging
+log_level: "info"  # debug, info, warn, error
+log_file: "/var/log/meshx/relay.log"
+
+# Production Notes:
+# 1. Generate identity key: meshx-admin keygen --file /etc/meshx/relay.key
+# 2. Obtain admin public key from network administrator
+# 3. Add at least 3 seed nodes from different regions
+# 4. Adjust target_degree based on network size (8-16 typical)
+# 5. Monitor metrics at http://localhost:9090/metrics
+# 6. Check health at http://localhost:9091/health
