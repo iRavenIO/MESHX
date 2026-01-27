@@ -25,6 +25,7 @@ const (
 	MessageTypeAntiEntropy
 	MessageTypePing
 	MessageTypePong
+	MessageTypeAdminArtifact
 )
 
 // String returns string representation of MessageType
@@ -44,6 +45,8 @@ func (mt MessageType) String() string {
 		return "Ping"
 	case MessageTypePong:
 		return "Pong"
+	case MessageTypeAdminArtifact:
+		return "AdminArtifact"
 	default:
 		return "Unknown"
 	}

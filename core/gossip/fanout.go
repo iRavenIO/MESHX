@@ -22,6 +22,7 @@ type FanoutManager struct {
 	// Rate limiting
 	lastGossip time.Time
 	msgCount   int // Messages sent in current period
+	p0Count    int // P0 messages sent (separate tracking)
 
 	// Peer selection randomness
 	rng *rand.Rand
@@ -86,6 +87,7 @@ func (fm *FanoutManager) ShouldGossip() bool {
 	if now.Sub(fm.lastGossip) >= fm.gossipPeriod {
 		fm.lastGossip = now
 		fm.msgCount = 0
+		fm.p0Count = 0 // Reset P0 count as well
 		return true
 	}
 
@@ -95,6 +97,18 @@ func (fm *FanoutManager) ShouldGossip() bool {
 	}
 
 	fm.msgCount++
+	return true
+}
+
+// ShouldGossipP0 checks if we should gossip a P0 (high-priority) message
+// P0 messages bypass normal rate limits but are still tracked for bandwidth caps
+func (fm *FanoutManager) ShouldGossipP0() bool {
+	fm.mu.Lock()
+	defer fm.mu.Unlock()
+
+	// P0 messages always allowed (bypass normal rate limits)
+	// But tracked separately for monitoring and global bandwidth enforcement
+	fm.p0Count++
 	return true
 }
 
@@ -185,6 +199,7 @@ func (fm *FanoutManager) GetStats() FanoutStats {
 		Fanout:       fm.fanout,
 		GossipPeriod: fm.gossipPeriod,
 		MsgCount:     fm.msgCount,
+		P0Count:      fm.p0Count,
 		LastGossip:   fm.lastGossip,
 	}
 }
@@ -194,5 +209,6 @@ type FanoutStats struct {
 	Fanout       int
 	GossipPeriod time.Duration
 	MsgCount     int
+	P0Count      int // P0 (high-priority) messages sent
 	LastGossip   time.Time
 }
