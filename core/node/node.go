@@ -15,6 +15,7 @@ import (
 	"github.com/iRavenIO/MESHX/core/membership"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/iRavenIO/MESHX/internal/transport"
+	"github.com/quic-go/quic-go"
 	"go.uber.org/zap"
 )
 
@@ -353,16 +354,35 @@ func (n *Node) acceptLoop() {
 }
 
 // handleConnection handles an incoming connection
-// Note: Full implementation requires proper quic-go connection types
-// This will be completed with proper type handling in integration phase
 func (n *Node) handleConnection(connRaw interface{}) {
 	defer n.wg.Done()
 
-	n.logger.Info("Connection accepted (simplified handler - full wiring in integration tests)")
+	// Type assert to quic.Connection
+	conn, ok := connRaw.(quic.Connection)
+	if !ok {
+		n.logger.Error("Failed to type assert connection to quic.Connection")
+		return
+	}
 
-	// Full connection handling with proper handshake, session management,
-	// and message processing will be implemented when we have proper
-	// integration test infrastructure that can validate the end-to-end flow
+	// Perform handshake
+	sess, remoteNodeID, err := n.PerformHandshake(conn)
+	if err != nil {
+		n.logger.Warn("Handshake failed",
+			zap.Error(err))
+		// Close connection with error code
+		conn.CloseWithError(1, "handshake failed")
+		return
+	}
+
+	// Register session
+	n.sessions.Store(remoteNodeID, sess)
+
+	n.logger.Info("Session established",
+		zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
+
+	// Start receive loop for this session
+	n.wg.Add(1)
+	go n.receiveLoop(sess, remoteNodeID)
 }
 
 // Gossip methods are now in gossip.go

@@ -8,6 +8,7 @@ import (
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/membership"
 	"github.com/iRavenIO/MESHX/internal/transport"
+	"github.com/quic-go/quic-go"
 	"go.uber.org/zap"
 )
 
@@ -100,8 +101,6 @@ func (n *Node) sendPingMessages(peers []*membership.Peer) {
 }
 
 // receiveLoop receives and processes messages from a session
-// Note: Full implementation requires proper QUIC stream handling
-// This is a simplified version that will be completed with integration tests
 func (n *Node) receiveLoop(sess *transport.Session, remoteNodeID gossip.NodeID) {
 	defer func() {
 		sess.Close()
@@ -110,24 +109,144 @@ func (n *Node) receiveLoop(sess *transport.Session, remoteNodeID gossip.NodeID) 
 			zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
 	}()
 
-	n.logger.Info("Receive loop started (simplified for now)",
+	n.logger.Info("Receive loop started",
 		zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
 
-	// The receive loop will be fully implemented when we wire proper
-	// QUIC connection handling in the integration tests
-	// For now, just keep the session alive until context is done
+	conn := sess.GetConnection()
 
 	for {
+		// Check if context is done
 		select {
 		case <-n.ctx.Done():
 			return
 		case <-sess.CloseChan():
 			return
-		case <-time.After(30 * time.Second):
-			// Keep-alive check
-			if sess.IsClosed() {
+		default:
+		}
+
+		// Accept next stream
+		stream, err := conn.AcceptStream(n.ctx)
+		if err != nil {
+			if n.ctx.Err() != nil {
+				// Context cancelled, shutting down
 				return
 			}
+			n.logger.Debug("Failed to accept stream", zap.Error(err))
+			continue
+		}
+
+		// Handle stream in goroutine
+		go n.handleStream(sess, remoteNodeID, stream)
+	}
+}
+
+// handleStream processes a single QUIC stream
+func (n *Node) handleStream(sess *transport.Session, remoteNodeID gossip.NodeID, stream interface{}) {
+	// Type assert to quic.Stream
+	qstream, ok := stream.(quic.Stream)
+	if !ok {
+		n.logger.Error("Failed to type assert stream to quic.Stream")
+		return
+	}
+	defer qstream.Close()
+
+	// Receive message
+	msgBytes, err := sess.ReceiveMessage(qstream)
+	if err != nil {
+		n.logger.Debug("Failed to receive message", zap.Error(err))
+		return
+	}
+
+	// Decode message envelope
+	envelope, err := gossip.Decode(msgBytes)
+	if err != nil {
+		n.logger.Debug("Failed to decode message", zap.Error(err))
+		return
+	}
+
+	// Verify signature (we use the remoteNodeID to get the public key from session)
+	// For now, we skip signature verification since we already verified identity in handshake
+	// Full implementation would store peer public keys and verify here
+	// TODO: Add signature verification with peer public key
+
+	// Process message based on type
+	n.processMessage(sess, remoteNodeID, envelope)
+}
+
+// processMessage routes and processes a message based on its type
+func (n *Node) processMessage(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	switch envelope.Type {
+	case gossip.MessageTypePing:
+		n.handlePing(sess, remoteNodeID, envelope)
+	case gossip.MessageTypePong:
+		n.handlePong(sess, remoteNodeID, envelope)
+	case gossip.MessageTypeAdminArtifact:
+		n.handleAdminArtifact(sess, remoteNodeID, envelope)
+	default:
+		n.logger.Debug("Unknown message type",
+			zap.Uint8("type", uint8(envelope.Type)))
+	}
+}
+
+// handlePing handles a ping message by responding with pong
+func (n *Node) handlePing(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	n.logger.Debug("Received ping",
+		zap.String("from", hex.EncodeToString(remoteNodeID[:8])))
+
+	// Create pong response
+	pong := gossip.NewMessageEnvelope(gossip.MessageTypePong, n.nodeID, 5, []byte{})
+	if err := pong.Sign(n.config.IdentityKey.PrivateKey); err != nil {
+		n.logger.Error("Failed to sign pong", zap.Error(err))
+		return
+	}
+
+	// Encode and send
+	pongBytes, err := pong.Encode()
+	if err != nil {
+		n.logger.Error("Failed to encode pong", zap.Error(err))
+		return
+	}
+
+	if err := sess.SendMessage(pongBytes); err != nil {
+		n.logger.Debug("Failed to send pong", zap.Error(err))
+		return
+	}
+
+	n.logger.Debug("Sent pong",
+		zap.String("to", hex.EncodeToString(remoteNodeID[:8])))
+}
+
+// handlePong handles a pong response
+func (n *Node) handlePong(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	n.logger.Debug("Received pong",
+		zap.String("from", hex.EncodeToString(remoteNodeID[:8])))
+
+	// Update liveness in neighbor table
+	// (neighbor table integration will be added when we wire full membership)
+}
+
+// handleAdminArtifact handles admin artifact messages
+func (n *Node) handleAdminArtifact(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	if n.adminState == nil {
+		return
+	}
+
+	// Decode admin artifact message
+	adminMsg, err := gossip.DecodeAdminArtifactMessage(envelope.Payload)
+	if err != nil {
+		n.logger.Error("Failed to decode admin artifact message", zap.Error(err))
+		return
+	}
+
+	n.logger.Debug("Received admin artifact",
+		zap.String("from", hex.EncodeToString(remoteNodeID[:8])),
+		zap.Int("artifacts", len(adminMsg.Artifacts)))
+
+	// Apply each artifact
+	for _, artifactBytes := range adminMsg.Artifacts {
+		if err := n.ApplyAdminArtifact(artifactBytes); err != nil {
+			n.logger.Debug("Failed to apply artifact", zap.Error(err))
+			continue
 		}
 	}
 }

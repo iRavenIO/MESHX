@@ -1,9 +1,11 @@
 package node
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/gossip"
@@ -119,20 +121,13 @@ func DeserializeHello(data []byte) (*HelloMessage, error) {
 
 // PerformHandshake performs the node identity handshake
 func (n *Node) PerformHandshake(conn quic.Connection) (*transport.Session, gossip.NodeID, error) {
-	// Convert gossip.NodeID to crypto.NodeID
-	var localCryptoID crypto.NodeID
-	copy(localCryptoID[:], n.nodeID[:])
-
-	// Create session
-	sess := transport.NewSession(conn, localCryptoID, n.logger)
-
 	// Send our Hello
-	if err := n.sendHello(sess); err != nil {
+	if err := n.sendHello(conn); err != nil {
 		return nil, gossip.NodeID{}, fmt.Errorf("failed to send hello: %w", err)
 	}
 
 	// Receive peer's Hello
-	remoteHello, err := n.receiveHello(sess)
+	remoteHello, err := n.receiveHello(conn)
 	if err != nil {
 		return nil, gossip.NodeID{}, fmt.Errorf("failed to receive hello: %w", err)
 	}
@@ -167,7 +162,12 @@ func (n *Node) PerformHandshake(conn quic.Connection) (*transport.Session, gossi
 		}
 	}
 
-	// Update session with remote identity
+	// Convert gossip.NodeID to crypto.NodeID
+	var localCryptoID crypto.NodeID
+	copy(localCryptoID[:], n.nodeID[:])
+
+	// Create session after successful handshake
+	sess := transport.NewSession(conn, localCryptoID, n.logger)
 	sess.SetRemoteIdentity(localCryptoID, remoteHello.PublicKey, remoteHello.Role)
 	sess.MarkEstablished()
 
@@ -179,7 +179,7 @@ func (n *Node) PerformHandshake(conn quic.Connection) (*transport.Session, gossi
 }
 
 // sendHello sends our Hello message to the peer
-func (n *Node) sendHello(sess *transport.Session) error {
+func (n *Node) sendHello(conn quic.Connection) error {
 	// Build Hello message
 	hello := &HelloMessage{
 		Magic:     HelloMagic,
@@ -190,30 +190,57 @@ func (n *Node) sendHello(sess *transport.Session) error {
 	}
 	copy(hello.NodeID[:], n.nodeID[:])
 
-	// Sign the message (everything except signature field)
-	msgToSign := SerializeHello(hello)[:len(SerializeHello(hello))-64] // Without signature
+	// Sign the message (serialize without signature first)
+	msgToSign := SerializeHello(hello) // Signature is nil, so it won't be included
 	signature := ed25519.Sign(n.config.IdentityKey.PrivateKey, msgToSign)
 	hello.Signature = signature
 
 	// Serialize with signature
 	helloBytes := SerializeHello(hello)
 
-	// Send over QUIC stream
-	return sess.SendMessage(helloBytes)
+	// Open stream and send
+	stream, err := conn.OpenStreamSync(context.Background())
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+
+	// Write message length (4 bytes) followed by message
+	length := uint32(len(helloBytes))
+	if err := binary.Write(stream, binary.BigEndian, length); err != nil {
+		return err
+	}
+
+	if _, err := stream.Write(helloBytes); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // receiveHello receives and deserializes a Hello message from the peer
-func (n *Node) receiveHello(sess *transport.Session) (*HelloMessage, error) {
+func (n *Node) receiveHello(conn quic.Connection) (*HelloMessage, error) {
 	// Accept a stream
-	stream, err := sess.AcceptStream()
+	stream, err := conn.AcceptStream(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	defer stream.Close()
 
-	// Receive message
-	helloBytes, err := sess.ReceiveMessage(stream)
-	if err != nil {
+	// Read message length (4 bytes)
+	var length uint32
+	if err := binary.Read(stream, binary.BigEndian, &length); err != nil {
+		return nil, err
+	}
+
+	// Sanity check on message length (max 10MB)
+	if length > 10*1024*1024 {
+		return nil, fmt.Errorf("message too large: %d", length)
+	}
+
+	// Read message
+	helloBytes := make([]byte, length)
+	if _, err := io.ReadFull(stream, helloBytes); err != nil {
 		return nil, err
 	}
 
@@ -227,12 +254,18 @@ func (n *Node) verifyHello(hello *HelloMessage) bool {
 		return false
 	}
 
+	// Save signature before nullifying
+	sig := hello.Signature
+
 	// Reconstruct message to verify (without signature)
 	hello.Signature = nil
 	msgToVerify := SerializeHello(hello)
 
+	// Restore signature
+	hello.Signature = sig
+
 	// Verify signature
-	return ed25519.Verify(hello.PublicKey, msgToVerify, hello.Signature)
+	return ed25519.Verify(hello.PublicKey, msgToVerify, sig)
 }
 
 // abs returns absolute value of int64
