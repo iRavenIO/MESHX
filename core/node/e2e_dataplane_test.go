@@ -29,20 +29,16 @@ func TestE2E_ClientRelayExit_Echo_RealSockets(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Generate admin key
-	adminKey, err := core.GenerateAdminKey()
-	require.NoError(t, err)
-
 	// Create exit node
+	// Note: No adminState configured for E2E test - allows all connections
 	exitKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
 	exitCfg := &Config{
-		IdentityKey:    exitKey,
-		Role:           NodeRoleExit,
-		AdminPublicKey: adminKey.PublicOnly(),
-		ListenAddr:     "127.0.0.1:14433",
-		Logger:         logger.Named("exit"),
+		IdentityKey: exitKey,
+		Role:        NodeRoleExit,
+		ListenAddr:  "127.0.0.1:14433",
+		Logger:      logger.Named("exit"),
 	}
 
 	exitNode, err := New(exitCfg)
@@ -57,11 +53,10 @@ func TestE2E_ClientRelayExit_Echo_RealSockets(t *testing.T) {
 	require.NoError(t, err)
 
 	relayCfg := &Config{
-		IdentityKey:    relayKey,
-		Role:           NodeRoleRelay,
-		AdminPublicKey: adminKey.PublicOnly(),
-		ListenAddr:     "127.0.0.1:14434",
-		Logger:         logger.Named("relay"),
+		IdentityKey: relayKey,
+		Role:        NodeRoleRelay,
+		ListenAddr:  "127.0.0.1:14434",
+		Logger:      logger.Named("relay"),
 		SeedNodes: []bootstrap.SeedDescriptor{
 			{Endpoints: []string{"127.0.0.1:14433"}}, // Exit node as seed
 		},
@@ -74,7 +69,17 @@ func TestE2E_ClientRelayExit_Echo_RealSockets(t *testing.T) {
 	require.NoError(t, err)
 	defer relayNode.Stop()
 
-	// Give nodes time to establish sessions
+	// Wait for relay to establish session with exit (its seed)
+	t.Log("Waiting for relay to connect to exit seed...")
+	require.NotNil(t, relayNode.seedConnector, "relay should have seed connector")
+	err = relayNode.seedConnector.WaitForSeeds(ctx, 10*time.Second)
+	require.NoError(t, err, "relay should connect to exit within 10s")
+
+	stats := relayNode.seedConnector.GetStats()
+	t.Logf("Relay seed connector: active=%d, desired=%d", stats.ActiveSessions, stats.Desired)
+	require.True(t, stats.ActiveSessions > 0, "relay should have at least one seed session")
+
+	// Give a moment for routing to stabilize
 	time.Sleep(500 * time.Millisecond)
 
 	// Create client
@@ -122,6 +127,18 @@ func TestE2E_ClientRelayExit_Echo_RealSockets(t *testing.T) {
 	assert.Equal(t, testPayload, recvBuf[:n])
 
 	t.Logf("Successfully echoed %d bytes through relay", n)
+
+	// Phase 5.5: Verify relay flow routing table
+	require.NotNil(t, relayNode.relayFlowRoutes, "relay should have flow routing table")
+	flowRouteStats := relayNode.relayFlowRoutes.GetStats()
+	assert.Equal(t, 1, flowRouteStats.TotalMappings, "relay should have 1 flow mapping")
+	t.Logf("Relay flow routes: %d mappings", flowRouteStats.TotalMappings)
+
+	// Verify exit handler has the flow
+	require.NotNil(t, exitNode.exitHandler, "exit should have handler")
+	exitStats := exitNode.exitHandler.GetStats()
+	assert.Equal(t, 1, exitStats.ActiveFlows, "exit should have 1 active flow")
+	t.Logf("Exit active flows: %d", exitStats.ActiveFlows)
 
 	// Verify metrics show normalizer was active
 	// (This would check normalizer metrics if normalizer was enabled)
