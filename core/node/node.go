@@ -75,6 +75,10 @@ type Node struct {
 	sessions         sync.Map // gossip.NodeID -> *transport.Session
 	sessionAdapters  sync.Map // gossip.NodeID -> dataplane_adapter.SessionIO
 
+	// Dataplane (role-specific)
+	exitHandler    *ExitHandler           // Only for exit nodes
+	relayForwarder *RelayForwarderManager // Only for relay nodes
+
 	// Lifecycle
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -201,8 +205,12 @@ func (n *Node) Start() error {
 	// Start gossip subsystem
 	n.startGossip()
 
+	// Initialize role-specific dataplane components (M3)
+	if err := n.startDataplane(); err != nil {
+		return fmt.Errorf("failed to start dataplane: %w", err)
+	}
+
 	// TODO: Start bootstrap process if needed
-	// TODO: Start dataplane (for relay/exit)
 
 	n.logger.Info("MESHX node started successfully")
 	return nil
@@ -399,14 +407,74 @@ func (n *Node) handleConnection(connRaw interface{}) {
 }
 
 // handleIncomingChunk processes incoming dataplane chunks
-// This is a placeholder that will be overridden by role-specific logic
+// Routes to role-specific handlers
 func (n *Node) handleIncomingChunk(from gossip.NodeID, chunk *proto.Chunk) {
-	// Default implementation: log and drop
-	// Role-specific implementations will override this via adapter.OnChunk()
-	n.logger.Debug("Received chunk (no handler)",
+	n.logger.Debug("Received chunk",
 		zap.String("from", hex.EncodeToString(from[:8])),
 		zap.Int("hop_header_len", len(chunk.HopHeaderCiphertext)),
 		zap.Int("e2e_len", len(chunk.E2ECiphertext)))
+
+	// Route based on role
+	switch n.config.Role {
+	case NodeRoleExit:
+		if n.exitHandler != nil {
+			// Look up session adapter
+			sessionIOVal, ok := n.sessionAdapters.Load(from)
+			if !ok {
+				n.logger.Debug("No session adapter for chunk sender")
+				return
+			}
+			sessionIO := sessionIOVal.(dataplane_adapter.SessionIO)
+
+			if err := n.exitHandler.ProcessChunk(chunk, sessionIO); err != nil {
+				n.logger.Debug("Exit handler failed to process chunk", zap.Error(err))
+			}
+		}
+	case NodeRoleRelay:
+		if n.relayForwarder != nil {
+			if err := n.relayForwarder.ProcessChunk(from, chunk); err != nil {
+				n.logger.Debug("Relay forwarder failed to process chunk", zap.Error(err))
+			}
+		}
+	case NodeRoleClient:
+		// TODO: Client implementation in M3
+		n.logger.Debug("Client chunk handling not yet implemented")
+	default:
+		n.logger.Debug("Unknown role, dropping chunk")
+	}
+}
+
+// startDataplane initializes role-specific dataplane components
+func (n *Node) startDataplane() error {
+	switch n.config.Role {
+	case NodeRoleExit:
+		// Initialize exit handler
+		n.exitHandler = NewExitHandler(n.nodeID, n.logger)
+		n.logger.Info("Exit handler initialized")
+
+	case NodeRoleRelay:
+		// Initialize relay forwarder
+		// For Phase 5.3, use a placeholder hop key (in production, this would be rotated)
+		var hopKey [32]byte
+		copy(hopKey[:], []byte("placeholder-hop-key-for-testing-only"))
+
+		maxFlows := 10000 // Max concurrent flows for relay
+		rfm, err := NewRelayForwarderManager(n.nodeID, hopKey, maxFlows, n.logger)
+		if err != nil {
+			return fmt.Errorf("failed to create relay forwarder: %w", err)
+		}
+		n.relayForwarder = rfm
+		n.logger.Info("Relay forwarder initialized", zap.Int("max_flows", maxFlows))
+
+	case NodeRoleClient:
+		// Client dataplane will be initialized via Client SDK (M4)
+		n.logger.Info("Client role - dataplane will be initialized via SDK")
+
+	default:
+		n.logger.Warn("Unknown role, dataplane not initialized")
+	}
+
+	return nil
 }
 
 // Gossip methods are now in gossip.go
