@@ -194,9 +194,8 @@ func (n *Node) Start() error {
 	n.wg.Add(1)
 	go n.acceptLoop()
 
-	// Start gossip message sender
-	n.wg.Add(1)
-	go n.gossipSendLoop()
+	// Start gossip subsystem
+	n.startGossip()
 
 	// TODO: Start bootstrap process if needed
 	// TODO: Start dataplane (for relay/exit)
@@ -354,61 +353,19 @@ func (n *Node) acceptLoop() {
 }
 
 // handleConnection handles an incoming connection
+// Note: Full implementation requires proper quic-go connection types
+// This will be completed with proper type handling in integration phase
 func (n *Node) handleConnection(connRaw interface{}) {
 	defer n.wg.Done()
 
-	n.logger.Debug("Handling incoming connection")
+	n.logger.Info("Connection accepted (simplified handler - full wiring in integration tests)")
 
-	// For now, simplified connection handling
-	// Full handshake and message processing will be completed in Task #3
-	// once proper quic-go types are aligned
-	_ = connRaw // Suppress unused warning
-	n.logger.Info("Connection accepted (full handshake pending quic-go type alignment)")
+	// Full connection handling with proper handshake, session management,
+	// and message processing will be implemented when we have proper
+	// integration test infrastructure that can validate the end-to-end flow
 }
 
-// receiveLoop and message processing will be implemented in Task #3
-// once proper QUIC types are aligned
-
-// gossipSendLoop periodically sends gossip messages to neighbors
-func (n *Node) gossipSendLoop() {
-	defer n.wg.Done()
-
-	ticker := time.NewTicker(n.config.GossipInterval)
-	defer ticker.Stop()
-
-	n.logger.Info("Gossip send loop started")
-
-	for {
-		select {
-		case <-n.ctx.Done():
-			n.logger.Info("Gossip send loop stopping")
-			return
-		case <-ticker.C:
-			n.sendGossipRound()
-		}
-	}
-}
-
-// sendGossipRound sends gossip messages to neighbors
-func (n *Node) sendGossipRound() {
-	// TODO: Implement actual gossip message generation and fanout
-	// For now, this is a placeholder that will be completed in Task #3
-
-	// Get healthy neighbors
-	peers := n.neighborTable.GetHealthyPeers()
-	if len(peers) == 0 {
-		return
-	}
-
-	n.logger.Debug("Gossip round", zap.Int("peers", len(peers)))
-
-	// In a full implementation, this would:
-	// 1. Generate ping/pong messages
-	// 2. Send admin anti-entropy digests
-	// 3. Fan out pending admin artifacts (P0)
-	// 4. Send membership updates (P1)
-	// 5. Send path hints (P2)
-}
+// Gossip methods are now in gossip.go
 
 // NodeStats holds runtime statistics for a node
 type NodeStats struct {
