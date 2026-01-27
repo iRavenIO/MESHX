@@ -181,14 +181,16 @@ func (sr *secureRand) NormFloat64() float64 {
 
 func (sr *secureRand) Int63n(n int64) int64 {
 	if n <= 0 {
-		panic("invalid argument to Int63n")
+		// Phase 5.6 Sprint 3: No panics in production - return safe fallback
+		return 0
 	}
 	return int64(sr.Uint64() % uint64(n))
 }
 
 func (sr *secureRand) Intn(n int) int {
 	if n <= 0 {
-		panic("invalid argument to Intn")
+		// Phase 5.6 Sprint 3: No panics in production - return safe fallback
+		return 0
 	}
 	return int(sr.Int63n(int64(n)))
 }

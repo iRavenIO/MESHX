@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/dataplane"
@@ -36,7 +37,8 @@ type Client struct {
 	flows sync.Map // FlowID -> *ClientFlow
 
 	// Events
-	events chan Event
+	events        chan Event
+	eventsDropped uint64 // Phase 5.6 Sprint 3: atomic counter for dropped events
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -323,10 +325,17 @@ func (c *Client) OpenFlow(ctx context.Context, exitNodeID []byte, dest string) (
 	c.logger.Info("Flow opened",
 		zap.String("flow_id", hex.EncodeToString(flowID[:8])))
 
-	// Send event
-	c.events <- Event{
+	// Send event (Phase 5.6 Sprint 3: non-blocking send with backpressure)
+	select {
+	case c.events <- Event{
 		Type: EventFlowEstablished,
 		Flow: flowConn,
+	}:
+		// Event sent successfully
+	default:
+		// Event channel full - drop event and count
+		atomic.AddUint64(&c.eventsDropped, 1)
+		c.logger.Debug("Dropped FlowEstablished event (channel full)")
 	}
 
 	return flowConn, nil
@@ -554,9 +563,10 @@ func (c *Client) Events() <-chan Event {
 
 // Status returns client status
 type Status struct {
-	Connected  bool
-	EntryRelay string
-	ActiveFlows int
+	Connected     bool
+	EntryRelay    string
+	ActiveFlows   int
+	EventsDropped uint64 // Phase 5.6 Sprint 3
 }
 
 // GetStatus returns current client status
@@ -568,8 +578,9 @@ func (c *Client) GetStatus() Status {
 	})
 
 	return Status{
-		Connected:   c.entrySession != nil && !c.entrySession.IsClosed(),
-		EntryRelay:  "", // TODO: Store entry relay address
-		ActiveFlows: activeFlows,
+		Connected:     c.entrySession != nil && !c.entrySession.IsClosed(),
+		EntryRelay:    "", // TODO: Store entry relay address
+		ActiveFlows:   activeFlows,
+		EventsDropped: atomic.LoadUint64(&c.eventsDropped),
 	}
 }
