@@ -23,6 +23,9 @@ type ExitHandler struct {
 	// Hop decryption (shared across all flows on this node)
 	hopKey [32]byte
 
+	// Debug mode (Phase 5.6 Sprint 4)
+	debugMode bool
+
 	// Active flows: FlowID -> FlowContext
 	flows sync.Map
 
@@ -58,10 +61,11 @@ type FlowContext struct {
 }
 
 // NewExitHandler creates a new exit handler
-func NewExitHandler(nodeID gossip.NodeID, hopKey [32]byte, logger *zap.Logger) *ExitHandler {
+func NewExitHandler(nodeID gossip.NodeID, hopKey [32]byte, debugMode bool, logger *zap.Logger) *ExitHandler {
 	eh := &ExitHandler{
 		nodeID:            nodeID,
 		hopKey:            hopKey,
+		debugMode:         debugMode, // Phase 5.6 Sprint 4
 		clientFlowCounts:  make(map[gossip.NodeID]int),
 		maxFlows:          1024, // Phase 5.6 Sprint 2
 		maxFlowsPerClient: 16,   // Phase 5.6 Sprint 2
@@ -400,6 +404,11 @@ func (eh *ExitHandler) handleEchoPayload(flowCtx *FlowContext, payload []byte) {
 func (eh *ExitHandler) CloseFlow(flowID dataplane.FlowID) {
 	flowCtxVal, ok := eh.flows.Load(flowID)
 	if !ok {
+		// Phase 5.6 Sprint 4: Assert flow was tracked in debug mode
+		if eh.debugMode {
+			eh.logger.Error("INVARIANT VIOLATION: Attempted to close untracked flow",
+				zap.String("flow_id", hex.EncodeToString(flowID[:8])))
+		}
 		return
 	}
 

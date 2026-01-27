@@ -59,6 +59,9 @@ type Config struct {
 	NormalizerEnabled bool
 	NormalizerProfile string // "default", "aggressive", "conservative", "stealth"
 
+	// Debug (Phase 5.6 Sprint 4)
+	DebugMode bool // Enable invariant assertions and extra validation
+
 	// Logging
 	Logger *zap.Logger
 }
@@ -620,7 +623,7 @@ func (n *Node) startDataplane() error {
 		var hopKey [32]byte
 		copy(hopKey[:], []byte("placeholder-hop-key-for-testing-only"))
 
-		n.exitHandler = NewExitHandler(n.nodeID, hopKey, n.logger)
+		n.exitHandler = NewExitHandler(n.nodeID, hopKey, n.config.DebugMode, n.logger)
 		n.logger.Info("Exit handler initialized")
 
 	case NodeRoleRelay:
@@ -694,4 +697,16 @@ type HealthStatus struct {
 	RecoveryState string
 	PeerCount     int
 	TargetPeers   int
+}
+
+// assertInvariant logs invariant violations in debug mode (Phase 5.6 Sprint 4)
+// Does not crash - logs and continues
+func (n *Node) assertInvariant(condition bool, msg string, fields ...zap.Field) {
+	if !n.config.DebugMode {
+		return
+	}
+	if !condition {
+		fields = append([]zap.Field{zap.String("invariant_violation", msg)}, fields...)
+		n.logger.Error("INVARIANT VIOLATION", fields...)
+	}
 }

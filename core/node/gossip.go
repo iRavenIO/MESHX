@@ -169,6 +169,13 @@ func (n *Node) handleStream(sess *transport.Session, remoteNodeID gossip.NodeID,
 		return
 	}
 
+	// Phase 5.6 Sprint 4: Assert session exists in debug mode
+	if n.config.DebugMode {
+		_, sessionExists := n.sessions.Load(remoteNodeID)
+		n.assertInvariant(sessionExists, "Received message from untracked session",
+			zap.String("remote_node", hex.EncodeToString(remoteNodeID[:8])))
+	}
+
 	// Update session last activity (Phase 5.6 Sprint 2)
 	now := time.Now()
 	n.sessionLastActivity.Store(remoteNodeID, &now)
