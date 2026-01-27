@@ -26,6 +26,7 @@ const (
 	MessageTypePing
 	MessageTypePong
 	MessageTypeAdminArtifact
+	MessageTypeChunk // Dataplane chunk transport
 )
 
 // String returns string representation of MessageType
@@ -47,6 +48,8 @@ func (mt MessageType) String() string {
 		return "Pong"
 	case MessageTypeAdminArtifact:
 		return "AdminArtifact"
+	case MessageTypeChunk:
+		return "Chunk"
 	default:
 		return "Unknown"
 	}

@@ -13,6 +13,8 @@ import (
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
 	"github.com/iRavenIO/MESHX/core/integration"
 	"github.com/iRavenIO/MESHX/core/membership"
+	"github.com/iRavenIO/MESHX/core/node/dataplane_adapter"
+	"github.com/iRavenIO/MESHX/core/proto"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/iRavenIO/MESHX/internal/transport"
 	"github.com/quic-go/quic-go"
@@ -69,8 +71,9 @@ type Node struct {
 	coordinator     *integration.Coordinator
 
 	// Transport
-	transport *transport.QUICTransport
-	sessions  sync.Map // gossip.NodeID -> *transport.Session
+	transport        *transport.QUICTransport
+	sessions         sync.Map // gossip.NodeID -> *transport.Session
+	sessionAdapters  sync.Map // gossip.NodeID -> dataplane_adapter.SessionIO
 
 	// Lifecycle
 	ctx    context.Context
@@ -377,12 +380,33 @@ func (n *Node) handleConnection(connRaw interface{}) {
 	// Register session
 	n.sessions.Store(remoteNodeID, sess)
 
+	// Create dataplane adapter with bounded queue (max 256 chunks)
+	adapter := dataplane_adapter.NewQUICSessionIO(sess, remoteNodeID, 256, n.logger)
+	n.sessionAdapters.Store(remoteNodeID, adapter)
+
+	// Register chunk handler (will be set by role-specific logic)
+	// For now, just log incoming chunks
+	adapter.OnChunk(func(from gossip.NodeID, chunk *proto.Chunk) {
+		n.handleIncomingChunk(from, chunk)
+	})
+
 	n.logger.Info("Session established",
 		zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
 
 	// Start receive loop for this session
 	n.wg.Add(1)
-	go n.receiveLoop(sess, remoteNodeID)
+	go n.receiveLoop(sess, remoteNodeID, adapter)
+}
+
+// handleIncomingChunk processes incoming dataplane chunks
+// This is a placeholder that will be overridden by role-specific logic
+func (n *Node) handleIncomingChunk(from gossip.NodeID, chunk *proto.Chunk) {
+	// Default implementation: log and drop
+	// Role-specific implementations will override this via adapter.OnChunk()
+	n.logger.Debug("Received chunk (no handler)",
+		zap.String("from", hex.EncodeToString(from[:8])),
+		zap.Int("hop_header_len", len(chunk.HopHeaderCiphertext)),
+		zap.Int("e2e_len", len(chunk.E2ECiphertext)))
 }
 
 // Gossip methods are now in gossip.go

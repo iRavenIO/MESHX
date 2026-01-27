@@ -7,9 +7,12 @@ import (
 
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/membership"
+	"github.com/iRavenIO/MESHX/core/node/dataplane_adapter"
+	"github.com/iRavenIO/MESHX/core/proto"
 	"github.com/iRavenIO/MESHX/internal/transport"
 	"github.com/quic-go/quic-go"
 	"go.uber.org/zap"
+	protobuf "google.golang.org/protobuf/proto"
 )
 
 // startGossip initializes gossip-related components
@@ -101,10 +104,15 @@ func (n *Node) sendPingMessages(peers []*membership.Peer) {
 }
 
 // receiveLoop receives and processes messages from a session
-func (n *Node) receiveLoop(sess *transport.Session, remoteNodeID gossip.NodeID) {
+func (n *Node) receiveLoop(sess *transport.Session, remoteNodeID gossip.NodeID, adapter *dataplane_adapter.QUICSessionIO) {
 	defer func() {
+		// Close adapter first
+		if adapter != nil {
+			adapter.Close()
+		}
 		sess.Close()
 		n.sessions.Delete(remoteNodeID)
+		n.sessionAdapters.Delete(remoteNodeID)
 		n.logger.Info("Receive loop stopped",
 			zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
 	}()
@@ -182,6 +190,8 @@ func (n *Node) processMessage(sess *transport.Session, remoteNodeID gossip.NodeI
 		n.handlePong(sess, remoteNodeID, envelope)
 	case gossip.MessageTypeAdminArtifact:
 		n.handleAdminArtifact(sess, remoteNodeID, envelope)
+	case gossip.MessageTypeChunk:
+		n.handleChunk(sess, remoteNodeID, envelope)
 	default:
 		n.logger.Debug("Unknown message type",
 			zap.Uint8("type", uint8(envelope.Type)))
@@ -249,6 +259,33 @@ func (n *Node) handleAdminArtifact(sess *transport.Session, remoteNodeID gossip.
 			continue
 		}
 	}
+}
+
+// handleChunk handles dataplane chunk messages
+func (n *Node) handleChunk(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
+	// Deserialize chunk from payload
+	var chunk proto.Chunk
+	if err := protobuf.Unmarshal(envelope.Payload, &chunk); err != nil {
+		n.logger.Debug("Failed to unmarshal chunk", zap.Error(err))
+		return
+	}
+
+	// Look up session adapter
+	adapterRaw, ok := n.sessionAdapters.Load(remoteNodeID)
+	if !ok {
+		n.logger.Debug("No adapter for session",
+			zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
+		return
+	}
+
+	adapter, ok := adapterRaw.(*dataplane_adapter.QUICSessionIO)
+	if !ok {
+		n.logger.Error("Invalid adapter type")
+		return
+	}
+
+	// Forward to adapter's chunk handler
+	adapter.HandleIncomingChunk(&chunk)
 }
 
 // SendAdminArtifact sends an admin artifact to all neighbors (P0 priority)
