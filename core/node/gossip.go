@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/iRavenIO/MESHX/core/dataplane"
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/membership"
 	"github.com/iRavenIO/MESHX/core/node/dataplane_adapter"
@@ -294,9 +295,63 @@ func (n *Node) handleChunk(sess *transport.Session, remoteNodeID gossip.NodeID, 
 
 // handleFlowSetup handles flow setup requests (Phase 5.5)
 func (n *Node) handleFlowSetup(sess *transport.Session, remoteNodeID gossip.NodeID, envelope *gossip.MessageEnvelope) {
-	// Only exit nodes handle FlowSetup
+	// Relay nodes forward FlowSetup to exit node
+	if n.config.Role == NodeRoleRelay {
+		// Deserialize to get exit node ID
+		var flowSetup proto.FlowSetup
+		if err := protobuf.Unmarshal(envelope.Payload, &flowSetup); err != nil {
+			n.logger.Debug("Failed to unmarshal FlowSetup for forwarding", zap.Error(err))
+			return
+		}
+
+		// Extract exit node ID and flow ID
+		var exitNodeID gossip.NodeID
+		copy(exitNodeID[:], flowSetup.ExitNodeId)
+
+		var flowID dataplane.FlowID
+		copy(flowID[:], flowSetup.FlowId)
+
+		n.logger.Debug("Forwarding FlowSetup to exit",
+			zap.String("exit_node", hex.EncodeToString(exitNodeID[:8])),
+			zap.String("from_client", hex.EncodeToString(remoteNodeID[:8])),
+			zap.String("flow_id", hex.EncodeToString(flowID[:8])))
+
+		// Look up session to exit node
+		sessRaw, ok := n.sessions.Load(exitNodeID)
+		if !ok {
+			n.logger.Debug("No session to exit node for FlowSetup forwarding",
+				zap.String("exit_node", hex.EncodeToString(exitNodeID[:8])))
+			return
+		}
+
+		exitSession := sessRaw.(*transport.Session)
+
+		// Forward the envelope to exit
+		envBytes, err := envelope.Encode()
+		if err != nil {
+			n.logger.Error("Failed to encode FlowSetup for forwarding", zap.Error(err))
+			return
+		}
+
+		if err := exitSession.SendMessage(envBytes); err != nil {
+			n.logger.Debug("Failed to forward FlowSetup to exit", zap.Error(err))
+			return
+		}
+
+		// Register flow-to-client mapping for return routing (Phase 5.5)
+		if n.relayFlowRoutes != nil {
+			n.relayFlowRoutes.RegisterFlowOwner(flowID, remoteNodeID, remoteNodeID, exitNodeID)
+			n.logger.Debug("Registered flow return route",
+				zap.String("flow_id", hex.EncodeToString(flowID[:8])),
+				zap.String("client", hex.EncodeToString(remoteNodeID[:8])))
+		}
+
+		return
+	}
+
+	// Only exit nodes process FlowSetup
 	if n.config.Role != NodeRoleExit {
-		n.logger.Debug("Received FlowSetup on non-exit node, ignoring")
+		n.logger.Debug("Received FlowSetup on non-exit/non-relay node, ignoring")
 		return
 	}
 
@@ -326,7 +381,7 @@ func (n *Node) handleFlowSetup(sess *transport.Session, remoteNodeID gossip.Node
 
 	// Process flow setup via exit handler
 	if n.exitHandler != nil {
-		ack, err := n.exitHandler.ProcessFlowSetup(&flowSetup, adapter)
+		ack, err := n.exitHandler.ProcessFlowSetup(&flowSetup, remoteNodeID, adapter)
 		if err != nil {
 			n.logger.Debug("Failed to process FlowSetup", zap.Error(err))
 			return

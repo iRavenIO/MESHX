@@ -81,8 +81,12 @@ type Node struct {
 	sessionAdapters  sync.Map // gossip.NodeID -> dataplane_adapter.SessionIO
 
 	// Dataplane (role-specific)
-	exitHandler    *ExitHandler           // Only for exit nodes
-	relayForwarder *RelayForwarderManager // Only for relay nodes
+	exitHandler     *ExitHandler           // Only for exit nodes
+	relayForwarder  *RelayForwarderManager // Only for relay nodes
+	relayFlowRoutes *RelayFlowRoutes       // Only for relay nodes (Phase 5.5 return routing)
+
+	// Seed connector (for relay and exit nodes)
+	seedConnector *SeedConnector
 
 	// Lifecycle
 	ctx    context.Context
@@ -221,7 +225,13 @@ func (n *Node) Start() error {
 		return fmt.Errorf("failed to start dataplane: %w", err)
 	}
 
-	// TODO: Start bootstrap process if needed
+	// Start seed connector for relay and exit nodes (Phase 5.5)
+	if (n.config.Role == NodeRoleRelay || n.config.Role == NodeRoleExit) && len(n.config.SeedNodes) > 0 {
+		n.seedConnector = NewSeedConnector(n, n.config.SeedNodes, n.logger)
+		if err := n.seedConnector.Start(); err != nil {
+			return fmt.Errorf("failed to start seed connector: %w", err)
+		}
+	}
 
 	n.logger.Info("MESHX node started successfully")
 	return nil
@@ -233,6 +243,16 @@ func (n *Node) Stop() error {
 
 	// Cancel context to signal shutdown
 	n.cancel()
+
+	// Stop seed connector if running
+	if n.seedConnector != nil {
+		n.seedConnector.Stop()
+	}
+
+	// Stop relay flow routes if running
+	if n.relayFlowRoutes != nil {
+		n.relayFlowRoutes.Stop()
+	}
 
 	// Stop coordinator
 	if err := n.coordinator.Stop(); err != nil {
@@ -400,7 +420,7 @@ func (n *Node) handleConnection(connRaw interface{}) {
 	n.sessions.Store(remoteNodeID, sess)
 
 	// Create dataplane adapter with bounded queue (max 256 chunks)
-	baseAdapter := dataplane_adapter.NewQUICSessionIO(sess, remoteNodeID, 256, n.logger)
+	baseAdapter := dataplane_adapter.NewQUICSessionIO(sess, n.nodeID, remoteNodeID, 256, n.logger)
 
 	// Wrap adapter with traffic normalizer (Phase 5.5)
 	var adapter dataplane_adapter.SessionIO = baseAdapter
@@ -429,6 +449,17 @@ func (n *Node) handleConnection(connRaw interface{}) {
 	n.logger.Info("Session established",
 		zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
 
+	// For relay nodes: register this session as a potential next-hop for forwarding
+	// Phase 5.5 MVP: Use remote node ID as the next-hop token (simplified routing)
+	if n.config.Role == NodeRoleRelay && n.relayForwarder != nil {
+		var token [16]byte
+		copy(token[:], remoteNodeID[:16])
+		n.relayForwarder.RegisterNextHop(token[:], adapter)
+		n.logger.Debug("Registered next-hop route for relay",
+			zap.String("token", hex.EncodeToString(token[:8])),
+			zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
+	}
+
 	// Start receive loop for this session
 	n.wg.Add(1)
 	go n.receiveLoop(sess, remoteNodeID, baseAdapter)
@@ -454,7 +485,7 @@ func (n *Node) handleIncomingChunk(from gossip.NodeID, chunk *proto.Chunk) {
 			}
 			sessionIO := sessionIOVal.(dataplane_adapter.SessionIO)
 
-			if err := n.exitHandler.ProcessChunk(chunk, sessionIO); err != nil {
+			if err := n.exitHandler.ProcessChunk(chunk, from, sessionIO); err != nil {
 				n.logger.Debug("Exit handler failed to process chunk", zap.Error(err))
 			}
 		}
@@ -477,7 +508,11 @@ func (n *Node) startDataplane() error {
 	switch n.config.Role {
 	case NodeRoleExit:
 		// Initialize exit handler
-		n.exitHandler = NewExitHandler(n.nodeID, n.logger)
+		// For Phase 5.5 MVP, use same placeholder hop key as relay nodes
+		var hopKey [32]byte
+		copy(hopKey[:], []byte("placeholder-hop-key-for-testing-only"))
+
+		n.exitHandler = NewExitHandler(n.nodeID, hopKey, n.logger)
 		n.logger.Info("Exit handler initialized")
 
 	case NodeRoleRelay:
@@ -493,6 +528,11 @@ func (n *Node) startDataplane() error {
 		}
 		n.relayForwarder = rfm
 		n.logger.Info("Relay forwarder initialized", zap.Int("max_flows", maxFlows))
+
+		// Initialize flow return routing table (Phase 5.5)
+		n.relayFlowRoutes = NewRelayFlowRoutes(n.logger)
+		n.relayForwarder.SetFlowRoutes(n.relayFlowRoutes)
+		n.logger.Info("Relay flow routing table initialized")
 
 	case NodeRoleClient:
 		// Client dataplane will be initialized via Client SDK (M4)
