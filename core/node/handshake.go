@@ -17,109 +17,18 @@ import (
 
 const (
 	HandshakeTimeout = 10 * time.Second
-	HelloMagic       = uint32(0x4D455348) // "MESH" in hex
-	HelloVersion     = uint8(1)
+	HelloMagic       = gossip.HelloMagic
+	HelloVersion     = gossip.HelloVersion
 )
 
-// HelloMessage is exchanged during handshake to prove identity
-type HelloMessage struct {
-	Magic     uint32 // 0x4D455348 ("MESH")
-	Version   uint8  // Protocol version
-	NodeID    [32]byte
-	PublicKey ed25519.PublicKey // 32 bytes
-	Role      string             // "client", "relay", "exit"
-	Timestamp int64              // Unix timestamp
-	Signature []byte             // Ed25519 signature over (Magic|Version|NodeID|Role|Timestamp)
-}
+// Type aliases for backward compatibility
+type HelloMessage = gossip.HelloMessage
 
-// SerializeHello serializes a HelloMessage for signing/transmission
-func SerializeHello(h *HelloMessage) []byte {
-	buf := make([]byte, 0, 256)
+var (
+	SerializeHello   = gossip.SerializeHello
+	DeserializeHello = gossip.DeserializeHello
+)
 
-	// Magic (4 bytes)
-	magicBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(magicBytes, h.Magic)
-	buf = append(buf, magicBytes...)
-
-	// Version (1 byte)
-	buf = append(buf, h.Version)
-
-	// NodeID (32 bytes)
-	buf = append(buf, h.NodeID[:]...)
-
-	// PublicKey (32 bytes)
-	buf = append(buf, h.PublicKey...)
-
-	// Role (length-prefixed string)
-	roleBytes := []byte(h.Role)
-	buf = append(buf, byte(len(roleBytes)))
-	buf = append(buf, roleBytes...)
-
-	// Timestamp (8 bytes)
-	tsBytes := make([]byte, 8)
-	binary.BigEndian.PutUint64(tsBytes, uint64(h.Timestamp))
-	buf = append(buf, tsBytes...)
-
-	// Signature (64 bytes) - only included if present
-	if len(h.Signature) > 0 {
-		buf = append(buf, h.Signature...)
-	}
-
-	return buf
-}
-
-// DeserializeHello deserializes a HelloMessage
-func DeserializeHello(data []byte) (*HelloMessage, error) {
-	if len(data) < 78 { // 4+1+32+32+1+0+8 minimum
-		return nil, fmt.Errorf("hello message too short")
-	}
-
-	h := &HelloMessage{}
-	offset := 0
-
-	// Magic
-	h.Magic = binary.BigEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	if h.Magic != HelloMagic {
-		return nil, fmt.Errorf("invalid magic: %x", h.Magic)
-	}
-
-	// Version
-	h.Version = data[offset]
-	offset++
-
-	// NodeID
-	copy(h.NodeID[:], data[offset:offset+32])
-	offset += 32
-
-	// PublicKey
-	h.PublicKey = make(ed25519.PublicKey, 32)
-	copy(h.PublicKey, data[offset:offset+32])
-	offset += 32
-
-	// Role
-	roleLen := int(data[offset])
-	offset++
-	if offset+roleLen > len(data) {
-		return nil, fmt.Errorf("invalid role length")
-	}
-	h.Role = string(data[offset : offset+roleLen])
-	offset += roleLen
-
-	// Timestamp
-	h.Timestamp = int64(binary.BigEndian.Uint64(data[offset : offset+8]))
-	offset += 8
-
-	// Signature (remaining bytes)
-	if len(data) > offset {
-		h.Signature = data[offset:]
-	}
-
-	return h, nil
-}
-
-// PerformHandshake performs the node identity handshake
 func (n *Node) PerformHandshake(conn quic.Connection) (*transport.Session, gossip.NodeID, error) {
 	// Send our Hello
 	if err := n.sendHello(conn); err != nil {
@@ -148,6 +57,7 @@ func (n *Node) PerformHandshake(conn quic.Connection) (*transport.Session, gossi
 	copy(remoteGossipID[:], remoteHello.NodeID[:])
 
 	// Check authorization (if admin state enabled)
+	// Perform authorization checks if adminState is configured
 	if n.adminState != nil {
 		// Check if revoked
 		if n.adminState.IsRevoked(remoteGossipID) {
@@ -160,6 +70,12 @@ func (n *Node) PerformHandshake(conn quic.Connection) (*transport.Session, gossi
 			n.logger.Warn("Rejected unauthorized node", zap.String("node_id", fmt.Sprintf("%x", remoteHello.NodeID)))
 			return nil, gossip.NodeID{}, fmt.Errorf("node is not authorized")
 		}
+	} else {
+		// No adminState: allow all connections (test/development mode only)
+		// Production deployments MUST configure adminState
+		n.logger.Debug("Accepting connection without authorization (no adminState configured)",
+			zap.String("node_id", fmt.Sprintf("%x", remoteHello.NodeID)),
+			zap.String("role", remoteHello.Role))
 	}
 
 	// Convert gossip.NodeID to crypto.NodeID
@@ -198,8 +114,10 @@ func (n *Node) sendHello(conn quic.Connection) error {
 	// Serialize with signature
 	helloBytes := SerializeHello(hello)
 
-	// Open stream and send
-	stream, err := conn.OpenStreamSync(context.Background())
+	// Open stream and send (Phase 5.6 Sprint 2: 10s timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		return err
 	}
@@ -220,8 +138,10 @@ func (n *Node) sendHello(conn quic.Connection) error {
 
 // receiveHello receives and deserializes a Hello message from the peer
 func (n *Node) receiveHello(conn quic.Connection) (*HelloMessage, error) {
-	// Accept a stream
-	stream, err := conn.AcceptStream(context.Background())
+	// Accept a stream (Phase 5.6 Sprint 2: 10s timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := conn.AcceptStream(ctx)
 	if err != nil {
 		return nil, err
 	}

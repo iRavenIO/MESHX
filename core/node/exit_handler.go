@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/iRavenIO/MESHX/core/dataplane"
 	"github.com/iRavenIO/MESHX/core/gossip"
@@ -27,6 +29,20 @@ type ExitHandler struct {
 	// Flow receive handlers
 	flowHandlers sync.Map // FlowID -> func([]byte)
 
+	// Bounded flow management (Phase 5.6 Sprint 2)
+	flowsMu          sync.RWMutex
+	flowCount        int                      // Total active flows
+	clientFlowCounts map[gossip.NodeID]int    // Per-client flow counts
+	maxFlows         int                      // Max total flows (1024)
+	maxFlowsPerClient int                     // Max flows per client (16)
+	flowTTL          time.Duration            // Flow TTL (5 minutes)
+	gcStopChan       chan struct{}            // GC stop signal
+	gcWg             sync.WaitGroup           // GC goroutine tracking
+
+	// Metrics
+	evictedFlows uint64 // Total evicted flows
+	totalFlowsSeen uint64 // Total flows seen
+
 	logger *zap.Logger
 }
 
@@ -36,17 +52,29 @@ type FlowContext struct {
 	SessionIO    dataplane_adapter.SessionIO
 	ClientNodeID gossip.NodeID // Node ID to send responses to (relay or client)
 	PendingAck   *proto.FlowSetupAck // Pending FlowSetupAck to send
+	LastSeen     time.Time     // Last activity timestamp (Phase 5.6 Sprint 2)
 
 	cancel context.CancelFunc
 }
 
 // NewExitHandler creates a new exit handler
 func NewExitHandler(nodeID gossip.NodeID, hopKey [32]byte, logger *zap.Logger) *ExitHandler {
-	return &ExitHandler{
-		nodeID: nodeID,
-		hopKey: hopKey,
-		logger: logger,
+	eh := &ExitHandler{
+		nodeID:            nodeID,
+		hopKey:            hopKey,
+		clientFlowCounts:  make(map[gossip.NodeID]int),
+		maxFlows:          1024, // Phase 5.6 Sprint 2
+		maxFlowsPerClient: 16,   // Phase 5.6 Sprint 2
+		flowTTL:           5 * time.Minute, // Phase 5.6 Sprint 2
+		gcStopChan:        make(chan struct{}),
+		logger:            logger,
 	}
+
+	// Start GC goroutine (Phase 5.6 Sprint 2)
+	eh.gcWg.Add(1)
+	go eh.gcLoop()
+
+	return eh
 }
 
 // ProcessFlowSetup handles a flow setup request and returns the FlowSetupAck to send
@@ -54,6 +82,28 @@ func (eh *ExitHandler) ProcessFlowSetup(setup *proto.FlowSetup, from gossip.Node
 	// Convert to dataplane FlowID
 	var flowID dataplane.FlowID
 	copy(flowID[:], setup.FlowId)
+
+	// Phase 5.6 Sprint 2: Check flow limits before accepting
+	eh.flowsMu.Lock()
+	// Check total flow limit
+	if eh.flowCount >= eh.maxFlows {
+		// Evict oldest flow to make room
+		eh.evictOldestFlow()
+	}
+	// Check per-client limit
+	clientFlowCount := eh.clientFlowCounts[from]
+	if clientFlowCount >= eh.maxFlowsPerClient {
+		eh.flowsMu.Unlock()
+		eh.logger.Warn("Client flow limit exceeded",
+			zap.String("client", hex.EncodeToString(from[:8])),
+			zap.Int("count", clientFlowCount))
+		return nil, fmt.Errorf("client flow limit exceeded")
+	}
+	// Increment counts
+	eh.flowCount++
+	eh.clientFlowCounts[from]++
+	atomic.AddUint64(&eh.totalFlowsSeen, 1)
+	eh.flowsMu.Unlock()
 
 	eh.logger.Info("Accepting flow setup",
 		zap.String("flow_id", hex.EncodeToString(flowID[:])),
@@ -88,6 +138,7 @@ func (eh *ExitHandler) ProcessFlowSetup(setup *proto.FlowSetup, from gossip.Node
 		Flow:         flow,
 		SessionIO:    sessionIO,
 		ClientNodeID: from, // Store the node ID to send responses to (relay in 3-node topology)
+		LastSeen:     time.Now(), // Phase 5.6 Sprint 2
 		cancel:       cancel,
 	}
 
@@ -141,6 +192,26 @@ func (eh *ExitHandler) ProcessChunk(chunk *proto.Chunk, from gossip.NodeID, sess
 	flowCtxVal, ok := eh.flows.Load(flowID)
 	if !ok {
 		// Auto-create flow for echo service (Phase 5.5 MVP)
+		// Phase 5.6 Sprint 2: Check flow limits before auto-creating
+		eh.flowsMu.Lock()
+		// Check total flow limit
+		if eh.flowCount >= eh.maxFlows {
+			eh.evictOldestFlow()
+		}
+		// Check per-client limit
+		clientFlowCount := eh.clientFlowCounts[from]
+		if clientFlowCount >= eh.maxFlowsPerClient {
+			eh.flowsMu.Unlock()
+			eh.logger.Warn("Client flow limit exceeded (auto-create)",
+				zap.String("client", hex.EncodeToString(from[:8])))
+			return fmt.Errorf("client flow limit exceeded")
+		}
+		// Increment counts
+		eh.flowCount++
+		eh.clientFlowCounts[from]++
+		atomic.AddUint64(&eh.totalFlowsSeen, 1)
+		eh.flowsMu.Unlock()
+
 		eh.logger.Debug("Auto-creating flow for first chunk (echo service)",
 			zap.String("flow_id", hex.EncodeToString(flowID[:8])))
 
@@ -168,6 +239,7 @@ func (eh *ExitHandler) ProcessChunk(chunk *proto.Chunk, from gossip.NodeID, sess
 			Flow:         flow,
 			SessionIO:    sessionIO,
 			ClientNodeID: from, // Store the node ID to send responses to (relay in 3-node topology)
+			LastSeen:     time.Now(), // Phase 5.6 Sprint 2
 		}
 
 		eh.flows.Store(flowID, newFlowCtx)
@@ -181,10 +253,13 @@ func (eh *ExitHandler) ProcessChunk(chunk *proto.Chunk, from gossip.NodeID, sess
 	}
 
 	// flowCtx from earlier lookup or new creation
-	_, ok = flowCtxVal.(*FlowContext)
+	flowCtx, ok := flowCtxVal.(*FlowContext)
 	if !ok {
 		return fmt.Errorf("invalid flow context type")
 	}
+
+	// Phase 5.6 Sprint 2: Update LastSeen on every chunk
+	flowCtx.LastSeen = time.Now()
 
 	// 4. Decrypt E2E payload with flow's chain key
 	// For Phase 5.5 MVP: use placeholder key derived from FlowID
@@ -337,24 +412,120 @@ func (eh *ExitHandler) CloseFlow(flowID dataplane.FlowID) {
 	eh.flows.Delete(flowID)
 	eh.flowHandlers.Delete(flowID)
 
+	// Decrement flow counts (Phase 5.6 Sprint 2)
+	eh.flowsMu.Lock()
+	eh.flowCount--
+	eh.clientFlowCounts[flowCtx.ClientNodeID]--
+	if eh.clientFlowCounts[flowCtx.ClientNodeID] == 0 {
+		delete(eh.clientFlowCounts, flowCtx.ClientNodeID)
+	}
+	eh.flowsMu.Unlock()
+
 	eh.logger.Info("Flow closed",
 		zap.String("flow_id", hex.EncodeToString(flowID[:8])))
 }
 
 // GetStats returns exit handler statistics
 func (eh *ExitHandler) GetStats() ExitStats {
-	activeFlows := 0
-	eh.flows.Range(func(key, value interface{}) bool {
-		activeFlows++
-		return true
-	})
+	eh.flowsMu.RLock()
+	activeFlows := eh.flowCount
+	eh.flowsMu.RUnlock()
 
 	return ExitStats{
-		ActiveFlows: activeFlows,
+		ActiveFlows:    activeFlows,
+		EvictedFlows:   atomic.LoadUint64(&eh.evictedFlows),
+		TotalFlowsSeen: atomic.LoadUint64(&eh.totalFlowsSeen),
 	}
 }
 
 // ExitStats holds statistics for the exit handler
 type ExitStats struct {
-	ActiveFlows int
+	ActiveFlows    int
+	EvictedFlows   uint64 // Phase 5.6 Sprint 2
+	TotalFlowsSeen uint64 // Phase 5.6 Sprint 2
+}
+
+// Stop stops the exit handler and cleans up resources (Phase 5.6 Sprint 2)
+func (eh *ExitHandler) Stop() {
+	close(eh.gcStopChan)
+	eh.gcWg.Wait()
+}
+
+// gcLoop periodically garbage collects stale flows (Phase 5.6 Sprint 2)
+func (eh *ExitHandler) gcLoop() {
+	defer eh.gcWg.Done()
+
+	ticker := time.NewTicker(60 * time.Second) // 60-second GC interval
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-eh.gcStopChan:
+			return
+		case <-ticker.C:
+			eh.collectStaleFlows()
+		}
+	}
+}
+
+// collectStaleFlows removes flows that haven't been active for > flowTTL (Phase 5.6 Sprint 2)
+func (eh *ExitHandler) collectStaleFlows() {
+	now := time.Now()
+	toDelete := make([]dataplane.FlowID, 0)
+
+	// Find stale flows
+	eh.flows.Range(func(key, value interface{}) bool {
+		flowID := key.(dataplane.FlowID)
+		flowCtx, ok := value.(*FlowContext)
+		if !ok {
+			return true
+		}
+
+		if now.Sub(flowCtx.LastSeen) > eh.flowTTL {
+			toDelete = append(toDelete, flowID)
+		}
+		return true
+	})
+
+	// Delete stale flows
+	for _, flowID := range toDelete {
+		eh.CloseFlow(flowID)
+		atomic.AddUint64(&eh.evictedFlows, 1)
+	}
+
+	if len(toDelete) > 0 {
+		eh.logger.Debug("Garbage collected stale flows",
+			zap.Int("count", len(toDelete)))
+	}
+}
+
+// evictOldestFlow evicts the oldest flow when at capacity (Phase 5.6 Sprint 2)
+// Must be called with flowsMu held
+func (eh *ExitHandler) evictOldestFlow() {
+	var oldestFlowID dataplane.FlowID
+	var oldestTime time.Time
+	found := false
+
+	// Find oldest flow
+	eh.flows.Range(func(key, value interface{}) bool {
+		flowID := key.(dataplane.FlowID)
+		flowCtx, ok := value.(*FlowContext)
+		if !ok {
+			return true
+		}
+
+		if !found || flowCtx.LastSeen.Before(oldestTime) {
+			oldestFlowID = flowID
+			oldestTime = flowCtx.LastSeen
+			found = true
+		}
+		return true
+	})
+
+	if found {
+		eh.logger.Debug("Evicting oldest flow (at capacity)",
+			zap.String("flow_id", hex.EncodeToString(oldestFlowID[:8])))
+		eh.CloseFlow(oldestFlowID) // This will decrement counts
+		atomic.AddUint64(&eh.evictedFlows, 1)
+	}
 }

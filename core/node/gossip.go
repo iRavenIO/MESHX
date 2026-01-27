@@ -169,6 +169,10 @@ func (n *Node) handleStream(sess *transport.Session, remoteNodeID gossip.NodeID,
 		return
 	}
 
+	// Update session last activity (Phase 5.6 Sprint 2)
+	now := time.Now()
+	n.sessionLastActivity.Store(remoteNodeID, &now)
+
 	// Decode message envelope
 	envelope, err := gossip.Decode(msgBytes)
 	if err != nil {

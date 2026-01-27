@@ -76,9 +76,10 @@ type Node struct {
 	coordinator     *integration.Coordinator
 
 	// Transport
-	transport        *transport.QUICTransport
-	sessions         sync.Map // gossip.NodeID -> *transport.Session
-	sessionAdapters  sync.Map // gossip.NodeID -> dataplane_adapter.SessionIO
+	transport           *transport.QUICTransport
+	sessions            sync.Map // gossip.NodeID -> *transport.Session
+	sessionAdapters     sync.Map // gossip.NodeID -> dataplane_adapter.SessionIO
+	sessionLastActivity sync.Map // gossip.NodeID -> *time.Time (Phase 5.6 Sprint 2)
 
 	// Dataplane (role-specific)
 	exitHandler     *ExitHandler           // Only for exit nodes
@@ -217,6 +218,10 @@ func (n *Node) Start() error {
 	n.wg.Add(1)
 	go n.acceptLoop()
 
+	// Start session liveness reaper (Phase 5.6 Sprint 2)
+	n.wg.Add(1)
+	go n.sessionReaper()
+
 	// Start gossip subsystem
 	n.startGossip()
 
@@ -296,6 +301,77 @@ func (n *Node) Wait() {
 	<-n.ctx.Done()
 }
 
+// sessionReaper periodically checks for idle sessions and closes them (Phase 5.6 Sprint 2)
+func (n *Node) sessionReaper() {
+	defer n.wg.Done()
+
+	ticker := time.NewTicker(30 * time.Second) // Reaper runs every 30 seconds
+	defer ticker.Stop()
+
+	idleTimeout := 2 * time.Minute // Close sessions idle for >2 minutes
+
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-ticker.C:
+			now := time.Now()
+			toClose := make([]gossip.NodeID, 0)
+
+			// Find idle sessions
+			n.sessionLastActivity.Range(func(key, value interface{}) bool {
+				nodeID := key.(gossip.NodeID)
+				lastActivity := value.(*time.Time)
+
+				if now.Sub(*lastActivity) > idleTimeout {
+					toClose = append(toClose, nodeID)
+				}
+				return true
+			})
+
+			// Close idle sessions
+			for _, nodeID := range toClose {
+				lastActivity := getLastActivity(n, nodeID)
+				n.logger.Debug("Closing idle session",
+					zap.String("node_id", hex.EncodeToString(nodeID[:8])),
+					zap.Duration("idle_time", now.Sub(lastActivity)))
+
+				// Close adapter first
+				if adapterVal, ok := n.sessionAdapters.Load(nodeID); ok {
+					if adapter, ok := adapterVal.(dataplane_adapter.SessionIO); ok {
+						adapter.Close()
+					}
+					n.sessionAdapters.Delete(nodeID)
+				}
+
+				// Close session
+				if sessVal, ok := n.sessions.Load(nodeID); ok {
+					if sess, ok := sessVal.(*transport.Session); ok {
+						sess.Close()
+					}
+					n.sessions.Delete(nodeID)
+				}
+
+				// Remove last activity entry
+				n.sessionLastActivity.Delete(nodeID)
+			}
+
+			if len(toClose) > 0 {
+				n.logger.Info("Reaped idle sessions",
+					zap.Int("count", len(toClose)))
+			}
+		}
+	}
+}
+
+// getLastActivity is a helper to safely get last activity timestamp
+func getLastActivity(n *Node, nodeID gossip.NodeID) time.Time {
+	if val, ok := n.sessionLastActivity.Load(nodeID); ok {
+		return *val.(*time.Time)
+	}
+	return time.Time{}
+}
+
 // GetNodeID returns the node's identifier
 func (n *Node) GetNodeID() gossip.NodeID {
 	return n.nodeID
@@ -320,6 +396,26 @@ func (n *Node) GetStats() NodeStats {
 		stats.AdminMaxEpoch = adminStats.MaxEpochSeen
 		stats.AdminTotalUpdates = adminStats.ArtifactsStored
 	}
+
+	// Phase 5.6 Sprint 2: Collect saturation metrics from adapters
+	var totalChunksSent, totalChunksReceived, totalChunksDropped, totalHandlerDropped uint64
+	sessionCount := 0
+	n.sessionAdapters.Range(func(key, value interface{}) bool {
+		sessionCount++
+		if adapter, ok := value.(dataplane_adapter.SessionIO); ok {
+			adapterStats := adapter.GetStats()
+			totalChunksSent += adapterStats.ChunksSent
+			totalChunksReceived += adapterStats.ChunksReceived
+			totalChunksDropped += adapterStats.ChunksDropped
+			totalHandlerDropped += adapterStats.HandlerDropped
+		}
+		return true
+	})
+	stats.TotalSessions = sessionCount
+	stats.TotalChunksSent = totalChunksSent
+	stats.TotalChunksReceived = totalChunksReceived
+	stats.TotalChunksDropped = totalChunksDropped
+	stats.TotalHandlerDropped = totalHandlerDropped
 
 	return stats
 }
@@ -426,8 +522,10 @@ func (n *Node) handleConnection(connRaw interface{}) {
 		return
 	}
 
-	// Register session
+	// Register session and initialize last activity (Phase 5.6 Sprint 2)
 	n.sessions.Store(remoteNodeID, sess)
+	now := time.Now()
+	n.sessionLastActivity.Store(remoteNodeID, &now)
 
 	// Create dataplane adapter with bounded queue (max 256 chunks) and default workers (4)
 	baseAdapter := dataplane_adapter.NewQUICSessionIO(sess, n.nodeID, remoteNodeID, 256, 0, n.logger)
@@ -581,6 +679,12 @@ type NodeStats struct {
 	RecoveryTriggers    uint64
 	AdminMaxEpoch       uint64
 	AdminTotalUpdates   int
+	// Phase 5.6 Sprint 2: Saturation metrics
+	TotalSessions       int
+	TotalChunksSent     uint64
+	TotalChunksReceived uint64
+	TotalChunksDropped  uint64
+	TotalHandlerDropped uint64
 }
 
 // HealthStatus represents the health status of a node
