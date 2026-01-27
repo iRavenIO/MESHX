@@ -2,7 +2,7 @@
 
 **Module Goal:** Implement offline-first admin tooling for MESHX network governance (node admission, revocation, bootstrap material generation, emergency recovery).
 
-**Status:** 🔄 **IN PROGRESS** (47%)
+**Status:** 🔄 **IN PROGRESS** (64%)
 **Start Date:** 2026-01-27
 
 ---
@@ -24,7 +24,7 @@ Module 4 provides human-in-the-loop governance for MESHX:
 |-------|-------------|--------|-------|-------|---------|
 | **Phase 1** | Admin-core (crypto, formats, audit) | ✅ COMPLETE | 63 | 8 | 1858d7e |
 | **Phase 2** | meshx-admin CLI | ✅ COMPLETE | - | 7 | b19de7c |
-| **Phase 3** | Integration with Module 3 gossip | 🔄 IN PROGRESS | 16 | 2 | e4d9b05 |
+| **Phase 3** | Integration with Module 3 gossip | 🔄 IN PROGRESS | 113 | 6 | 6d2f0e4 |
 | **Phase 4** | Documentation + threat model | ❌ NOT STARTED | - | - | - |
 | **Phase 5** | Review & freeze | ❌ NOT STARTED | - | - | - |
 
@@ -243,10 +243,10 @@ Artifact ID:  c9d8d45bcc302de128aec0fb1a987aa77710ebeaddb7e05e220a130919bbc0d2
 
 ---
 
-## Phase 3: Integration with Module 3 (IN PROGRESS - 33%)
+## Phase 3: Integration with Module 3 (IN PROGRESS - 67%)
 
-**Status:** 🔄 IN PROGRESS (Part 1/3 complete)
-**Commit:** e4d9b05
+**Status:** 🔄 IN PROGRESS (Part 2/3 complete)
+**Commits:** e4d9b05, f1b46f8, 6d2f0e4
 **Implementation Date:** 2026-01-27
 
 ### Part 1/3: AdminState (COMPLETE)
@@ -273,14 +273,45 @@ PASS: 16 tests
 Race Detector: CLEAN
 ```
 
-### Part 2/3: Gossip Transport (NOT STARTED)
+### Part 2/3: Gossip Transport (COMPLETE)
 
-**Planned:**
-- Add MessageTypeAdminArtifact to gossip
-- AdminArtifactMessage payload (max 10 artifacts)
-- P0 priority fanout for admin artifacts
-- Anti-entropy synchronization for artifacts
-- Size/throttle limits (max 10 per message, 16KB total)
+**Files Created:**
+- `core/gossip/artifact.go` (209 lines) - AdminArtifactMessage payload
+- `core/gossip/artifact_test.go` (255 lines) - 17 unit tests + 2 benchmarks
+- `core/gossip/admin_antientropy.go` (199 lines) - Epoch-based anti-entropy
+- `core/gossip/admin_antientropy_test.go` (221 lines) - 15 unit tests
+
+**Files Modified:**
+- `core/gossip/message.go` - Added MessageTypeAdminArtifact enum
+- `core/gossip/fanout.go` - Added P0 priority tracking
+
+**Implemented:**
+- ✅ MessageTypeAdminArtifact enum value in gossip protocol
+- ✅ AdminArtifactMessage payload (max 10 artifacts, ≤16KB total)
+- ✅ Length-prefixed binary encoding for artifacts
+- ✅ Size validation on encode/decode (prevent memory exhaustion)
+- ✅ P0 priority tracking in FanoutManager
+- ✅ ShouldGossipP0() for high-priority bypass (BudgetEnforcer already handles P0)
+- ✅ AdminAntiEntropyEngine for epoch-based synchronization
+- ✅ AdminEpochDigest: Compact peer state summary (maxEpoch, artifactCount)
+- ✅ AdminEpochSyncRequest/Response for gap detection and sync
+- ✅ Rate limiting (60s sync interval, max 1000 epochs per request)
+- ✅ Stats tracking (sync requests/responses, artifacts synced, tracked peers)
+
+**Test Results:**
+```
+$ go test -v -race ./core/gossip/...
+PASS: 113 tests (32 new: 17 artifact + 15 anti-entropy)
+Race Detector: CLEAN
+Duration: 5.295s
+```
+
+**Security Features:**
+- Envelope-level replay protection (via existing ReplayProtection using nonces)
+- Artifact-level deduplication (via AdminState epoch checking)
+- Size limits prevent memory exhaustion
+- P0 bypass for critical artifacts (revocations, admin updates)
+- Bounded anti-entropy (max 1000 epochs per sync to prevent overwhelming)
 
 ### Part 3/3: Validation & Integration (NOT STARTED)
 
@@ -337,12 +368,12 @@ Race Detector: CLEAN
 
 ## Next Steps
 
-**Immediate (Phase 3):**
-1. Define AdminState structure (tracks epochs, revocations)
-2. Wire artifacts into gossip dissemination
-3. Add artifact validation at gossip ingress
-4. Add peer authorization checks (reject unauthorized/revoked)
-5. Integration tests (artifact → gossip → node apply)
+**Immediate (Phase 3 Part 3/3):**
+1. ✅ Define AdminState structure (tracks epochs, revocations)
+2. ✅ Wire artifacts into gossip dissemination
+3. ❌ Add artifact validation at gossip ingress (ArtifactHandler)
+4. ❌ Add peer authorization checks (reject unauthorized/revoked)
+5. ❌ Integration tests (artifact → gossip → node apply)
 
 **Upcoming (Phase 4):**
 1. Write MODULE4_ARCHITECTURE.md
@@ -365,12 +396,13 @@ Race Detector: CLEAN
 |------|-------|
 | 2026-01-27 | Module 4 started (Phase 1) |
 | 2026-01-27 | Phase 1 complete (admin-core) |
-| 2026-01-27 | Phase 2 started (meshx-admin CLI) |
 | 2026-01-27 | Phase 2 complete (meshx-admin CLI) |
+| 2026-01-27 | Phase 3 Part 1/3 complete (AdminState) |
+| 2026-01-27 | Phase 3 Part 2/3 complete (Gossip Transport) |
 
 ---
 
-**MODULE 4 STATUS: 🔄 IN PROGRESS (47%)**
-**CURRENT PHASE: Phase 3 (Part 1/3 complete - AdminState)**
-**NEXT: Part 2/3 (Gossip Transport Integration)**
+**MODULE 4 STATUS: 🔄 IN PROGRESS (64%)**
+**CURRENT PHASE: Phase 3 (Part 2/3 complete - Gossip Transport)**
+**NEXT: Part 3/3 (Validation & Integration)**
 
