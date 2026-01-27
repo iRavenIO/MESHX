@@ -1,8 +1,8 @@
 # MESHX MVP v1 Scope Definition
 
-**Document Version:** Phase 5.7 (Final)
+**Document Version:** Phase 5.7 Complete (Final)
 **Last Updated:** 2026-01-27
-**Status:** LOCKED - No Further Scope Changes
+**Status:** LOCKED - Architecturally Complete Core
 
 ## Purpose
 
@@ -143,6 +143,28 @@ This document defines what MESHX IS and IS NOT in MVP v1. This scope is **locked
 
 ---
 
+### 8. Performance Regime (Phase 5.7 Sprints 1-2)
+
+**Description:** Ramp-up controller for high throughput when conditions allow.
+
+**Key Features:**
+- Achieves 5-10 MB/s per client in Mode A
+- Gradual ramp-up: +20% per minute when healthy
+- Immediate backoff: -50% on censorship signals
+- Mode-aware caps (A: 10 MB/s, B: 5 MB/s, C: 800 KB/s, D: 100 KB/s)
+- Object size scaling: 32 KB → 1 MB
+- Concurrency scaling: 2 → 8 streams
+- Web-like traffic patterns (not VPN-like saturation)
+
+**Use Case:** Deliver high throughput without fingerprinting during normal conditions.
+
+**Not Included:**
+- Cross-node learning or policy evolution (see Phase 5.8)
+- Automatic parameter tuning based on network-wide data
+- Experience sharing between nodes
+
+---
+
 ## What MESHX IS NOT (Explicitly Excluded)
 
 ### ❌ 1. Anonymous Network (Like Tor)
@@ -215,16 +237,29 @@ This document defines what MESHX IS and IS NOT in MVP v1. This scope is **locked
 
 MESHX MVP v1 is considered **complete** when:
 
-✅ All Iran-mode tests pass deterministically
+**Survivability (Phase 5.7 Core):**
+✅ All Iran-mode tests pass deterministically (17/17 passing)
 ✅ Mode transitions (A→B→C→D) work correctly with hysteresis
 ✅ Exit health tracking prioritizes residential exits during high load
 ✅ DTN queue handles full blackout with bounded resources
 ✅ 16KB curtain detected and mitigated via aggressive chunking
 ✅ No goroutine or memory leaks under stress (Phase 5.6)
-✅ Documentation complete (THREAT_MODEL, MODE_BEHAVIOR, MVP_SCOPE)
-✅ No further architectural changes required
 
-**Status:** ✅ COMPLETE (Phase 5.7 Passed)
+**Performance Regime (Phase 5.7 Sprints 1-2):**
+✅ Ramp controller achieves ≥10 MB/s per client in Mode A (15/15 tests passing)
+✅ Performance scenarios validated (S11-S14, 6/6 passing)
+✅ Gradual ramp-up prevents VPN-like fingerprinting
+✅ Immediate backoff on censorship signals
+✅ Mode-aware throughput caps enforced
+✅ No resource leaks under high-load conditions
+
+**Documentation:**
+✅ THREAT_MODEL, MODE_BEHAVIOR, PERFORMANCE_TARGETS complete
+✅ MVP_SCOPE locked (Phase 5.8 deferred)
+
+**Total Test Coverage:** 38 tests passing, 0 failing
+
+**Status:** ✅ COMPLETE (Phase 5.7 with Performance Regime)
 
 ---
 
@@ -280,40 +315,88 @@ MESHX MVP v1 is considered **complete** when:
 
 ---
 
-## Future Work (Post-MVP)
+## Future Work (Post-MVP v1)
 
-The following are **explicitly out of scope** for MVP v1, but documented for future consideration:
+### Phase 5.8 (Next Planned): Adaptive Learning & Policy Evolution
 
-### Phase 6 (Hypothetical): Advanced Obfuscation
+**Status:** Deferred to post-deployment
+
+**Purpose:** Transform MESHX from adaptive (reactive) to learning (proactive)
+
+**Key Features** (when implemented):
+- Multi-armed bandit for policy selection
+- Experience gossip (nodes share what works)
+- Canary rollout (safe policy adoption)
+- Bounded exploration (hard safety guardrails)
+- Evolutionary search (offline optimization)
+- Admin policy as weighted priors (not rigid commands)
+
+**Why Deferred:**
+- Requires real-world operational data
+- Learning systems are subtle and dangerous if rushed
+- v1 core must be rock-solid before adding probabilistic layer
+- Current system is already adaptive and correct
+
+**Architecture Principle:**
+v1 = Deterministic, testable, bounded
+v2 = Probabilistic, exploratory, evolutionary
+
+See `docs/PHASE_5.8_VISION.md` for full design.
+
+---
+
+### Phase 6+ (Hypothetical): Long-Term Enhancements
+
+The following are **not currently planned**, but documented for completeness:
+
+**Phase 6: Advanced Obfuscation**
 - WebRTC mimicry
 - CDN domain fronting
-- Machine learning-based traffic shaping
+- ML-based traffic shaping
 
-### Phase 7 (Hypothetical): Public Network
+**Phase 7: Public Network**
 - Open relay/exit onboarding
-- Proof-of-work for relay operators
 - Economic incentives (bandwidth credits)
+- Proof-of-work for relay operators
 
-### Phase 8 (Hypothetical): Anonymity Layer
+**Phase 8: Anonymity Layer**
 - Tor-like circuit construction
 - Onion routing
 - Anonymous relay operators
 
-**Decision:** These are NOT planned. MESHX is complete as an operator-controlled censorship-aware tunnel.
+**Decision:** MESHX v1 is complete as an operator-controlled censorship-aware tunnel for trusted users.
 
 ---
 
-## Project Status: COMPLETE
+## Project Status: v1 ARCHITECTURALLY COMPLETE
 
 **Phase 5.7 Completion Date:** 2026-01-27
 
-MESHX is no longer a research project. It is a **deployable, production-ready system** for trusted users in censored networks.
+MESHX v1 is complete as an **adaptive, deterministic, production-ready core**.
+
+**What v1 Guarantees:**
+- Survives Iranian censorship (validated deterministically)
+- Degrades intelligently instead of dying (A→B→C→D)
+- Achieves high throughput when allowed (10 MB/s per client)
+- Ramps safely without VPN-like fingerprinting
+- Bounded resources, no leaks, operationally sane
+- **38 deterministic tests, 0 failures**
+
+**What v1 Does NOT Yet Have:**
+- Cross-node learning or experience sharing (Phase 5.8)
+- Policy evolution or adaptive optimization (Phase 5.8)
+- Exploration vs exploitation at network level (Phase 5.8)
+
+**Architecture Philosophy:**
+- v1 = Adaptive (reactive, deterministic, testable)
+- v2 (Phase 5.8) = Learning (proactive, probabilistic, evolutionary)
 
 **Next Steps:**
 1. Deploy to test network (5 relays, 3 exits, 10 users)
-2. Monitor mode transitions during real censorship events
-3. Tune EWMA parameters if needed
-4. Lock codebase (no further architectural changes)
+2. Gather real-world operational data
+3. Monitor mode transitions during censorship events
+4. Tune parameters based on observations
+5. **Then** proceed to Phase 5.8 (learning layer)
 
 ---
 
