@@ -144,13 +144,16 @@ func (n *Node) receiveLoop(sess *transport.Session, remoteNodeID gossip.NodeID, 
 			continue
 		}
 
-		// Handle stream in goroutine
+		// Handle stream in goroutine with WaitGroup tracking (Phase 5.6 Sprint 1)
+		n.wg.Add(1)
 		go n.handleStream(sess, remoteNodeID, stream)
 	}
 }
 
 // handleStream processes a single QUIC stream
 func (n *Node) handleStream(sess *transport.Session, remoteNodeID gossip.NodeID, stream interface{}) {
+	defer n.wg.Done() // Phase 5.6 Sprint 1: Track goroutine lifecycle
+
 	// Type assert to quic.Stream
 	qstream, ok := stream.(quic.Stream)
 	if !ok {

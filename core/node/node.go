@@ -259,23 +259,33 @@ func (n *Node) Stop() error {
 		n.logger.Error("Error stopping coordinator", zap.Error(err))
 	}
 
-	// Close transport listener
+	// Close transport listener (stop accepting new connections)
 	if err := n.transport.Close(); err != nil {
 		n.logger.Error("Error closing transport", zap.Error(err))
 	}
 
-	// Close all sessions
+	// Phase 5.6 Sprint 1: Wait for all goroutines to finish BEFORE closing sessions
+	// This ensures receiveLoop and handleStream goroutines exit cleanly
+	n.wg.Wait()
+
+	// Now safe to close session adapters and sessions
+	// Close adapters first (stops workers, closes queues)
+	n.sessionAdapters.Range(func(key, value interface{}) bool {
+		if adapter, ok := value.(dataplane_adapter.SessionIO); ok {
+			if err := adapter.Close(); err != nil {
+				n.logger.Debug("Error closing adapter", zap.Error(err))
+			}
+		}
+		return true
+	})
+
+	// Then close sessions
 	n.sessions.Range(func(key, value interface{}) bool {
 		if sess, ok := value.(*transport.Session); ok {
 			sess.Close()
 		}
 		return true
 	})
-
-	// TODO: Stop dataplane
-
-	// Wait for all goroutines to finish
-	n.wg.Wait()
 
 	n.logger.Info("MESHX node stopped")
 	return nil
@@ -419,8 +429,8 @@ func (n *Node) handleConnection(connRaw interface{}) {
 	// Register session
 	n.sessions.Store(remoteNodeID, sess)
 
-	// Create dataplane adapter with bounded queue (max 256 chunks)
-	baseAdapter := dataplane_adapter.NewQUICSessionIO(sess, n.nodeID, remoteNodeID, 256, n.logger)
+	// Create dataplane adapter with bounded queue (max 256 chunks) and default workers (4)
+	baseAdapter := dataplane_adapter.NewQUICSessionIO(sess, n.nodeID, remoteNodeID, 256, 0, n.logger)
 
 	// Wrap adapter with traffic normalizer (Phase 5.5)
 	var adapter dataplane_adapter.SessionIO = baseAdapter

@@ -362,8 +362,8 @@ func dialNode(t *testing.T, source, target *Node) error {
 	// Register session on source node
 	source.sessions.Store(remoteNodeID, sess)
 
-	// Create dataplane adapter (Phase 5.3)
-	adapter := dataplane_adapter.NewQUICSessionIO(sess, remoteNodeID, 256, source.logger)
+	// Create dataplane adapter with default workers (4)
+	adapter := dataplane_adapter.NewQUICSessionIO(sess, source.nodeID, remoteNodeID, 256, 0, source.logger)
 	source.sessionAdapters.Store(remoteNodeID, adapter)
 
 	// Register chunk handler

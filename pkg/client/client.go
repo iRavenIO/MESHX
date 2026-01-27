@@ -2,9 +2,12 @@ package client
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -127,14 +130,96 @@ func (c *Client) Connect(ctx context.Context, entryRelay string) error {
 	copy(cryptoNodeID[:], c.nodeID[:])
 	sess := transport.NewSession(connRaw, cryptoNodeID, c.logger)
 
-	// Perform handshake
-	// TODO: Implement proper handshake with identity proof
-	// For Phase 5.3, simplified handshake
-	c.entrySession = sess
-	c.entryNodeID = gossip.NodeID{} // TODO: Get from handshake
+	// Perform handshake: send Hello message to relay
+	// For Phase 5.5 MVP: simplified handshake without full identity verification
+	stream, err := connRaw.OpenStreamSync(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to open handshake stream: %w", err)
+	}
 
-	// Create session adapter
-	c.sessionIO = dataplane_adapter.NewQUICSessionIO(sess, c.entryNodeID, 256, c.logger)
+	// Send Hello message
+	hello := &gossip.HelloMessage{
+		Magic:     gossip.HelloMagic,
+		Version:   gossip.HelloVersion,
+		Role:      "client",
+		Timestamp: time.Now().Unix(),
+	}
+	copy(hello.NodeID[:], c.nodeID[:])
+	hello.PublicKey = c.identityKey.PublicKey
+
+	// Sign the hello message (signature over message without signature field)
+	signData := gossip.SerializeHello(&gossip.HelloMessage{
+		Magic:     hello.Magic,
+		Version:   hello.Version,
+		NodeID:    hello.NodeID,
+		PublicKey: hello.PublicKey,
+		Role:      hello.Role,
+		Timestamp: hello.Timestamp,
+	})
+	hello.Signature = ed25519.Sign(c.identityKey.PrivateKey, signData)
+
+	// Send serialized hello (includes signature)
+	helloBytes := gossip.SerializeHello(hello)
+
+	length := uint32(len(helloBytes))
+	if err := binary.Write(stream, binary.BigEndian, length); err != nil {
+		stream.Close()
+		return fmt.Errorf("failed to write hello length: %w", err)
+	}
+	if _, err := stream.Write(helloBytes); err != nil {
+		stream.Close()
+		return fmt.Errorf("failed to write hello: %w", err)
+	}
+	stream.Close()
+
+	// Receive relay's Hello response
+	// The relay will send its Hello on a separate stream as part of the handshake protocol
+	responseStream, err := connRaw.AcceptStream(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to accept relay hello stream: %w", err)
+	}
+	defer responseStream.Close()
+
+	// Read message length
+	var relayHelloLen uint32
+	if err := binary.Read(responseStream, binary.BigEndian, &relayHelloLen); err != nil {
+		return fmt.Errorf("failed to read relay hello length: %w", err)
+	}
+
+	// Sanity check
+	if relayHelloLen > 10*1024*1024 {
+		return fmt.Errorf("relay hello too large: %d", relayHelloLen)
+	}
+
+	// Read relay hello
+	relayHelloBytes := make([]byte, relayHelloLen)
+	if _, err := io.ReadFull(responseStream, relayHelloBytes); err != nil {
+		return fmt.Errorf("failed to read relay hello: %w", err)
+	}
+
+	// Deserialize relay hello
+	relayHello, err := gossip.DeserializeHello(relayHelloBytes)
+	if err != nil {
+		return fmt.Errorf("failed to deserialize relay hello: %w", err)
+	}
+
+	// For Phase 5.5 MVP: basic validation only
+	// Production: full signature verification
+	if relayHello.Magic != gossip.HelloMagic {
+		return fmt.Errorf("invalid relay hello magic: %x", relayHello.Magic)
+	}
+
+	c.logger.Debug("Received relay hello",
+		zap.String("relay_node_id", hex.EncodeToString(relayHello.NodeID[:8])),
+		zap.String("role", relayHello.Role))
+
+	// Mark session as established
+	sess.MarkEstablished()
+	c.entrySession = sess
+	copy(c.entryNodeID[:], relayHello.NodeID[:]) // Set relay node ID from handshake
+
+	// Create session adapter with default workers (4)
+	c.sessionIO = dataplane_adapter.NewQUICSessionIO(sess, c.nodeID, c.entryNodeID, 256, 0, c.logger)
 
 	// Register chunk handler
 	c.sessionIO.OnChunk(func(from gossip.NodeID, chunk *proto.Chunk) {
@@ -359,19 +444,81 @@ func (c *Client) handleFlowSetupAck(ack *proto.FlowSetupAck) {
 
 // handleIncomingChunk processes incoming chunks for established flows
 func (c *Client) handleIncomingChunk(from gossip.NodeID, chunk *proto.Chunk) {
-	// TODO: Decrypt hop header to get FlowID and seq
-	// For Phase 5.3, simplified implementation
+	// 1. Decrypt hop header with placeholder hop key (same as relay nodes use)
+	// For Phase 5.5 MVP: use same placeholder hop key as nodes
+	var hopKey [32]byte
+	copy(hopKey[:], []byte("placeholder-hop-key-for-testing-only"))
+
+	hopCrypto, err := dataplane.NewHopCrypto(hopKey)
+	if err != nil {
+		c.logger.Debug("Failed to create hop crypto", zap.Error(err))
+		return
+	}
+
+	hopHeaderBytes, err := hopCrypto.DecryptHopHeader(chunk.HopHeaderCiphertext)
+	if err != nil {
+		c.logger.Debug("Failed to decrypt hop header", zap.Error(err))
+		return
+	}
+
+	// 2. Unmarshal hop header to extract FlowID, seq
+	var hopHeader proto.HopHeader
+	if err := protobuf.Unmarshal(hopHeaderBytes, &hopHeader); err != nil {
+		c.logger.Debug("Failed to unmarshal hop header", zap.Error(err))
+		return
+	}
+
+	// 3. Look up FlowConn by FlowID
+	var flowID dataplane.FlowID
+	copy(flowID[:], hopHeader.LocalFlowId)
+
+	flowVal, ok := c.flows.Load(flowID)
+	if !ok {
+		c.logger.Debug("Chunk for unknown flow",
+			zap.String("flow_id", hex.EncodeToString(flowID[:8])))
+		return
+	}
+
+	flowConn, ok := flowVal.(*FlowConn)
+	if !ok {
+		c.logger.Error("Invalid flow type in map")
+		return
+	}
+
+	// 4. Decrypt E2E payload with downlink chain key
+	// For Phase 5.5 MVP: use FlowID as chain key (same as uplink for simplicity)
+	var chainKey [32]byte
+	copy(chainKey[:], flowID[:])
+
+	e2eCrypto, err := dataplane.NewChunkCrypto(flowID, dataplane.DirectionDownlink, chainKey)
+	if err != nil {
+		c.logger.Debug("Failed to create E2E crypto", zap.Error(err))
+		return
+	}
+
+	payloadBytes, err := e2eCrypto.Decrypt(hopHeader.ChunkSeq, chunk.E2ECiphertext, nil)
+	if err != nil {
+		c.logger.Debug("Failed to decrypt E2E payload", zap.Error(err))
+		return
+	}
+
+	// 5. Unmarshal ChunkPayload proto
+	var chunkPayload proto.ChunkPayload
+	if err := protobuf.Unmarshal(payloadBytes, &chunkPayload); err != nil {
+		c.logger.Debug("Failed to unmarshal chunk payload", zap.Error(err))
+		return
+	}
 
 	c.logger.Debug("Received chunk",
-		zap.Int("hop_header_len", len(chunk.HopHeaderCiphertext)),
-		zap.Int("e2e_len", len(chunk.E2ECiphertext)))
+		zap.String("flow_id", hex.EncodeToString(flowID[:8])),
+		zap.Uint64("seq", hopHeader.ChunkSeq),
+		zap.Int("payload_len", len(chunkPayload.Payload)))
 
-	// In production:
-	// 1. Decrypt hop header
-	// 2. Extract FlowID, seq
-	// 3. Look up flow
-	// 4. Pass to flow.Receiver.OnChunk()
-	// 5. Deliver to FlowConn read buffer
+	// 6. Pass to flow.Receiver.OnChunk() for reassembly
+	// For Phase 5.5 MVP: simplified - assume in-order delivery
+
+	// 7. Deliver to FlowConn read buffer
+	flowConn.appendToReadBuffer(chunkPayload.Payload)
 }
 
 // Close closes the client and all flows

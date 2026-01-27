@@ -19,6 +19,12 @@ var (
 	ErrAdapterStopped = errors.New("dataplane_adapter: adapter stopped")
 )
 
+// handlerJob represents a chunk handler invocation job
+type handlerJob struct {
+	from  gossip.NodeID
+	chunk *proto.Chunk
+}
+
 // SessionIO provides dataplane I/O over a QUIC session
 type SessionIO interface {
 	// SendControl sends a control message (gossip)
@@ -42,15 +48,18 @@ type SessionIO interface {
 
 // SessionIOStats holds statistics for a session
 type SessionIOStats struct {
-	ChunksSent     uint64
-	ChunksReceived uint64
-	ChunksDropped  uint64
-	QueueSize      int
+	ChunksSent        uint64
+	ChunksReceived    uint64
+	ChunksDropped     uint64 // Outbound send queue drops
+	QueueSize         int    // Outbound send queue length
+	HandlerQueueLen   int    // Inbound handler queue length
+	HandlerDropped    uint64 // Inbound handler queue drops
 }
 
 // QUICSessionIO implements SessionIO over a QUIC session
 type QUICSessionIO struct {
 	sess         *transport.Session
+	localNodeID  gossip.NodeID
 	remoteNodeID gossip.NodeID
 
 	// Outbound chunk queue (bounded)
@@ -61,6 +70,11 @@ type QUICSessionIO struct {
 	// Chunk handler
 	chunkHandler func(from gossip.NodeID, chunk *proto.Chunk)
 	handlerMu    sync.RWMutex
+
+	// Inbound chunk handler worker pool (Phase 5.6 Sprint 1)
+	handlerQueue   chan *handlerJob
+	numWorkers     int
+	handlerDropped uint64 // atomic counter for dropped handler jobs
 
 	// Metrics
 	chunksSent     uint64
@@ -74,14 +88,25 @@ type QUICSessionIO struct {
 }
 
 // NewQUICSessionIO creates a new QUIC session I/O adapter
-func NewQUICSessionIO(sess *transport.Session, remoteNodeID gossip.NodeID, maxQueueSize int, logger *zap.Logger) *QUICSessionIO {
+// numWorkers: number of handler workers (0 = default 4, max 8)
+func NewQUICSessionIO(sess *transport.Session, localNodeID, remoteNodeID gossip.NodeID, maxQueueSize, numWorkers int, logger *zap.Logger) *QUICSessionIO {
 	ctx, cancel := context.WithCancel(context.Background())
+
+	// Default to 4 workers, max 8
+	if numWorkers <= 0 {
+		numWorkers = 4
+	} else if numWorkers > 8 {
+		numWorkers = 8
+	}
 
 	sio := &QUICSessionIO{
 		sess:         sess,
+		localNodeID:  localNodeID,
 		remoteNodeID: remoteNodeID,
 		chunkQueue:   make(chan *proto.Chunk, maxQueueSize),
 		maxQueueSize: maxQueueSize,
+		handlerQueue: make(chan *handlerJob, maxQueueSize), // Same bounded size as send queue
+		numWorkers:   numWorkers,
 		ctx:          ctx,
 		cancel:       cancel,
 		logger:       logger,
@@ -90,6 +115,12 @@ func NewQUICSessionIO(sess *transport.Session, remoteNodeID gossip.NodeID, maxQu
 	// Start send worker
 	sio.wg.Add(1)
 	go sio.sendWorker()
+
+	// Start handler workers (Phase 5.6 Sprint 1)
+	for i := 0; i < numWorkers; i++ {
+		sio.wg.Add(1)
+		go sio.handlerWorker()
+	}
 
 	return sio
 }
@@ -143,8 +174,42 @@ func (sio *QUICSessionIO) HandleIncomingChunk(chunk *proto.Chunk) {
 	sio.handlerMu.RUnlock()
 
 	if handler != nil {
-		// Call handler asynchronously to avoid blocking receive loop
-		go handler(sio.remoteNodeID, chunk)
+		// Submit to bounded worker pool (Phase 5.6 Sprint 1)
+		// Non-blocking send with tail-drop policy
+		job := &handlerJob{
+			from:  sio.remoteNodeID,
+			chunk: chunk,
+		}
+		select {
+		case sio.handlerQueue <- job:
+			// Job queued successfully
+		default:
+			// Queue full - tail drop
+			atomic.AddUint64(&sio.handlerDropped, 1)
+			sio.logger.Debug("Handler queue full, dropped chunk",
+				zap.String("remote", string(sio.remoteNodeID[:8])))
+		}
+	}
+}
+
+// handlerWorker processes incoming chunks from the handler queue (Phase 5.6 Sprint 1)
+func (sio *QUICSessionIO) handlerWorker() {
+	defer sio.wg.Done()
+
+	for {
+		select {
+		case <-sio.ctx.Done():
+			return
+		case job := <-sio.handlerQueue:
+			// Call handler synchronously within worker
+			sio.handlerMu.RLock()
+			handler := sio.chunkHandler
+			sio.handlerMu.RUnlock()
+
+			if handler != nil {
+				handler(job.from, job.chunk)
+			}
+		}
 	}
 }
 
@@ -179,8 +244,8 @@ func (sio *QUICSessionIO) sendChunkDirect(chunk *proto.Chunk) error {
 	// Wrap in MessageEnvelope with type Chunk
 	envelope := gossip.NewMessageEnvelope(
 		gossip.MessageTypeChunk,
-		sio.remoteNodeID,
-		5, // TTL (not used for chunks, but required for envelope)
+		sio.localNodeID, // Use local node ID as sender
+		5,               // TTL (not used for chunks, but required for envelope)
 		chunkBytes,
 	)
 
@@ -196,9 +261,10 @@ func (sio *QUICSessionIO) sendChunkDirect(chunk *proto.Chunk) error {
 
 // Close closes the session I/O
 func (sio *QUICSessionIO) Close() error {
-	sio.cancel()
-	sio.wg.Wait()
-	close(sio.chunkQueue)
+	sio.cancel()          // Signal all workers to stop
+	sio.wg.Wait()         // Wait for all workers (send + handlers) to exit
+	close(sio.chunkQueue) // Close outbound queue
+	close(sio.handlerQueue) // Close inbound handler queue
 	return nil
 }
 
@@ -215,9 +281,11 @@ func (sio *QUICSessionIO) IsClosed() bool {
 // GetStats returns session statistics
 func (sio *QUICSessionIO) GetStats() SessionIOStats {
 	return SessionIOStats{
-		ChunksSent:     atomic.LoadUint64(&sio.chunksSent),
-		ChunksReceived: atomic.LoadUint64(&sio.chunksReceived),
-		ChunksDropped:  atomic.LoadUint64(&sio.chunksDropped),
-		QueueSize:      len(sio.chunkQueue),
+		ChunksSent:      atomic.LoadUint64(&sio.chunksSent),
+		ChunksReceived:  atomic.LoadUint64(&sio.chunksReceived),
+		ChunksDropped:   atomic.LoadUint64(&sio.chunksDropped),
+		QueueSize:       len(sio.chunkQueue),
+		HandlerQueueLen: len(sio.handlerQueue),
+		HandlerDropped:  atomic.LoadUint64(&sio.handlerDropped),
 	}
 }
