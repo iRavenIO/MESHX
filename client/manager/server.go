@@ -64,6 +64,7 @@ type Server struct {
 	counters      *observability.Counters
 	providerStore *do.TokenProvider
 	providerDO    *do.Adapter
+	templates     *provider.TemplateStore
 	mux           *http.ServeMux
 }
 
@@ -114,6 +115,7 @@ func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 	}
 	s.providerStore = do.NewTokenProvider(nativeStore)
 	s.providerDO = do.NewAdapter(s.providerStore.GetToken, nil)
+	s.templates = provider.NewTemplateStore()
 
 	s.registerRoutes()
 	return s, nil
@@ -151,6 +153,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/provider/regions", s.handleProviderRegions)
 	s.mux.HandleFunc("/api/provider/sizes", s.handleProviderSizes)
 	s.mux.HandleFunc("/api/provider/images", s.handleProviderImages)
+
+	// Phase 13 Sprint 3: Provision templates + cloud-init.
+	s.mux.HandleFunc("/api/provision/templates", s.handleProvisionTemplates)
+	s.mux.HandleFunc("/api/provision/templates/add", s.handleProvisionTemplateAdd)
+	s.mux.HandleFunc("/api/provision/templates/remove", s.handleProvisionTemplateRemove)
+	s.mux.HandleFunc("/api/provision/preview", s.handleProvisionPreview)
+	s.mux.HandleFunc("/api/provision/userdata", s.handleProvisionUserdata)
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
@@ -765,6 +774,180 @@ func (s *Server) handleProviderImages(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(images)
+}
+
+// --- Provision Template handlers (Phase 13 Sprint 3) ---
+
+type provisionTemplateAddRequest struct {
+	Name        string                 `json:"name"`
+	Role        provider.ProvisionRole `json:"role"`
+	Region      string                 `json:"region"`
+	SizeSlug    string                 `json:"size_slug"`
+	ImageID     int                    `json:"image_id"`
+	Tags        []string               `json:"tags"`
+	Description string                 `json:"description,omitempty"`
+}
+
+type provisionTemplateRemoveRequest struct {
+	Name string `json:"name"`
+}
+
+func (s *Server) handleProvisionTemplates(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	templates := s.templates.ListTemplates()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(templates)
+}
+
+func (s *Server) handleProvisionTemplateAdd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body provisionTemplateAddRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	tmpl := provider.ProvisionTemplate{
+		Name:        body.Name,
+		Role:        body.Role,
+		Region:      body.Region,
+		SizeSlug:    body.SizeSlug,
+		ImageID:     body.ImageID,
+		Tags:        body.Tags,
+		Description: body.Description,
+	}
+	if err := s.templates.AddTemplate(tmpl); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "provision_template_add",
+		Detail:  fmt.Sprintf("added template %q (role: %s, region: %s)", body.Name, body.Role, body.Region),
+		Outcome: "success",
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":   true,
+		"name": body.Name,
+	})
+}
+
+func (s *Server) handleProvisionTemplateRemove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body provisionTemplateRemoveRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if err := s.templates.RemoveTemplate(body.Name); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "provision_template_remove",
+		Detail:  fmt.Sprintf("removed template %q", body.Name),
+		Outcome: "success",
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"ok": "true", "name": body.Name})
+}
+
+func (s *Server) handleProvisionPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body provider.ProvisionRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	tmpl, ok := s.templates.GetTemplate(body.TemplateName)
+	if !ok {
+		http.Error(w, fmt.Sprintf("template %q not found", body.TemplateName), http.StatusNotFound)
+		return
+	}
+
+	if body.NodeName == "" {
+		http.Error(w, "node_name is required", http.StatusBadRequest)
+		return
+	}
+
+	ud := provider.GenerateCloudInit(provider.CloudInitConfig{
+		NodeName: body.NodeName,
+		Role:     tmpl.Role,
+		Region:   tmpl.Region,
+	})
+
+	preview := provider.ProvisionPreview{
+		TemplateName: tmpl.Name,
+		NodeName:     body.NodeName,
+		Role:         tmpl.Role,
+		Region:       tmpl.Region,
+		SizeSlug:     tmpl.SizeSlug,
+		ImageID:      tmpl.ImageID,
+		Tags:         tmpl.Tags,
+		UserData:     ud,
+		ReadyToApply: true,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(preview)
+}
+
+func (s *Server) handleProvisionUserdata(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body provider.ProvisionRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	tmpl, ok := s.templates.GetTemplate(body.TemplateName)
+	if !ok {
+		http.Error(w, fmt.Sprintf("template %q not found", body.TemplateName), http.StatusNotFound)
+		return
+	}
+
+	if body.NodeName == "" {
+		http.Error(w, "node_name is required", http.StatusBadRequest)
+		return
+	}
+
+	ud := provider.GenerateCloudInit(provider.CloudInitConfig{
+		NodeName: body.NodeName,
+		Role:     tmpl.Role,
+		Region:   tmpl.Region,
+	})
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "provision_userdata_generated",
+		Detail:  fmt.Sprintf("userdata for node %q from template %q (role: %s)", body.NodeName, body.TemplateName, tmpl.Role),
+		Outcome: "success",
+	})
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(w, ud)
 }
 
 func writeProviderError(w http.ResponseWriter, err error) {

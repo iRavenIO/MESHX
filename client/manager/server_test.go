@@ -1149,3 +1149,181 @@ func TestMetrics_ReflectsNodeCount(t *testing.T) {
 	}
 }
 
+// --- Provision template tests (Phase 13 Sprint 3) ---
+
+func TestProvisionTemplates_List_Empty(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provision/templates", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/provision/templates = %d", w.Code)
+	}
+}
+
+func TestProvisionTemplateAdd_And_List(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	body := `{"name":"relay-fra","role":"relay","region":"fra1","size_slug":"s-2vcpu-4gb","image_id":100}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/provision/templates/add = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var addResp map[string]interface{}
+	json.NewDecoder(w.Result().Body).Decode(&addResp)
+	if addResp["ok"] != true {
+		t.Errorf("expected ok=true, got %v", addResp)
+	}
+
+	// List should now contain the template.
+	listReq := httptest.NewRequest(http.MethodGet, "/api/provision/templates", nil)
+	listW := httptest.NewRecorder()
+	srv.mux.ServeHTTP(listW, listReq)
+
+	var templates []map[string]interface{}
+	json.NewDecoder(listW.Result().Body).Decode(&templates)
+	if len(templates) != 1 {
+		t.Errorf("expected 1 template, got %d", len(templates))
+	}
+	if templates[0]["name"] != "relay-fra" {
+		t.Errorf("unexpected template name: %v", templates[0]["name"])
+	}
+}
+
+func TestProvisionTemplateAdd_InvalidRole(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	body := `{"name":"bad","role":"worker","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for invalid role, got %d", w.Code)
+	}
+}
+
+func TestProvisionTemplateRemove(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	// Add then remove.
+	addBody := `{"name":"to-remove","role":"exit","region":"nyc1","size_slug":"s-1vcpu-1gb","image_id":50}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	removeBody := `{"name":"to-remove"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/templates/remove", strings.NewReader(removeBody)))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/provision/templates/remove = %d, body: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProvisionTemplateRemove_Missing(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	body := `{"name":"ghost"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/templates/remove", strings.NewReader(body)))
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 for missing template, got %d", w.Code)
+	}
+}
+
+func TestProvisionPreview_Success(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	// Add template first.
+	addBody := `{"name":"exit-fra","role":"exit","region":"fra1","size_slug":"s-4vcpu-8gb","image_id":200}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	// Preview.
+	previewBody := `{"template_name":"exit-fra","node_name":"meshx-exit-01","operator":"alice"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provision/preview", strings.NewReader(previewBody))
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/provision/preview = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var preview map[string]interface{}
+	json.NewDecoder(w.Result().Body).Decode(&preview)
+	if preview["template_name"] != "exit-fra" {
+		t.Errorf("unexpected template_name: %v", preview["template_name"])
+	}
+	if preview["node_name"] != "meshx-exit-01" {
+		t.Errorf("unexpected node_name: %v", preview["node_name"])
+	}
+	ud, ok := preview["user_data"].(string)
+	if !ok || !strings.Contains(ud, "#cloud-config") {
+		t.Errorf("expected cloud-init userdata in preview")
+	}
+	if preview["ready_to_apply"] != true {
+		t.Errorf("expected ready_to_apply=true")
+	}
+}
+
+func TestProvisionPreview_TemplateNotFound(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	body := `{"template_name":"nonexistent","node_name":"node1"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/preview", strings.NewReader(body)))
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 for missing template, got %d", w.Code)
+	}
+}
+
+func TestProvisionPreview_MissingNodeName(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	addBody := `{"name":"relay-test","role":"relay","region":"nyc1","size_slug":"s-1vcpu-1gb","image_id":10}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	body := `{"template_name":"relay-test"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/preview", strings.NewReader(body)))
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing node_name, got %d", w.Code)
+	}
+}
+
+func TestProvisionUserdata_Success(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	addBody := `{"name":"relay-ud","role":"relay","region":"fra1","size_slug":"s-2vcpu-4gb","image_id":100}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	body := `{"template_name":"relay-ud","node_name":"ud-node-01"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provision/userdata", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/provision/userdata = %d, body: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "#cloud-config") {
+		t.Error("expected cloud-config in userdata response")
+	}
+	if !strings.Contains(w.Body.String(), "ud-node-01") {
+		t.Error("expected node name in userdata")
+	}
+	if !strings.Contains(w.Body.String(), "role: relay") {
+		t.Error("expected role in userdata")
+	}
+	// Verify no auto-activation.
+	if strings.Contains(w.Body.String(), "status: activated") {
+		t.Error("userdata must not auto-activate")
+	}
+}
+
