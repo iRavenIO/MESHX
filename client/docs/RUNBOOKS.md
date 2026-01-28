@@ -166,13 +166,37 @@ go build -o meshx-admin ./cli/meshx-admin
 
 2. Open browser to `http://127.0.0.1:9090`
 
-3. Authenticate with YubiKey (touch required).
+3. **Login gate — YubiKey unlock required:**
+   - The panel starts in LOCKED state. No dashboard content is visible.
+   - Click "Unlock Panel" on the login screen.
+   - Insert your YubiKey and touch the sensor when prompted.
+   - On success, a 15-minute session is created (HttpOnly, SameSite=Strict cookie).
+   - Session auto-expires after 15 minutes. The panel re-locks automatically.
+   - To lock immediately, use `POST /logout`.
+   - Rate limit: 5 failed attempts per 5-minute window blocks further tries.
+
+   **Login audit trail (append-only, no secrets logged):**
+
+   | Event | Outcome | Detail |
+   |-------|---------|--------|
+   | `LOGIN_ATTEMPT` | pending | Attempt initiated |
+   | `LOGIN_SUCCESS` | success | Panel unlocked via YubiKey |
+   | `LOGIN_FAILED` | denied | Reason: NO_DEVICE / TOUCH_TIMEOUT / BAD_SIGNATURE / INTERNAL |
+   | `LOGOUT` | success | Session invalidated by operator |
+   | `SESSION_EXPIRED` | denied | Cookie present but session invalid |
+
+   **Fail-closed invariants:**
+   - No YubiKey → no login. No bypass parameters, hidden routes, or cookies.
+   - Any error → stay locked.
+   - `/health?format=json` is the only unauthenticated endpoint (liveness probes).
 
 4. Register nodes via `/api/nodes/add` or the Nodes page.
 
 5. Issue enrollment artifacts via the Workflow page:
    - Preview the workflow first (`POST /api/workflow/preview`)
    - Apply requires fresh YubiKey touch (`POST /api/workflow/apply`)
+   - Note: login-gate touch and per-action signing touch are independent.
+     Login grants UI access; signing grants artifact authority.
 
 6. Download the signed artifact and distribute to the target node (out-of-band).
 

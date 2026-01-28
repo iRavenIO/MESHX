@@ -14,6 +14,24 @@ import (
 	"github.com/iRavenIO/MESHX/client/manager/yubikey"
 )
 
+// --- session helpers ---
+
+// authedReq creates an HTTP request and stamps it with a valid session cookie
+// so that the request passes through the session gate.
+func authedReq(t *testing.T, srv *Server, method, target string, body io.Reader) *http.Request {
+	t.Helper()
+	sess, err := srv.sessions.Create()
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	req := httptest.NewRequest(method, target, body)
+	req.AddCookie(&http.Cookie{
+		Name:  "meshx_session",
+		Value: sess.Token,
+	})
+	return req
+}
+
 // --- helpers for Sprint 2 workflow tests ---
 
 func newServerWithYubiKey(t *testing.T, approved bool) *Server {
@@ -113,7 +131,7 @@ func TestNoMutation_HealthEndpoint(t *testing.T) {
 
 	initialAuditCount := srv.logger.EntryCount()
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := authedReq(t, srv, http.MethodGet, "/health", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -143,7 +161,7 @@ func TestNoMutation_IndexPage(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := authedReq(t, srv, http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -180,7 +198,7 @@ func TestNoMutation_NodesPage(t *testing.T) {
 
 	countBefore := srv.registry.NodeCount()
 
-	req := httptest.NewRequest(http.MethodGet, "/nodes", nil)
+	req := authedReq(t, srv, http.MethodGet, "/nodes", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -247,7 +265,7 @@ func TestAuditLogPage(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/audit", nil)
+	req := authedReq(t, srv, http.MethodGet, "/audit", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -291,7 +309,7 @@ func TestWorkflowRoutes_NotRegisteredWithoutYubiKey(t *testing.T) {
 func TestYubiKeyStatus_Present(t *testing.T) {
 	srv := newServerWithYubiKey(t, true)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/yubikey/status", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/yubikey/status", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -317,7 +335,7 @@ func TestYubiKeyStatus_Present(t *testing.T) {
 func TestYubiKeyStatus_Absent(t *testing.T) {
 	srv := newServerAbsentYubiKey(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/yubikey/status", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/yubikey/status", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -338,7 +356,7 @@ func TestWorkflowPreview_Success(t *testing.T) {
 	srv := newServerWithYubiKey(t, true)
 
 	body := `{"artifact_type":"revoke","node_name":"exit-01","payload":"test data"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/preview", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/preview", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -366,7 +384,7 @@ func TestWorkflowPreview_InvalidType(t *testing.T) {
 	srv := newServerWithYubiKey(t, true)
 
 	body := `{"artifact_type":"unknown","node_name":"node-01","payload":"data"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/preview", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/preview", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -387,7 +405,7 @@ func TestWorkflowApply_Success(t *testing.T) {
 		"operator": "operator-test",
 		"acknowledgement": "I acknowledge"
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -421,7 +439,7 @@ func TestWorkflowApply_MissingOperator(t *testing.T) {
 		"operator": "",
 		"acknowledgement": "I acknowledge"
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -445,7 +463,7 @@ func TestWorkflowApply_MissingAck(t *testing.T) {
 		"operator": "operator-alice",
 		"acknowledgement": ""
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -469,7 +487,7 @@ func TestWorkflowApply_NoYubiKey(t *testing.T) {
 		"operator": "operator-bob",
 		"acknowledgement": "I acknowledge"
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -483,7 +501,7 @@ func TestWorkflowApply_NoYubiKey(t *testing.T) {
 func TestWorkflowApply_MethodNotAllowed(t *testing.T) {
 	srv := newServerWithYubiKey(t, true)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/workflow/apply", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/workflow/apply", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -496,7 +514,7 @@ func TestWorkflowApply_MethodNotAllowed(t *testing.T) {
 func TestWorkflowApply_InvalidJSON(t *testing.T) {
 	srv := newServerWithYubiKey(t, true)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader("not json"))
+	req := authedReq(t, srv, http.MethodPost, "/api/workflow/apply", strings.NewReader("not json"))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -525,7 +543,7 @@ func TestActivationPreflight_Success(t *testing.T) {
 	srv.registry.UpdateStatus("relay-pf-01", store.StatusArtifactCreated)
 
 	body := `{"node_name":"relay-pf-01"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/activation/preflight", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/activation/preflight", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -554,7 +572,7 @@ func TestActivationPreflight_MissingNode(t *testing.T) {
 	}
 
 	body := `{"node_name":"ghost-node"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/activation/preflight", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/activation/preflight", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -593,7 +611,7 @@ func TestActivationApply_Success(t *testing.T) {
 		"operator": "operator-test",
 		"acknowledgement": "I acknowledge"
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/activation/activate", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/activation/activate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -643,7 +661,7 @@ func TestActivationApply_MissingOperator(t *testing.T) {
 		"operator": "",
 		"acknowledgement": "I acknowledge"
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/activation/activate", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/activation/activate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -667,7 +685,7 @@ func TestActivationApply_NodeNotFound(t *testing.T) {
 		"operator": "operator-alice",
 		"acknowledgement": "I acknowledge"
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/activation/activate", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/activation/activate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -685,7 +703,7 @@ func TestActivationApply_MethodNotAllowed(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/activation/activate", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/activation/activate", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -704,7 +722,7 @@ func TestMetrics_PrometheusFormat(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req := authedReq(t, srv, http.MethodGet, "/metrics", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -732,7 +750,7 @@ func TestMetrics_MethodNotAllowed(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/metrics", nil)
+	req := authedReq(t, srv, http.MethodPost, "/metrics", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -750,7 +768,7 @@ func TestNodeAdd_Success(t *testing.T) {
 	}
 
 	body := `{"name":"api-relay-01","role":"relay","platform":"linux","region":"us"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/nodes/add", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -788,7 +806,7 @@ func TestNodeAdd_Duplicate(t *testing.T) {
 
 	// Add first.
 	body := `{"name":"dup-node","role":"relay","platform":"linux"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/nodes/add", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -798,7 +816,7 @@ func TestNodeAdd_Duplicate(t *testing.T) {
 	}
 
 	// Add duplicate.
-	req = httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req = authedReq(t, srv, http.MethodPost, "/api/nodes/add", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -817,7 +835,7 @@ func TestNodeAdd_MissingName(t *testing.T) {
 	}
 
 	body := `{"name":"","role":"relay","platform":"linux"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/nodes/add", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -843,7 +861,7 @@ func TestNodeRemove_Success(t *testing.T) {
 	})
 
 	body := `{"name":"remove-me"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/nodes/remove", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/nodes/remove", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -872,7 +890,7 @@ func TestNodeRemove_NotFound(t *testing.T) {
 	}
 
 	body := `{"name":"ghost-node"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/nodes/remove", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/nodes/remove", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
@@ -905,7 +923,7 @@ func newServerWithMockDO(t *testing.T, doHandler http.Handler) *Server {
 func TestProviderPage_Renders(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
-	req := httptest.NewRequest(http.MethodGet, "/provider", nil)
+	req := authedReq(t, srv, http.MethodGet, "/provider", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -924,7 +942,7 @@ func TestProviderPage_Renders(t *testing.T) {
 func TestProviderStatus_NoToken(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provider/status", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provider/status", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -947,7 +965,7 @@ func TestProviderTokenSet_And_Status(t *testing.T) {
 	srv := newServerWithMockDO(t, handler)
 
 	body := `{"token":"do_api_test_token_9876"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/provider/token/set", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -964,7 +982,7 @@ func TestProviderTokenSet_And_Status(t *testing.T) {
 		t.Errorf("expected token_hint=****9876, got %q", setResp["token_hint"])
 	}
 
-	req2 := httptest.NewRequest(http.MethodGet, "/api/provider/status", nil)
+	req2 := authedReq(t, srv, http.MethodGet, "/api/provider/status", nil)
 	w2 := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w2, req2)
 
@@ -982,17 +1000,17 @@ func TestProviderTokenClear(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
 	setBody := `{"token":"do_api_clear_test_abcd"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody))
+	req := authedReq(t, srv, http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody))
 	srv.mux.ServeHTTP(httptest.NewRecorder(), req)
 
-	req2 := httptest.NewRequest(http.MethodPost, "/api/provider/token/clear", strings.NewReader("{}"))
+	req2 := authedReq(t, srv, http.MethodPost, "/api/provider/token/clear", strings.NewReader("{}"))
 	w2 := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusOK {
 		t.Fatalf("POST /api/provider/token/clear = %d", w2.Code)
 	}
 
-	req3 := httptest.NewRequest(http.MethodGet, "/api/provider/status", nil)
+	req3 := authedReq(t, srv, http.MethodGet, "/api/provider/status", nil)
 	w3 := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w3, req3)
 
@@ -1006,7 +1024,7 @@ func TestProviderTokenClear(t *testing.T) {
 func TestProviderRegions_NoToken(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provider/regions", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provider/regions", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1031,9 +1049,9 @@ func TestProviderRegions_Success(t *testing.T) {
 	srv := newServerWithMockDO(t, handler)
 
 	setBody := `{"token":"do_api_regions_test_1234"}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provider/regions", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provider/regions", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1064,9 +1082,9 @@ func TestProviderSizes_Success(t *testing.T) {
 	srv := newServerWithMockDO(t, handler)
 
 	setBody := `{"token":"do_api_sizes_test_5678"}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provider/sizes", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provider/sizes", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1097,9 +1115,9 @@ func TestProviderImages_Success(t *testing.T) {
 	srv := newServerWithMockDO(t, handler)
 
 	setBody := `{"token":"do_api_images_test_abcd"}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provider/images", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provider/images", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1117,7 +1135,7 @@ func TestProviderImages_Success(t *testing.T) {
 func TestProviderTokenSet_MethodNotAllowed(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provider/token/set", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provider/token/set", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1140,7 +1158,7 @@ func TestMetrics_ReflectsNodeCount(t *testing.T) {
 		Platform: "linux",
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req := authedReq(t, srv, http.MethodGet, "/metrics", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1154,7 +1172,7 @@ func TestMetrics_ReflectsNodeCount(t *testing.T) {
 func TestProvisionTemplates_List_Empty(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
-	req := httptest.NewRequest(http.MethodGet, "/api/provision/templates", nil)
+	req := authedReq(t, srv, http.MethodGet, "/api/provision/templates", nil)
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1167,7 +1185,7 @@ func TestProvisionTemplateAdd_And_List(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
 	body := `{"name":"relay-fra","role":"relay","region":"fra1","size_slug":"s-2vcpu-4gb","image_id":100}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1182,7 +1200,7 @@ func TestProvisionTemplateAdd_And_List(t *testing.T) {
 	}
 
 	// List should now contain the template.
-	listReq := httptest.NewRequest(http.MethodGet, "/api/provision/templates", nil)
+	listReq := authedReq(t, srv, http.MethodGet, "/api/provision/templates", nil)
 	listW := httptest.NewRecorder()
 	srv.mux.ServeHTTP(listW, listReq)
 
@@ -1200,7 +1218,7 @@ func TestProvisionTemplateAdd_InvalidRole(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
 	body := `{"name":"bad","role":"worker","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1214,11 +1232,11 @@ func TestProvisionTemplateRemove(t *testing.T) {
 
 	// Add then remove.
 	addBody := `{"name":"to-remove","role":"exit","region":"nyc1","size_slug":"s-1vcpu-1gb","image_id":50}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	removeBody := `{"name":"to-remove"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/templates/remove", strings.NewReader(removeBody)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/templates/remove", strings.NewReader(removeBody)))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("POST /api/provision/templates/remove = %d, body: %s", w.Code, w.Body.String())
@@ -1230,7 +1248,7 @@ func TestProvisionTemplateRemove_Missing(t *testing.T) {
 
 	body := `{"name":"ghost"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/templates/remove", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/templates/remove", strings.NewReader(body)))
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected 404 for missing template, got %d", w.Code)
@@ -1242,11 +1260,11 @@ func TestProvisionPreview_Success(t *testing.T) {
 
 	// Add template first.
 	addBody := `{"name":"exit-fra","role":"exit","region":"fra1","size_slug":"s-4vcpu-8gb","image_id":200}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	// Preview.
 	previewBody := `{"template_name":"exit-fra","node_name":"meshx-exit-01","operator":"alice"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provision/preview", strings.NewReader(previewBody))
+	req := authedReq(t, srv, http.MethodPost, "/api/provision/preview", strings.NewReader(previewBody))
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1276,7 +1294,7 @@ func TestProvisionPreview_TemplateNotFound(t *testing.T) {
 
 	body := `{"template_name":"nonexistent","node_name":"node1"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/preview", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/preview", strings.NewReader(body)))
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected 404 for missing template, got %d", w.Code)
@@ -1287,11 +1305,11 @@ func TestProvisionPreview_MissingNodeName(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
 	addBody := `{"name":"relay-test","role":"relay","region":"nyc1","size_slug":"s-1vcpu-1gb","image_id":10}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	body := `{"template_name":"relay-test"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/preview", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/preview", strings.NewReader(body)))
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for missing node_name, got %d", w.Code)
@@ -1302,10 +1320,10 @@ func TestProvisionUserdata_Success(t *testing.T) {
 	srv := newServerWithMockDO(t, http.NotFoundHandler())
 
 	addBody := `{"name":"relay-ud","role":"relay","region":"fra1","size_slug":"s-2vcpu-4gb","image_id":100}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	body := `{"template_name":"relay-ud","node_name":"ud-node-01"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provision/userdata", strings.NewReader(body))
+	req := authedReq(t, srv, http.MethodPost, "/api/provision/userdata", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1369,7 +1387,7 @@ func newServerWithFullMockDO(t *testing.T) *Server {
 	srv := newServerWithMockDO(t, handler)
 	// Pre-set a token so provision/apply can call the DO adapter.
 	setBody := `{"token":"do_api_apply_test_1234"}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
 	return srv
 }
 
@@ -1378,11 +1396,11 @@ func TestProvisionApply_Success(t *testing.T) {
 
 	// Add template.
 	addBody := `{"name":"relay-fra","role":"relay","region":"fra1","size_slug":"s-2vcpu-4gb","image_id":100}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	// Apply with all gates.
 	applyBody := `{"template_name":"relay-fra","node_name":"test-apply-node","operator":"alice","acknowledgement":"I acknowledge"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(applyBody))
+	req := authedReq(t, srv, http.MethodPost, "/api/provision/apply", strings.NewReader(applyBody))
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 
@@ -1410,11 +1428,11 @@ func TestProvisionApply_NoOperator(t *testing.T) {
 	srv := newServerWithFullMockDO(t)
 
 	addBody := `{"name":"relay-test","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	body := `{"template_name":"relay-test","node_name":"node-1","acknowledgement":"I acknowledge"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
 
 	if w.Code != http.StatusForbidden {
 		t.Errorf("expected 403 without operator, got %d", w.Code)
@@ -1425,11 +1443,11 @@ func TestProvisionApply_NoAcknowledgement(t *testing.T) {
 	srv := newServerWithFullMockDO(t)
 
 	addBody := `{"name":"relay-ack","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	body := `{"template_name":"relay-ack","node_name":"node-1","operator":"bob"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
 
 	if w.Code != http.StatusForbidden {
 		t.Errorf("expected 403 without acknowledgement, got %d", w.Code)
@@ -1440,11 +1458,11 @@ func TestProvisionApply_WrongAcknowledgement(t *testing.T) {
 	srv := newServerWithFullMockDO(t)
 
 	addBody := `{"name":"relay-wrong","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	body := `{"template_name":"relay-wrong","node_name":"node-1","operator":"carol","acknowledgement":"yes please"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
 
 	if w.Code != http.StatusForbidden {
 		t.Errorf("expected 403 for wrong ack, got %d", w.Code)
@@ -1456,7 +1474,7 @@ func TestProvisionApply_TemplateNotFound(t *testing.T) {
 
 	body := `{"template_name":"ghost","node_name":"node-1","operator":"dave","acknowledgement":"I acknowledge"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected 404 for missing template, got %d", w.Code)
@@ -1467,11 +1485,11 @@ func TestProvisionApply_MissingNodeName(t *testing.T) {
 	srv := newServerWithFullMockDO(t)
 
 	addBody := `{"name":"relay-noname","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
-	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), authedReq(t, srv, http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
 
 	body := `{"template_name":"relay-noname","operator":"eve","acknowledgement":"I acknowledge"}`
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for missing node_name, got %d", w.Code)
@@ -1482,10 +1500,460 @@ func TestProvisionApply_MethodNotAllowed(t *testing.T) {
 	srv := newServerWithFullMockDO(t)
 
 	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/provision/apply", nil))
+	srv.mux.ServeHTTP(w, authedReq(t, srv, http.MethodGet, "/api/provision/apply", nil))
 
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("expected 405 for GET, got %d", w.Code)
+	}
+}
+
+// --- Login Gate tests (YubiKey session authentication) ---
+
+// newServerForLogin creates a server with a controllable YubiKey stub for login tests.
+func newServerForLogin(t *testing.T, ykPresent bool, ykApproved bool) *Server {
+	t.Helper()
+	tmpDir := t.TempDir()
+
+	signer := &yubikey.StubTouchSigner{Approved: ykApproved}
+	detector := &yubikey.StubDeviceDetector{
+		Info: &yubikey.DeviceInfo{
+			Present:      ykPresent,
+			SerialNumber: "TEST-LOGIN-001",
+			FirmwareVer:  "5.4.0",
+			SigningKey:   yubikey.KeyStatePresent,
+			PublicKey:    make([]byte, 32),
+			Fingerprint:  "deadbeef",
+		},
+	}
+	ykMgr := yubikey.NewManager(detector, signer)
+
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir}, ykMgr)
+	if err != nil {
+		t.Fatalf("NewServer for login: %v", err)
+	}
+	return srv
+}
+
+// TestLoginGate_UnauthenticatedDashboardBlocked verifies that unauthenticated
+// requests to dashboard pages receive the login screen, not content.
+func TestLoginGate_UnauthenticatedDashboardBlocked(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	paths := []string{"/", "/nodes", "/audit", "/provider"}
+	for _, path := range paths {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("GET %s without session = %d, want 200 (login page)", path, w.Code)
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "YubiKey authentication required") {
+			t.Errorf("GET %s should show login page, got: %.200s", path, body)
+		}
+		// Must NOT contain any dashboard content.
+		if strings.Contains(body, "Quick Links") {
+			t.Errorf("GET %s leaked dashboard content without auth", path)
+		}
+		if strings.Contains(body, "Node Registry") && path == "/" {
+			t.Errorf("GET %s leaked node registry without auth", path)
+		}
+	}
+}
+
+// TestLoginGate_UnauthenticatedAPIBlocked verifies that unauthenticated
+// API requests receive 401 JSON, not login HTML.
+func TestLoginGate_UnauthenticatedAPIBlocked(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	paths := []string{
+		"/api/nodes/add",
+		"/api/provider/status",
+		"/api/provision/templates",
+	}
+	for _, path := range paths {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, req)
+
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s without session = %d, want 401", path, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "authentication required") {
+			t.Errorf("GET %s should return auth error JSON, got: %s", path, w.Body.String())
+		}
+	}
+}
+
+// TestLoginGate_HealthJSONExempt verifies that /health?format=json is accessible
+// without a session (used by liveness probes).
+func TestLoginGate_HealthJSONExempt(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/health?format=json", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("GET /health?format=json without session = %d, want 200", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"status":"ok"`) {
+		t.Errorf("expected JSON health response, got: %s", w.Body.String())
+	}
+}
+
+// TestLoginGate_HealthHTMLGated verifies that /health (HTML) requires session.
+func TestLoginGate_HealthHTMLGated(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("GET /health without session = %d, want 200 (login page)", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "YubiKey authentication required") {
+		t.Errorf("GET /health should show login page without session")
+	}
+}
+
+// TestLoginGate_SuccessfulUnlock verifies the full unlock flow:
+// POST /login → YubiKey touch → session cookie → dashboard access.
+func TestLoginGate_SuccessfulUnlock(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	// POST /login triggers YubiKey unlock.
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	// Should redirect to /.
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /login = %d, want 303; body: %s", w.Code, w.Body.String())
+	}
+
+	// Extract session cookie from response.
+	var sessionCookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "meshx_session" {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("POST /login did not set meshx_session cookie")
+	}
+	if sessionCookie.HttpOnly != true {
+		t.Error("session cookie must be HttpOnly")
+	}
+	if sessionCookie.SameSite != http.SameSiteStrictMode {
+		t.Error("session cookie must be SameSite=Strict")
+	}
+
+	// Use the session cookie to access dashboard.
+	dashReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	dashReq.AddCookie(sessionCookie)
+	dashW := httptest.NewRecorder()
+	srv.mux.ServeHTTP(dashW, dashReq)
+
+	if dashW.Code != http.StatusOK {
+		t.Errorf("GET / with valid session = %d, want 200", dashW.Code)
+	}
+	if !strings.Contains(dashW.Body.String(), "MESHX Manager") {
+		t.Error("dashboard should be accessible with valid session")
+	}
+
+	// Verify audit log contains LOGIN_SUCCESS.
+	entries := srv.logger.ReadAll()
+	found := false
+	for _, e := range entries {
+		if e.Action == "LOGIN_SUCCESS" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected LOGIN_SUCCESS audit entry")
+	}
+}
+
+// TestLoginGate_SessionExpiryRelocks verifies that an expired session
+// causes the panel to re-lock.
+func TestLoginGate_SessionExpiryRelocks(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	// Create a session manually and set it to be already expired.
+	sess, err := srv.sessions.Create()
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	// Invalidate it immediately (simulates expiry).
+	srv.sessions.Invalidate(sess.Token)
+
+	// Try to access dashboard with the invalidated token.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "meshx_session", Value: sess.Token})
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	// Should show login page again.
+	if !strings.Contains(w.Body.String(), "YubiKey authentication required") {
+		t.Error("expired session should re-lock panel")
+	}
+
+	// Verify SESSION_EXPIRED audit entry.
+	entries := srv.logger.ReadAll()
+	found := false
+	for _, e := range entries {
+		if e.Action == "SESSION_EXPIRED" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected SESSION_EXPIRED audit entry for invalidated token")
+	}
+}
+
+// TestLoginGate_WrongKeyRejected verifies that YubiKey touch denial
+// keeps the panel locked.
+func TestLoginGate_WrongKeyRejected(t *testing.T) {
+	srv := newServerForLogin(t, true, false) // YubiKey present but touch denied
+
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	// Should NOT redirect — should show login page with error.
+	if w.Code == http.StatusSeeOther {
+		t.Error("touch denial should not grant session")
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "Authentication failed") {
+		t.Errorf("expected auth failure message, got: %.200s", body)
+	}
+
+	// No session cookie should be set.
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "meshx_session" && c.Value != "" {
+			t.Error("session cookie must not be set on auth failure")
+		}
+	}
+
+	// Verify LOGIN_FAILED audit entry.
+	entries := srv.logger.ReadAll()
+	found := false
+	for _, e := range entries {
+		if e.Action == "LOGIN_FAILED" {
+			found = true
+			if !strings.Contains(e.Detail, "BAD_SIGNATURE") {
+				t.Errorf("LOGIN_FAILED detail should contain BAD_SIGNATURE, got: %s", e.Detail)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Error("expected LOGIN_FAILED audit entry")
+	}
+}
+
+// TestLoginGate_NoYubiKeyStaysLocked verifies that absence of YubiKey
+// keeps the panel locked with appropriate message.
+func TestLoginGate_NoYubiKeyStaysLocked(t *testing.T) {
+	srv := newServerForLogin(t, false, true) // YubiKey absent
+
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code == http.StatusSeeOther {
+		t.Error("absent YubiKey should not grant session")
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "not detected") {
+		t.Errorf("expected 'not detected' message, got: %.200s", body)
+	}
+
+	// Verify LOGIN_FAILED with NO_DEVICE.
+	entries := srv.logger.ReadAll()
+	found := false
+	for _, e := range entries {
+		if e.Action == "LOGIN_FAILED" {
+			found = true
+			if !strings.Contains(e.Detail, "NO_DEVICE") {
+				t.Errorf("LOGIN_FAILED detail should contain NO_DEVICE, got: %s", e.Detail)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Error("expected LOGIN_FAILED audit entry for absent device")
+	}
+}
+
+// TestLoginGate_RateLimitEnforced verifies that excessive login attempts
+// are rate-limited.
+func TestLoginGate_RateLimitEnforced(t *testing.T) {
+	srv := newServerForLogin(t, false, true) // YubiKey absent to force failures
+
+	// Exhaust the rate limit (5 attempts).
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, req)
+	}
+
+	// Next attempt should be rate-limited.
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "Too many attempts") {
+		t.Errorf("expected rate limit message after 5 failures, got: %.200s", body)
+	}
+
+	// Verify no session cookie on rate-limited response.
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "meshx_session" && c.Value != "" {
+			t.Error("session cookie must not be set when rate-limited")
+		}
+	}
+}
+
+// TestLoginGate_LogoutClearsCookie verifies that POST /logout invalidates
+// the session and clears the cookie.
+func TestLoginGate_LogoutClearsCookie(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	// First, unlock.
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", nil)
+	loginW := httptest.NewRecorder()
+	srv.mux.ServeHTTP(loginW, loginReq)
+
+	var sessionCookie *http.Cookie
+	for _, c := range loginW.Result().Cookies() {
+		if c.Name == "meshx_session" {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("expected session cookie after login")
+	}
+
+	// Now logout.
+	logoutReq := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	logoutReq.AddCookie(sessionCookie)
+	logoutW := httptest.NewRecorder()
+	srv.mux.ServeHTTP(logoutW, logoutReq)
+
+	if logoutW.Code != http.StatusSeeOther {
+		t.Errorf("POST /logout = %d, want 303", logoutW.Code)
+	}
+
+	// Cookie should be cleared (MaxAge < 0).
+	cleared := false
+	for _, c := range logoutW.Result().Cookies() {
+		if c.Name == "meshx_session" && c.MaxAge < 0 {
+			cleared = true
+			break
+		}
+	}
+	if !cleared {
+		t.Error("logout should clear session cookie")
+	}
+
+	// The old token should no longer work.
+	dashReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	dashReq.AddCookie(sessionCookie)
+	dashW := httptest.NewRecorder()
+	srv.mux.ServeHTTP(dashW, dashReq)
+
+	if strings.Contains(dashW.Body.String(), "MESHX Manager — Local Operator Panel") {
+		t.Error("invalidated session should not grant access")
+	}
+
+	// Verify LOGOUT audit entry.
+	entries := srv.logger.ReadAll()
+	found := false
+	for _, e := range entries {
+		if e.Action == "LOGOUT" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected LOGOUT audit entry")
+	}
+}
+
+// TestLoginGate_AuditNoSecrets verifies that audit entries for login events
+// contain no raw nonce, signature bytes, or key material.
+func TestLoginGate_AuditNoSecrets(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	// Perform a successful login.
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	entries := srv.logger.ReadAll()
+	for _, e := range entries {
+		// No entry should contain hex-encoded byte sequences that look like
+		// nonces or signatures (32+ hex chars in a row).
+		if len(e.Detail) > 64 {
+			// Rough heuristic: real detail messages are short descriptions.
+			t.Errorf("audit detail suspiciously long (%d chars), may contain secrets: %.100s", len(e.Detail), e.Detail)
+		}
+		if e.Error != "" && len(e.Error) > 64 {
+			t.Errorf("audit error suspiciously long (%d chars), may contain secrets: %.100s", len(e.Error), e.Error)
+		}
+	}
+}
+
+// TestLoginGate_GetLoginPageRendered verifies GET /login shows the lock screen.
+func TestLoginGate_GetLoginPageRendered(t *testing.T) {
+	srv := newServerForLogin(t, true, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("GET /login = %d, want 200", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "Unlock Panel") {
+		t.Error("GET /login should show Unlock Panel button")
+	}
+	if !strings.Contains(body, "MESHX Manager") {
+		t.Error("GET /login should show panel title")
+	}
+}
+
+// TestLoginGate_NoYubiKeyManager keeps panel locked when server has no YubiKey manager.
+func TestLoginGate_NoYubiKeyManager(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir}) // No YubiKey manager
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code == http.StatusSeeOther {
+		t.Error("absent YubiKey manager should not grant session")
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "No YubiKey configured") {
+		t.Errorf("expected 'No YubiKey configured' message, got: %.200s", body)
 	}
 }
 

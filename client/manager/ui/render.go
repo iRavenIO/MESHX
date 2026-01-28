@@ -61,6 +61,14 @@ type ProviderPage struct {
 	TokenHint       string // e.g. "****ab12"
 }
 
+// LoginPage holds data for the locked/login screen.
+type LoginPage struct {
+	Title     string
+	Locked    bool   // true = show locked state
+	ErrorMsg  string // display error (category only, no secrets)
+	RateLimit bool   // true = rate-limited, show cooldown message
+}
+
 // --- Common shell ---
 
 func writePageStart(w io.Writer, title string) {
@@ -379,5 +387,63 @@ func RenderProvider(w io.Writer, page ProviderPage) {
 	)
 
 	writePageEnd(w)
+}
+
+// --- Login (Locked Screen) ---
+
+// RenderLogin writes the locked/login screen HTML.
+// The form POSTs to /login with no body — the server generates the
+// challenge server-side. No content from behind the gate is shown.
+func RenderLogin(w io.Writer, page LoginPage) {
+	escaped := html.EscapeString(page.Title)
+	fmt.Fprintf(w, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s</title>\n", escaped)
+	io.WriteString(w, pageCSS)
+	fmt.Fprintf(w, "</head>\n<body>\n<div class=\"shell\">\n")
+
+	fmt.Fprintf(w, `<div style="max-width:480px; margin:80px auto 0; text-align:center;">
+<div class="card" style="padding:40px 32px;">
+<div style="font-size:48px; margin-bottom:16px;">&#x1F512;</div>
+<h1 style="font-size:20px; color:#f1f5f9; margin:0 0 8px;">%s</h1>
+<p style="color:#64748b; font-size:13px; margin:0 0 24px;">
+  Local operator panel &middot; YubiKey authentication required
+</p>
+`, escaped)
+
+	if page.RateLimit {
+		fmt.Fprintf(w, `<p style="color:#fb923c; font-size:13px; font-weight:500; margin-bottom:16px;">
+  Too many attempts — please wait before trying again.
+</p>
+`)
+	} else if page.ErrorMsg != "" {
+		fmt.Fprintf(w, `<p style="color:#f87171; font-size:13px; font-weight:500; margin-bottom:16px;">
+  %s
+</p>
+`, html.EscapeString(page.ErrorMsg))
+	} else {
+		fmt.Fprintf(w, `<p style="color:#7dd3fc; font-size:13px; margin-bottom:16px;">
+  Insert your YubiKey and press the button below.
+</p>
+`)
+	}
+
+	if !page.RateLimit {
+		fmt.Fprintf(w, `<form method="POST" action="/login">
+  <button type="submit" style="background:#7dd3fc; color:#0f1117; border:none; border-radius:6px; padding:10px 32px; font-size:14px; font-weight:600; cursor:pointer; width:100%%;">
+    Unlock Panel
+  </button>
+</form>
+`)
+	}
+
+	fmt.Fprintf(w, `</div>
+<p style="color:#475569; font-size:11px; margin-top:24px;">
+  Session expires after 15 minutes of inactivity.<br>
+  Bound to 127.0.0.1 &middot; No network exposure.
+</p>
+</div>
+</div>
+</body>
+</html>
+`)
 }
 

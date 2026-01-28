@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/iRavenIO/MESHX/client/manager/activation"
@@ -27,6 +28,7 @@ import (
 	"github.com/iRavenIO/MESHX/client/manager/observability"
 	"github.com/iRavenIO/MESHX/client/manager/provider"
 	"github.com/iRavenIO/MESHX/client/manager/provider/do"
+	"github.com/iRavenIO/MESHX/client/manager/session"
 	"github.com/iRavenIO/MESHX/client/manager/store"
 	"github.com/iRavenIO/MESHX/client/manager/ui"
 	"github.com/iRavenIO/MESHX/client/manager/workflows"
@@ -59,6 +61,7 @@ type Server struct {
 	logger        *audit.Logger
 	registry      *store.Registry
 	yubikey       *yubikey.Manager
+	sessions      *session.Store
 	wf            *workflows.Engine
 	activation    *activation.Orchestrator
 	counters      *observability.Counters
@@ -97,6 +100,7 @@ func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 		config:     cfg,
 		logger:     logger,
 		registry:   registry,
+		sessions:   session.NewStore(),
 		activation: activation.NewOrchestrator(registry, logger),
 		counters:   observability.NewCounters(),
 		mux:        http.NewServeMux(),
@@ -122,47 +126,312 @@ func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 }
 
 // registerRoutes wires all HTTP handlers.
+// /login (GET+POST) and /health?format=json are exempt from session gate.
+// All other routes require a valid session cookie.
 func (s *Server) registerRoutes() {
-	s.mux.HandleFunc("/", s.handleIndex)
-	s.mux.HandleFunc("/nodes", s.handleNodes)
-	s.mux.HandleFunc("/audit", s.handleAuditLog)
-	s.mux.HandleFunc("/health", s.handleHealth)
+	// Login/logout — never gated.
+	s.mux.HandleFunc("/login", s.handleLogin)
+	s.mux.HandleFunc("/logout", s.handleLogout)
+
+	// Health JSON probe — exempt (used by liveness checks).
+	// Health HTML page is gated like all other pages.
+	s.mux.HandleFunc("/health", s.gateSession(s.handleHealth))
+
+	// All dashboard pages — gated.
+	// The catch-all "/" must reject unknown paths with 404 before session check
+	// so that truly unregistered routes are not silently redirected to login.
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		s.gateSession(s.handleIndex)(w, r)
+	})
+	s.mux.HandleFunc("/nodes", s.gateSession(s.handleNodes))
+	s.mux.HandleFunc("/audit", s.gateSession(s.handleAuditLog))
 
 	// Sprint 2: YubiKey-gated workflow endpoints (POST only).
 	// Only registered when a YubiKey manager is provided.
 	if s.wf != nil {
-		s.mux.HandleFunc("/api/workflow/preview", s.handleWorkflowPreview)
-		s.mux.HandleFunc("/api/workflow/apply", s.handleWorkflowApply)
-		s.mux.HandleFunc("/api/yubikey/status", s.handleYubiKeyStatus)
+		s.mux.HandleFunc("/api/workflow/preview", s.gateSession(s.handleWorkflowPreview))
+		s.mux.HandleFunc("/api/workflow/apply", s.gateSession(s.handleWorkflowApply))
+		s.mux.HandleFunc("/api/yubikey/status", s.gateSession(s.handleYubiKeyStatus))
 	}
 
 	// Sprint 3: Activation orchestration endpoints (always available).
-	s.mux.HandleFunc("/api/activation/preflight", s.handleActivationPreflight)
-	s.mux.HandleFunc("/api/activation/activate", s.handleActivationApply)
+	s.mux.HandleFunc("/api/activation/preflight", s.gateSession(s.handleActivationPreflight))
+	s.mux.HandleFunc("/api/activation/activate", s.gateSession(s.handleActivationApply))
 
 	// Sprint 4: Observability + Node CRUD.
-	s.mux.HandleFunc("/metrics", s.handleMetrics)
-	s.mux.HandleFunc("/api/nodes/add", s.handleNodeAdd)
-	s.mux.HandleFunc("/api/nodes/remove", s.handleNodeRemove)
+	s.mux.HandleFunc("/metrics", s.gateSession(s.handleMetrics))
+	s.mux.HandleFunc("/api/nodes/add", s.gateSession(s.handleNodeAdd))
+	s.mux.HandleFunc("/api/nodes/remove", s.gateSession(s.handleNodeRemove))
 
 	// Phase 13 Sprint 2: Provider UX + token management.
-	s.mux.HandleFunc("/provider", s.handleProviderPage)
-	s.mux.HandleFunc("/api/provider/status", s.handleProviderStatus)
-	s.mux.HandleFunc("/api/provider/token/set", s.handleProviderTokenSet)
-	s.mux.HandleFunc("/api/provider/token/clear", s.handleProviderTokenClear)
-	s.mux.HandleFunc("/api/provider/regions", s.handleProviderRegions)
-	s.mux.HandleFunc("/api/provider/sizes", s.handleProviderSizes)
-	s.mux.HandleFunc("/api/provider/images", s.handleProviderImages)
+	s.mux.HandleFunc("/provider", s.gateSession(s.handleProviderPage))
+	s.mux.HandleFunc("/api/provider/status", s.gateSession(s.handleProviderStatus))
+	s.mux.HandleFunc("/api/provider/token/set", s.gateSession(s.handleProviderTokenSet))
+	s.mux.HandleFunc("/api/provider/token/clear", s.gateSession(s.handleProviderTokenClear))
+	s.mux.HandleFunc("/api/provider/regions", s.gateSession(s.handleProviderRegions))
+	s.mux.HandleFunc("/api/provider/sizes", s.gateSession(s.handleProviderSizes))
+	s.mux.HandleFunc("/api/provider/images", s.gateSession(s.handleProviderImages))
 
 	// Phase 13 Sprint 3: Provision templates + cloud-init.
-	s.mux.HandleFunc("/api/provision/templates", s.handleProvisionTemplates)
-	s.mux.HandleFunc("/api/provision/templates/add", s.handleProvisionTemplateAdd)
-	s.mux.HandleFunc("/api/provision/templates/remove", s.handleProvisionTemplateRemove)
-	s.mux.HandleFunc("/api/provision/preview", s.handleProvisionPreview)
-	s.mux.HandleFunc("/api/provision/userdata", s.handleProvisionUserdata)
+	s.mux.HandleFunc("/api/provision/templates", s.gateSession(s.handleProvisionTemplates))
+	s.mux.HandleFunc("/api/provision/templates/add", s.gateSession(s.handleProvisionTemplateAdd))
+	s.mux.HandleFunc("/api/provision/templates/remove", s.gateSession(s.handleProvisionTemplateRemove))
+	s.mux.HandleFunc("/api/provision/preview", s.gateSession(s.handleProvisionPreview))
+	s.mux.HandleFunc("/api/provision/userdata", s.gateSession(s.handleProvisionUserdata))
 
 	// Phase 13 Sprint 4: End-to-end provisioning apply (operator-gated).
-	s.mux.HandleFunc("/api/provision/apply", s.handleProvisionApply)
+	s.mux.HandleFunc("/api/provision/apply", s.gateSession(s.handleProvisionApply))
+}
+
+// gateSession wraps a handler with session verification.
+// If the request has a valid session cookie, the inner handler is called.
+// Otherwise, the login page is rendered (for HTML) or 401 returned (for API).
+// Exception: /health with ?format=json passes through without session check.
+func (s *Server) gateSession(inner http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// /health?format=json is always exempt.
+		if r.URL.Path == "/health" && r.URL.Query().Get("format") == "json" {
+			inner(w, r)
+			return
+		}
+
+		tok := sessionToken(r)
+		if tok != "" {
+			if _, err := s.sessions.Lookup(tok); err == nil {
+				inner(w, r)
+				return
+			}
+			// Token present but invalid/expired — log session expiry.
+			s.logger.Write(audit.Entry{
+				Actor:   "meshx-manager",
+				Action:  "SESSION_EXPIRED",
+				Detail:  "session cookie present but expired or invalid",
+				Outcome: "denied",
+			})
+		}
+
+		// No valid session — return login page or 401.
+		if isAPIRequest(r) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "authentication required"})
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		ui.RenderLogin(w, ui.LoginPage{
+			Title:  "MESHX Manager — Locked",
+			Locked: true,
+		})
+	}
+}
+
+// handleLogin serves the login page (GET) or performs the unlock (POST).
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.renderLoginPage(w, r, "", false)
+	case http.MethodPost:
+		s.performUnlock(w, r)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// handleLogout invalidates the current session and redirects to login.
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	tok := sessionToken(r)
+	if tok != "" {
+		s.sessions.Invalidate(tok)
+		s.logger.Write(audit.Entry{
+			Actor:   "operator",
+			Action:  "LOGOUT",
+			Detail:  "session invalidated by operator",
+			Outcome: "success",
+		})
+	}
+
+	// Clear cookie and redirect to login.
+	http.SetCookie(w, &http.Cookie{
+		Name:     session.CookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// renderLoginPage renders the login page with optional error.
+func (s *Server) renderLoginPage(w http.ResponseWriter, r *http.Request, errMsg string, rateLimited bool) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	ui.RenderLogin(w, ui.LoginPage{
+		Title:     "MESHX Manager — Locked",
+		Locked:    true,
+		ErrorMsg:  errMsg,
+		RateLimit: rateLimited,
+	})
+}
+
+// performUnlock handles the POST /login flow:
+// 1. Check rate limit
+// 2. Record attempt
+// 3. Verify YubiKey presence
+// 4. Perform challenge-response via yubikey.Manager.Unlock
+// 5. Create session, set cookie, redirect to /
+func (s *Server) performUnlock(w http.ResponseWriter, r *http.Request) {
+	clientIP := clientAddr(r)
+
+	// Record attempt first (before any early returns).
+	s.sessions.RecordAttempt(clientIP)
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "LOGIN_ATTEMPT",
+		Detail:  "unlock attempt initiated",
+		Outcome: "pending",
+	})
+
+	// Rate limit check.
+	if err := s.sessions.CheckRateLimit(clientIP); err != nil {
+		s.logger.Write(audit.Entry{
+			Actor:   "operator",
+			Action:  "LOGIN_FAILED",
+			Detail:  "rate limited: too many attempts",
+			Outcome: "denied",
+		})
+		s.renderLoginPage(w, r, "", true)
+		return
+	}
+
+	// No YubiKey manager → cannot authenticate.
+	if s.yubikey == nil {
+		s.logger.Write(audit.Entry{
+			Actor:   "operator",
+			Action:  "LOGIN_FAILED",
+			Detail:  "no YubiKey manager configured",
+			Outcome: "denied",
+		})
+		s.renderLoginPage(w, r, "No YubiKey configured — contact operator.", false)
+		return
+	}
+
+	// Perform YubiKey challenge-response unlock.
+	sess, err := s.yubikey.Unlock(r.Context())
+	if err != nil {
+		reason := classifyLoginError(err)
+		s.logger.Write(audit.Entry{
+			Actor:   "operator",
+			Action:  "LOGIN_FAILED",
+			Detail:  "unlock failed: " + reason,
+			Outcome: "denied",
+		})
+		s.renderLoginPage(w, r, loginErrorMessage(err), false)
+		return
+	}
+
+	// YubiKey unlock succeeded — create our own session in the session store.
+	newSess, createErr := s.sessions.Create()
+	if createErr != nil {
+		s.logger.Write(audit.Entry{
+			Actor:   "meshx-manager",
+			Action:  "LOGIN_FAILED",
+			Detail:  "session creation failed",
+			Outcome: "error",
+			Error:   createErr.Error(),
+		})
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	// Discard the yubikey.Session token — we use our own.
+	_ = sess
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "LOGIN_SUCCESS",
+		Detail:  "panel unlocked via YubiKey",
+		Outcome: "success",
+	})
+
+	// Set session cookie: HttpOnly, SameSite=Strict, no Secure (loopback only).
+	http.SetCookie(w, &http.Cookie{
+		Name:     session.CookieName,
+		Value:    newSess.Token,
+		Path:     "/",
+		MaxAge:   int(session.SessionDuration.Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// sessionToken extracts the session token from the request cookie.
+func sessionToken(r *http.Request) string {
+	c, err := r.Cookie(session.CookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+// isAPIRequest returns true if the request looks like an API call (not browser HTML).
+func isAPIRequest(r *http.Request) bool {
+	accept := r.Header.Get("Accept")
+	if strings.Contains(accept, "application/json") {
+		return true
+	}
+	// Paths starting with /api/ are always API.
+	return strings.HasPrefix(r.URL.Path, "/api/")
+}
+
+// clientAddr returns the remote IP for rate limiting.
+func clientAddr(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// classifyLoginError returns a category string for audit logging.
+// No raw nonce, signature bytes, or key material is included.
+func classifyLoginError(err error) string {
+	switch {
+	case errors.Is(err, yubikey.ErrNoYubiKey):
+		return "NO_DEVICE"
+	case errors.Is(err, yubikey.ErrTouchTimeout):
+		return "TOUCH_TIMEOUT"
+	case errors.Is(err, yubikey.ErrTouchDenied):
+		return "BAD_SIGNATURE"
+	default:
+		return "INTERNAL"
+	}
+}
+
+// loginErrorMessage returns a safe user-facing error for the login form.
+func loginErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, yubikey.ErrNoYubiKey):
+		return "YubiKey not detected — insert and try again."
+	case errors.Is(err, yubikey.ErrTouchTimeout):
+		return "Touch timed out — try again and touch promptly."
+	case errors.Is(err, yubikey.ErrTouchDenied):
+		return "Authentication failed — wrong key or touch denied."
+	default:
+		return "Authentication failed — try again."
+	}
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
