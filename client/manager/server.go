@@ -23,6 +23,7 @@ import (
 
 	"github.com/iRavenIO/MESHX/client/manager/activation"
 	"github.com/iRavenIO/MESHX/client/manager/audit"
+	"github.com/iRavenIO/MESHX/client/manager/observability"
 	"github.com/iRavenIO/MESHX/client/manager/store"
 	"github.com/iRavenIO/MESHX/client/manager/ui"
 	"github.com/iRavenIO/MESHX/client/manager/workflows"
@@ -57,6 +58,7 @@ type Server struct {
 	yubikey    *yubikey.Manager
 	wf         *workflows.Engine
 	activation *activation.Orchestrator
+	counters   *observability.Counters
 	mux        *http.ServeMux
 }
 
@@ -90,6 +92,7 @@ func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 		logger:     logger,
 		registry:   registry,
 		activation: activation.NewOrchestrator(registry, logger),
+		counters:   observability.NewCounters(),
 		mux:        http.NewServeMux(),
 	}
 
@@ -121,6 +124,11 @@ func (s *Server) registerRoutes() {
 	// Sprint 3: Activation orchestration endpoints (always available).
 	s.mux.HandleFunc("/api/activation/preflight", s.handleActivationPreflight)
 	s.mux.HandleFunc("/api/activation/activate", s.handleActivationApply)
+
+	// Sprint 4: Observability + Node CRUD.
+	s.mux.HandleFunc("/metrics", s.handleMetrics)
+	s.mux.HandleFunc("/api/nodes/add", s.handleNodeAdd)
+	s.mux.HandleFunc("/api/nodes/remove", s.handleNodeRemove)
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
@@ -447,6 +455,133 @@ func (s *Server) handleActivationApply(w http.ResponseWriter, r *http.Request) {
 		ActivatedAt:    result.ActivatedAt.UTC().Format(time.RFC3339),
 		CliInstruction: result.CliInstruction,
 		OK:             true,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+// --- Observability + Node CRUD handlers (Sprint 4) ---
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	snap := observability.CollectSnapshot(s.counters, s.registry, s.logger)
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	observability.WritePrometheus(w, snap)
+}
+
+// nodeAddRequest is the JSON body for adding a node.
+type nodeAddRequest struct {
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Platform string `json:"platform"`
+	Region   string `json:"region,omitempty"`
+	Notes    string `json:"notes,omitempty"`
+}
+
+// nodeAddResponse is the JSON response for node add/remove.
+type nodeAddResponse struct {
+	NodeName string `json:"node_name"`
+	Status   string `json:"status"`
+	OK       bool   `json:"ok"`
+}
+
+// nodeRemoveRequest is the JSON body for removing a node.
+type nodeRemoveRequest struct {
+	Name string `json:"name"`
+}
+
+func (s *Server) handleNodeAdd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body nodeAddRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	if body.Name == "" {
+		http.Error(w, "node name is required", http.StatusBadRequest)
+		return
+	}
+
+	err := s.registry.AddNode(store.Node{
+		Name:     body.Name,
+		Role:     store.NodeRole(body.Role),
+		Platform: body.Platform,
+		Region:   body.Region,
+		Notes:    body.Notes,
+	})
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:    "operator",
+		Action:   "node_add",
+		Detail:   fmt.Sprintf("added node %q (role: %s, platform: %s)", body.Name, body.Role, body.Platform),
+		NodeName: body.Name,
+		Outcome:  "success",
+	})
+
+	resp := nodeAddResponse{
+		NodeName: body.Name,
+		Status:   string(store.StatusNotEnrolled),
+		OK:       true,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleNodeRemove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body nodeRemoveRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	if body.Name == "" {
+		http.Error(w, "node name is required", http.StatusBadRequest)
+		return
+	}
+
+	err := s.registry.RemoveNode(body.Name)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:    "operator",
+		Action:   "node_remove",
+		Detail:   fmt.Sprintf("removed node %q from registry", body.Name),
+		NodeName: body.Name,
+		Outcome:  "success",
+	})
+
+	resp := nodeAddResponse{
+		NodeName: body.Name,
+		Status:   "removed",
+		OK:       true,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

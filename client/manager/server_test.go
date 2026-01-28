@@ -693,3 +693,215 @@ func TestActivationApply_MethodNotAllowed(t *testing.T) {
 	}
 }
 
+// --- Sprint 4: Metrics + Node CRUD route tests ---
+
+// TestMetrics_PrometheusFormat verifies /metrics returns Prometheus text format.
+func TestMetrics_PrometheusFormat(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("metrics status = %d, want 200", w.Code)
+	}
+
+	body := w.Body.String()
+	if !strings.Contains(body, "meshx_manager_uptime_seconds") {
+		t.Error("metrics should contain uptime")
+	}
+	if !strings.Contains(body, "meshx_manager_nodes_total 0") {
+		t.Error("metrics should show 0 nodes initially")
+	}
+	if !strings.Contains(body, "# HELP") {
+		t.Error("metrics should contain HELP comments")
+	}
+}
+
+// TestMetrics_MethodNotAllowed verifies POST is rejected.
+func TestMetrics_MethodNotAllowed(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/metrics", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST metrics = %d, want 405", w.Code)
+	}
+}
+
+// TestNodeAdd_Success verifies adding a node via API.
+func TestNodeAdd_Success(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	body := `{"name":"api-relay-01","role":"relay","platform":"linux","region":"us"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("node add = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+
+	var resp nodeAddResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if !resp.OK {
+		t.Error("expected ok=true")
+	}
+	if resp.NodeName != "api-relay-01" {
+		t.Errorf("node = %q, want %q", resp.NodeName, "api-relay-01")
+	}
+	if resp.Status != "not_enrolled" {
+		t.Errorf("status = %q, want %q", resp.Status, "not_enrolled")
+	}
+
+	// Verify in registry.
+	if srv.registry.NodeCount() != 1 {
+		t.Errorf("registry count = %d, want 1", srv.registry.NodeCount())
+	}
+}
+
+// TestNodeAdd_Duplicate verifies duplicate node returns conflict.
+func TestNodeAdd_Duplicate(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Add first.
+	body := `{"name":"dup-node","role":"relay","platform":"linux"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("first add = %d", w.Code)
+	}
+
+	// Add duplicate.
+	req = httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("duplicate add = %d, want 409", w.Code)
+	}
+}
+
+// TestNodeAdd_MissingName verifies empty name is rejected.
+func TestNodeAdd_MissingName(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	body := `{"name":"","role":"relay","platform":"linux"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes/add", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("missing name = %d, want 400", w.Code)
+	}
+}
+
+// TestNodeRemove_Success verifies removing a node via API.
+func TestNodeRemove_Success(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Add then remove.
+	srv.registry.AddNode(store.Node{
+		Name:     "remove-me",
+		Role:     store.RoleRelay,
+		Platform: "linux",
+	})
+
+	body := `{"name":"remove-me"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes/remove", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("node remove = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+
+	var resp nodeAddResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if !resp.OK {
+		t.Error("expected ok=true")
+	}
+	if srv.registry.NodeCount() != 0 {
+		t.Errorf("registry count = %d after remove, want 0", srv.registry.NodeCount())
+	}
+}
+
+// TestNodeRemove_NotFound verifies removing nonexistent node returns 404.
+func TestNodeRemove_NotFound(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	body := `{"name":"ghost-node"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/nodes/remove", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("remove missing node = %d, want 404", w.Code)
+	}
+}
+
+// TestMetrics_ReflectsNodeCount verifies metrics update after node add.
+func TestMetrics_ReflectsNodeCount(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Add a node.
+	srv.registry.AddNode(store.Node{
+		Name:     "metric-node",
+		Role:     store.RoleRelay,
+		Platform: "linux",
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if !strings.Contains(w.Body.String(), "meshx_manager_nodes_total 1") {
+		t.Errorf("metrics should show 1 node, got: %s", w.Body.String())
+	}
+}
+
