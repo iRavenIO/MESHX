@@ -1,0 +1,215 @@
+// Package ui provides deterministic HTML rendering for the meshx-manager panel.
+//
+// All pages are rendered server-side with no JavaScript.
+// Templates are defined in Go code (not external files) to ensure
+// the binary is fully self-contained and deterministic.
+//
+// Design: plain HTML with inline CSS. No external resources.
+// Accessibility: semantic HTML, clear headings, status indicators via text.
+package ui
+
+import (
+	"fmt"
+	"html"
+	"io"
+	"time"
+
+	"github.com/iRavenIO/MESHX/client/manager/audit"
+	"github.com/iRavenIO/MESHX/client/manager/store"
+)
+
+// IndexPage holds data for the dashboard landing page.
+type IndexPage struct {
+	Title string
+}
+
+// NodesPage holds data for the node registry page.
+type NodesPage struct {
+	Title string
+	Nodes []store.Node
+}
+
+// AuditPage holds data for the audit log page.
+type AuditPage struct {
+	Title   string
+	Entries []audit.Entry
+}
+
+// --- Common shell ---
+
+func writePageStart(w io.Writer, title string) {
+	escaped := html.EscapeString(title)
+	fmt.Fprintf(w, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s</title>\n", escaped)
+	io.WriteString(w, pageCSS)
+	fmt.Fprintf(w, "</head>\n<body>\n<div class=\"shell\">\n<nav>\n  <a href=\"/\">Dashboard</a>\n  <a href=\"/nodes\">Nodes</a>\n  <a href=\"/audit\">Audit Log</a>\n  <a href=\"/health\">Health</a>\n</nav>\n<h1>%s</h1>\n", escaped)
+}
+
+const pageCSS = `<style>
+body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0; padding: 0; background: #0f1117; color: #e2e8f0; }
+.shell { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+nav { display: flex; gap: 16px; margin-bottom: 32px; border-bottom: 1px solid #2d3a4a; padding-bottom: 12px; }
+nav a { color: #7dd3fc; text-decoration: none; font-size: 14px; }
+nav a:hover { color: #e2e8f0; }
+h1 { font-size: 22px; color: #f1f5f9; margin: 0 0 24px; }
+h2 { font-size: 16px; color: #94a3b8; margin: 0 0 12px; font-weight: 500; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; padding: 8px 12px; border-bottom: 1px solid #2d3a4a; color: #64748b; font-weight: 500; }
+td { padding: 8px 12px; border-bottom: 1px solid #1e293b; }
+.status-not_enrolled { color: #94a3b8; }
+.status-artifact_created { color: #7dd3fc; }
+.status-ingested { color: #a78bfa; }
+.status-activated { color: #4ade80; }
+.status-revoked { color: #f87171; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; background: #1e293b; }
+.card { background: #1e293b; border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+.entry-row { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid #1e293b; font-size: 12px; }
+.entry-time { color: #64748b; min-width: 200px; }
+.entry-action { color: #7dd3fc; min-width: 140px; font-weight: 500; }
+.entry-actor { color: #a78bfa; min-width: 100px; }
+.entry-detail { color: #cbd5e1; flex: 1; }
+.outcome-success { color: #4ade80; }
+.outcome-error { color: #f87171; }
+.outcome-denied { color: #fb923c; }
+.empty-state { color: #64748b; font-style: italic; padding: 24px 0; }
+</style>
+`
+
+func writePageEnd(w io.Writer) {
+	fmt.Fprintf(w, `</div>
+</body>
+</html>
+`)
+}
+
+// --- Index (Dashboard) ---
+
+// RenderIndex writes the dashboard HTML.
+func RenderIndex(w io.Writer, page IndexPage) {
+	writePageStart(w, page.Title)
+	fmt.Fprintf(w, `<div class="card">
+<h2>Welcome</h2>
+<p>MESHX Manager is a local-only operator panel. It orchestrates key setup, node enrollment, artifact issuance, and activation workflows.</p>
+<p style="color:#64748b; font-size:12px; margin-top:16px;">
+  Bound to 127.0.0.1 only. No network exposure. No autonomous actions.<br>
+  All operations are audited and produce explicit artifacts or errors.
+</p>
+</div>
+
+<div class="card">
+<h2>Quick Links</h2>
+<ul style="margin:0; padding-left:20px; line-height:2;">
+  <li><a href="/nodes" style="color:#7dd3fc;">Node Registry</a> — Define and track nodes</li>
+  <li><a href="/audit" style="color:#7dd3fc;">Audit Log</a> — Operation history</li>
+  <li><a href="/health" style="color:#7dd3fc;">Health Check</a> — Server status</li>
+</ul>
+</div>
+`)
+	writePageEnd(w)
+}
+
+// --- Nodes ---
+
+// RenderNodes writes the node registry HTML.
+func RenderNodes(w io.Writer, page NodesPage) {
+	writePageStart(w, page.Title)
+
+	if len(page.Nodes) == 0 {
+		fmt.Fprintf(w, `<div class="card">
+<p class="empty-state">No nodes registered yet.</p>
+</div>
+`)
+		writePageEnd(w)
+		return
+	}
+
+	fmt.Fprintf(w, `<div class="card">
+<table>
+<thead>
+<tr>
+  <th>Name</th>
+  <th>Role</th>
+  <th>Platform</th>
+  <th>Region</th>
+  <th>Status</th>
+  <th>Created</th>
+</tr>
+</thead>
+<tbody>
+`)
+
+	for _, n := range page.Nodes {
+		statusClass := "status-" + string(n.EnrollmentStatus)
+		fmt.Fprintf(w, `<tr>
+  <td>%s</td>
+  <td><span class="badge">%s</span></td>
+  <td>%s</td>
+  <td>%s</td>
+  <td><span class="%s">%s</span></td>
+  <td style="color:#64748b;">%s</td>
+</tr>
+`,
+			html.EscapeString(n.Name),
+			html.EscapeString(string(n.Role)),
+			html.EscapeString(n.Platform),
+			html.EscapeString(n.Region),
+			statusClass,
+			html.EscapeString(string(n.EnrollmentStatus)),
+			n.CreatedAt.UTC().Format("2006-01-02 15:04"),
+		)
+	}
+
+	fmt.Fprintf(w, `</tbody>
+</table>
+</div>
+`)
+	writePageEnd(w)
+}
+
+// --- Audit Log ---
+
+// RenderAudit writes the audit log HTML.
+func RenderAudit(w io.Writer, page AuditPage) {
+	writePageStart(w, page.Title)
+
+	if len(page.Entries) == 0 {
+		fmt.Fprintf(w, `<div class="card">
+<p class="empty-state">No audit entries yet.</p>
+</div>
+`)
+		writePageEnd(w)
+		return
+	}
+
+	fmt.Fprintf(w, `<div class="card">
+`)
+	// Show in reverse chronological order (most recent first).
+	for i := len(page.Entries) - 1; i >= 0; i-- {
+		e := page.Entries[i]
+		outcomeClass := "outcome-" + e.Outcome
+		ts := e.Timestamp.UTC().Format(time.RFC3339)
+		detail := html.EscapeString(e.Detail)
+		if e.Error != "" {
+			detail += " <span style=\"color:#f87171;\">(" + html.EscapeString(e.Error) + ")</span>"
+		}
+		fmt.Fprintf(w, `<div class="entry-row">
+  <span class="entry-time">%s</span>
+  <span class="entry-action">%s</span>
+  <span class="entry-actor">%s</span>
+  <span class="entry-detail">%s</span>
+  <span class="%s">%s</span>
+</div>
+`,
+			html.EscapeString(ts),
+			html.EscapeString(e.Action),
+			html.EscapeString(e.Actor),
+			detail,
+			outcomeClass,
+			html.EscapeString(e.Outcome),
+		)
+	}
+
+	fmt.Fprintf(w, `</div>
+`)
+	writePageEnd(w)
+}
+
