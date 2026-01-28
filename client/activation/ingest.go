@@ -62,6 +62,12 @@ func (t *TrustedSignerSet) Size() int {
 	return len(t.keys)
 }
 
+// Remove removes a key from the trusted set by hex-encoded public key.
+// This is an explicit operator action — no automatic removal.
+func (t *TrustedSignerSet) Remove(hexPub string) {
+	delete(t.keys, hexPub)
+}
+
 // IngestionResult records the outcome of an artifact ingestion attempt.
 // Every attempt — successful or failed — produces a result for auditability.
 type IngestionResult struct {
