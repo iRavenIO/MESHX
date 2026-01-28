@@ -1,13 +1,18 @@
 package bootstrap
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/iRavenIO/MESHX/client/cert"
 	"github.com/iRavenIO/MESHX/client/keystore"
+	"golang.org/x/crypto/pbkdf2"
 )
 
 // BootstrapState represents the current state of the bootstrap process.
@@ -54,6 +59,7 @@ type BootstrapConfig struct {
 	ExpectedPlatform string              // Expected platform (e.g., "linux")
 	JoinTimeout      time.Duration       // Timeout for network join (default: 30s)
 	MaxJoinAttempts  int                 // Max attempts to join network (default: 3)
+	Dialer           DialFunc            // Phase 8 dial function (nil = join disabled)
 }
 
 // BootstrapResult contains the outcome of the bootstrap process.
@@ -297,7 +303,8 @@ func (bsm *BootstrapStateMachine) validateCertificate() error {
 	return nil
 }
 
-// joinNetwork attempts to join the MESHX network using Phase 8 API.
+// joinNetwork attempts to join the MESHX network via the configured dialer.
+// Budget is governed by ConnectToSeeds constants (not config fields).
 func (bsm *BootstrapStateMachine) joinNetwork() error {
 	if bsm.bundle == nil {
 		return fmt.Errorf("no bundle available for network join")
@@ -306,36 +313,65 @@ func (bsm *BootstrapStateMachine) joinNetwork() error {
 		return fmt.Errorf("no identity loaded")
 	}
 
-	// Attempt to connect to seeds with bounded retries
-	var lastErr error
-	for attempt := 1; attempt <= bsm.config.MaxJoinAttempts; attempt++ {
-		if err := ConnectToSeeds(
-			bsm.bundle.Seeds,
-			bsm.identity,
-			bsm.config.JoinTimeout,
-		); err != nil {
-			lastErr = err
-			fmt.Printf("Join attempt %d/%d failed: %v\n", attempt, bsm.config.MaxJoinAttempts, err)
-			time.Sleep(5 * time.Second) // Backoff between attempts
-			continue
-		}
-
-		// Join succeeded
-		return nil
-	}
-
-	// All attempts failed
-	return fmt.Errorf("%w: %v", ErrMaxAttemptsExceeded, lastErr)
+	return ConnectToSeeds(bsm.bundle.Seeds, bsm.identity, bsm.config.Dialer)
 }
 
 // decryptBundlePrivateKey decrypts the private key from the enrollment bundle.
-// Uses the same AES-256-GCM + PBKDF2 scheme as keystore.
+// Format: PrivateKeyEncrypted = base64(IV[12] || ciphertext || auth_tag[16])
+// Key derivation: PBKDF2-SHA256(passphrase, salt, iterations, 32)
 func decryptBundlePrivateKey(bundle *EnrollmentBundle, passphrase string) (ed25519.PrivateKey, error) {
-	// This is a simplified version — in reality, use keystore decryption logic
-	// For now, assume bundle contains encrypted key in same format as keystore
+	if len(passphrase) < 16 {
+		return nil, fmt.Errorf("passphrase too short")
+	}
 
-	// Placeholder: In production, implement actual decryption
-	// This would use the same AES-256-GCM + PBKDF2 logic from keystore package
+	// Decode encrypted payload: IV || ciphertext || auth_tag
+	raw, err := base64.StdEncoding.DecodeString(bundle.Identity.PrivateKeyEncrypted)
+	if err != nil {
+		return nil, fmt.Errorf("invalid passphrase or corrupted data")
+	}
+	if len(raw) < 12+aes.BlockSize {
+		return nil, fmt.Errorf("invalid passphrase or corrupted data")
+	}
 
-	return nil, fmt.Errorf("bundle private key decryption not yet implemented")
+	iv := raw[:12]
+	ciphertextAndTag := raw[12:]
+
+	// Decode salt
+	salt, err := base64.StdEncoding.DecodeString(bundle.Identity.EncryptionSalt)
+	if err != nil {
+		return nil, fmt.Errorf("invalid passphrase or corrupted data")
+	}
+
+	// Derive key via PBKDF2-SHA256
+	derivedKey := pbkdf2.Key([]byte(passphrase), salt, bundle.Identity.EncryptionIterations, 32, sha256.New)
+	defer zeroSlice(derivedKey)
+
+	// Decrypt via AES-256-GCM
+	block, err := aes.NewCipher(derivedKey)
+	if err != nil {
+		return nil, fmt.Errorf("invalid passphrase or corrupted data")
+	}
+	aesGCM, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("invalid passphrase or corrupted data")
+	}
+	plaintext, err := aesGCM.Open(nil, iv, ciphertextAndTag, nil)
+	if err != nil {
+		return nil, fmt.Errorf("invalid passphrase or corrupted data")
+	}
+
+	// Validate key size (Ed25519 private key must be exactly 64 bytes)
+	if len(plaintext) != ed25519.PrivateKeySize {
+		zeroSlice(plaintext)
+		return nil, fmt.Errorf("decrypted key has invalid size: %d bytes", len(plaintext))
+	}
+
+	return ed25519.PrivateKey(plaintext), nil
+}
+
+// zeroSlice overwrites a byte slice with zeros.
+func zeroSlice(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
 }
