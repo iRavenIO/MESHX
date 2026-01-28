@@ -198,6 +198,11 @@ func (r *Registry) ListNodes() ([]Node, error) {
 	return nodes, nil
 }
 
+// UpdateStatus is a convenience method to change a node's enrollment status.
+func (r *Registry) UpdateStatus(name string, status EnrollmentStatus) error {
+	return r.UpdateNode(name, NodeUpdate{EnrollmentStatus: status})
+}
+
 // NodeCount returns the total number of registered nodes.
 func (r *Registry) NodeCount() int {
 	r.mu.RLock()

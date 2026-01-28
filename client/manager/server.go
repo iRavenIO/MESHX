@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/iRavenIO/MESHX/client/manager/activation"
 	"github.com/iRavenIO/MESHX/client/manager/audit"
 	"github.com/iRavenIO/MESHX/client/manager/store"
 	"github.com/iRavenIO/MESHX/client/manager/ui"
@@ -50,12 +51,13 @@ type Config struct {
 
 // Server is the MESHX-Manager HTTP server.
 type Server struct {
-	config   Config
-	logger   *audit.Logger
-	registry *store.Registry
-	yubikey  *yubikey.Manager
-	wf       *workflows.Engine
-	mux      *http.ServeMux
+	config     Config
+	logger     *audit.Logger
+	registry   *store.Registry
+	yubikey    *yubikey.Manager
+	wf         *workflows.Engine
+	activation *activation.Orchestrator
+	mux        *http.ServeMux
 }
 
 // NewServer creates a Server from the given config.
@@ -84,10 +86,11 @@ func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 	}
 
 	s := &Server{
-		config:   cfg,
-		logger:   logger,
-		registry: registry,
-		mux:      http.NewServeMux(),
+		config:     cfg,
+		logger:     logger,
+		registry:   registry,
+		activation: activation.NewOrchestrator(registry, logger),
+		mux:        http.NewServeMux(),
 	}
 
 	// Wire YubiKey + workflow engine if manager provided.
@@ -114,6 +117,10 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/api/workflow/apply", s.handleWorkflowApply)
 		s.mux.HandleFunc("/api/yubikey/status", s.handleYubiKeyStatus)
 	}
+
+	// Sprint 3: Activation orchestration endpoints (always available).
+	s.mux.HandleFunc("/api/activation/preflight", s.handleActivationPreflight)
+	s.mux.HandleFunc("/api/activation/activate", s.handleActivationApply)
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
@@ -326,6 +333,120 @@ func (s *Server) handleYubiKeyStatus(w http.ResponseWriter, r *http.Request) {
 		resp.SerialNumber = info.SerialNumber
 		resp.FirmwareVer = info.FirmwareVer
 		resp.SigningKey = info.SigningKey.String()
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+// --- Activation API handlers (Sprint 3) ---
+
+// activationPreflightRequest is the JSON body for preflight check.
+type activationPreflightRequest struct {
+	NodeName string `json:"node_name"`
+}
+
+// activationPreflightResponse is the JSON response for preflight check.
+type activationPreflightResponse struct {
+	NodeName  string                     `json:"node_name"`
+	Status    string                     `json:"status"`
+	AllPassed bool                       `json:"all_passed"`
+	Items     []activationChecklistItem  `json:"items"`
+}
+
+type activationChecklistItem struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Detail string `json:"detail"`
+}
+
+// activationApplyRequest is the JSON body for activation command.
+type activationApplyRequest struct {
+	NodeName        string `json:"node_name"`
+	ArtifactSig     string `json:"artifact_sig"` // Base64 or hex-encoded signature.
+	Operator        string `json:"operator"`
+	Acknowledgement string `json:"acknowledgement"`
+}
+
+// activationApplyResponse is the JSON response for activation command.
+type activationApplyResponse struct {
+	NodeName       string `json:"node_name"`
+	PreviousStatus string `json:"previous_status"`
+	NewStatus      string `json:"new_status"`
+	Operator       string `json:"operator"`
+	ActivatedAt    string `json:"activated_at"`
+	CliInstruction string `json:"cli_instruction"`
+	OK             bool   `json:"ok"`
+}
+
+func (s *Server) handleActivationPreflight(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body activationPreflightRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	result, err := s.activation.PreflightCheck(body.NodeName)
+	if err != nil {
+		http.Error(w, "preflight check failed", http.StatusInternalServerError)
+		return
+	}
+
+	resp := activationPreflightResponse{
+		NodeName:  result.NodeName,
+		Status:    string(result.Status),
+		AllPassed: result.AllPassed,
+	}
+	for _, item := range result.Items {
+		resp.Items = append(resp.Items, activationChecklistItem{
+			Name:   item.Name,
+			Passed: item.Passed,
+			Detail: item.Detail,
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleActivationApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body activationApplyRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	result, err := s.activation.Activate(activation.ActivationRequest{
+		NodeName:        body.NodeName,
+		ArtifactSig:     []byte(body.ArtifactSig),
+		Operator:        body.Operator,
+		Acknowledgement: body.Acknowledgement,
+	})
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	resp := activationApplyResponse{
+		NodeName:       result.NodeName,
+		PreviousStatus: string(result.PreviousStatus),
+		NewStatus:      string(result.NewStatus),
+		Operator:       result.Operator,
+		ActivatedAt:    result.ActivatedAt.UTC().Format(time.RFC3339),
+		CliInstruction: result.CliInstruction,
+		OK:             true,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

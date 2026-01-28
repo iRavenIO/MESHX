@@ -505,3 +505,191 @@ func TestWorkflowApply_InvalidJSON(t *testing.T) {
 	}
 }
 
+// --- Sprint 3: Activation route tests ---
+
+// TestActivationPreflight_Success verifies preflight endpoint for a valid node.
+func TestActivationPreflight_Success(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Add a node in artifact_created status.
+	srv.registry.AddNode(store.Node{
+		Name:     "relay-pf-01",
+		Role:     store.RoleRelay,
+		Platform: "linux",
+	})
+	srv.registry.UpdateStatus("relay-pf-01", store.StatusArtifactCreated)
+
+	body := `{"node_name":"relay-pf-01"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/activation/preflight", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("preflight status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+
+	var resp activationPreflightResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if !resp.AllPassed {
+		t.Errorf("expected all_passed=true, got items: %+v", resp.Items)
+	}
+	if resp.Status != "artifact_created" {
+		t.Errorf("status = %q, want %q", resp.Status, "artifact_created")
+	}
+}
+
+// TestActivationPreflight_MissingNode verifies preflight flags missing node.
+func TestActivationPreflight_MissingNode(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	body := `{"node_name":"ghost-node"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/activation/preflight", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("preflight missing node = %d, want 200 (informational)", w.Code)
+	}
+
+	var resp activationPreflightResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if resp.AllPassed {
+		t.Error("expected all_passed=false for missing node")
+	}
+}
+
+// TestActivationApply_Success verifies full activation with all gates.
+func TestActivationApply_Success(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Set up node in artifact_created status.
+	srv.registry.AddNode(store.Node{
+		Name:     "relay-act-01",
+		Role:     store.RoleRelay,
+		Platform: "linux",
+	})
+	srv.registry.UpdateStatus("relay-act-01", store.StatusArtifactCreated)
+
+	body := `{
+		"node_name": "relay-act-01",
+		"artifact_sig": "valid-signature-data",
+		"operator": "operator-test",
+		"acknowledgement": "I acknowledge"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/activation/activate", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("activate status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+
+	var resp activationApplyResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if !resp.OK {
+		t.Error("expected ok=true")
+	}
+	if resp.NewStatus != "activated" {
+		t.Errorf("new status = %q, want %q", resp.NewStatus, "activated")
+	}
+	if resp.CliInstruction == "" {
+		t.Error("CLI instruction should be provided")
+	}
+
+	// Verify registry updated.
+	node, _ := srv.registry.GetNode("relay-act-01")
+	if node.EnrollmentStatus != store.StatusActivated {
+		t.Errorf("registry status = %q, want %q", node.EnrollmentStatus, store.StatusActivated)
+	}
+}
+
+// TestActivationApply_MissingOperator verifies 403 for missing operator.
+func TestActivationApply_MissingOperator(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	srv.registry.AddNode(store.Node{
+		Name:     "relay-act-02",
+		Role:     store.RoleRelay,
+		Platform: "linux",
+	})
+	srv.registry.UpdateStatus("relay-act-02", store.StatusArtifactCreated)
+
+	body := `{
+		"node_name": "relay-act-02",
+		"artifact_sig": "sig",
+		"operator": "",
+		"acknowledgement": "I acknowledge"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/activation/activate", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("activate no operator = %d, want 403", w.Code)
+	}
+}
+
+// TestActivationApply_NodeNotFound verifies 403 for nonexistent node.
+func TestActivationApply_NodeNotFound(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	body := `{
+		"node_name": "nonexistent",
+		"artifact_sig": "sig",
+		"operator": "operator-alice",
+		"acknowledgement": "I acknowledge"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/activation/activate", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("activate missing node = %d, want 403", w.Code)
+	}
+}
+
+// TestActivationApply_MethodNotAllowed verifies GET is rejected.
+func TestActivationApply_MethodNotAllowed(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/activation/activate", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET activate = %d, want 405", w.Code)
+	}
+}
+
