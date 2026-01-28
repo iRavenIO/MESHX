@@ -279,8 +279,6 @@ func RenderAudit(w io.Writer, page AuditPage) {
 	writePageEnd(w)
 }
 
-// --- Provider ---
-
 // --- Health ---
 
 // RenderHealth writes the structured health check HTML.
