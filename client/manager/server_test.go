@@ -1327,3 +1327,165 @@ func TestProvisionUserdata_Success(t *testing.T) {
 	}
 }
 
+// --- Provision Apply tests (Phase 13 Sprint 4) ---
+
+func newServerWithFullMockDO(t *testing.T) *Server {
+	t.Helper()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/droplets" && r.Method == "POST":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(202)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"droplet": map[string]interface{}{
+					"id":        123,
+					"name":      "test-apply-node",
+					"status":    "new",
+					"region":    "fra1",
+					"size_slug": "s-2vcpu-4gb",
+					"tags":      []string{"meshx-managed", "relay"},
+					"networks": map[string]interface{}{
+						"v4": []map[string]interface{}{
+							{"ip_address": "164.90.5.5", "type": "public"},
+						},
+					},
+				},
+			})
+		case r.URL.Path == "/firewalls" && r.Method == "POST":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(202)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"firewall": map[string]interface{}{
+					"id":   "fw-apply-001",
+					"name": "meshx-test-apply-node",
+				},
+			})
+		case r.URL.Path == "/firewalls/fw-apply-001/droplets" && r.Method == "POST":
+			w.WriteHeader(204)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := newServerWithMockDO(t, handler)
+	// Pre-set a token so provision/apply can call the DO adapter.
+	setBody := `{"token":"do_api_apply_test_1234"}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+	return srv
+}
+
+func TestProvisionApply_Success(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	// Add template.
+	addBody := `{"name":"relay-fra","role":"relay","region":"fra1","size_slug":"s-2vcpu-4gb","image_id":100}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	// Apply with all gates.
+	applyBody := `{"template_name":"relay-fra","node_name":"test-apply-node","operator":"alice","acknowledgement":"I acknowledge"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(applyBody))
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/provision/apply = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var resp provisionApplyResponse
+	json.NewDecoder(w.Result().Body).Decode(&resp)
+	if !resp.OK {
+		t.Error("expected ok=true")
+	}
+	if resp.DropletID != 123 {
+		t.Errorf("got DropletID %d, want 123", resp.DropletID)
+	}
+	if resp.IPAddress != "164.90.5.5" {
+		t.Errorf("got IP %q, want 164.90.5.5", resp.IPAddress)
+	}
+	if resp.FirewallID != "fw-apply-001" {
+		t.Errorf("got FirewallID %q, want fw-apply-001", resp.FirewallID)
+	}
+}
+
+func TestProvisionApply_NoOperator(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	addBody := `{"name":"relay-test","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	body := `{"template_name":"relay-test","node_name":"node-1","acknowledgement":"I acknowledge"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403 without operator, got %d", w.Code)
+	}
+}
+
+func TestProvisionApply_NoAcknowledgement(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	addBody := `{"name":"relay-ack","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	body := `{"template_name":"relay-ack","node_name":"node-1","operator":"bob"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403 without acknowledgement, got %d", w.Code)
+	}
+}
+
+func TestProvisionApply_WrongAcknowledgement(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	addBody := `{"name":"relay-wrong","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	body := `{"template_name":"relay-wrong","node_name":"node-1","operator":"carol","acknowledgement":"yes please"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403 for wrong ack, got %d", w.Code)
+	}
+}
+
+func TestProvisionApply_TemplateNotFound(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	body := `{"template_name":"ghost","node_name":"node-1","operator":"dave","acknowledgement":"I acknowledge"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 for missing template, got %d", w.Code)
+	}
+}
+
+func TestProvisionApply_MissingNodeName(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	addBody := `{"name":"relay-noname","role":"relay","region":"fra1","size_slug":"s-1vcpu-1gb","image_id":1}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provision/templates/add", strings.NewReader(addBody)))
+
+	body := `{"template_name":"relay-noname","operator":"eve","acknowledgement":"I acknowledge"}`
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apply", strings.NewReader(body)))
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing node_name, got %d", w.Code)
+	}
+}
+
+func TestProvisionApply_MethodNotAllowed(t *testing.T) {
+	srv := newServerWithFullMockDO(t)
+
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/provision/apply", nil))
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("expected 405 for GET, got %d", w.Code)
+	}
+}
+

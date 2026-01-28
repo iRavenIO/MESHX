@@ -160,6 +160,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/provision/templates/remove", s.handleProvisionTemplateRemove)
 	s.mux.HandleFunc("/api/provision/preview", s.handleProvisionPreview)
 	s.mux.HandleFunc("/api/provision/userdata", s.handleProvisionUserdata)
+
+	// Phase 13 Sprint 4: End-to-end provisioning apply (operator-gated).
+	s.mux.HandleFunc("/api/provision/apply", s.handleProvisionApply)
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
@@ -948,6 +951,107 @@ func (s *Server) handleProvisionUserdata(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	fmt.Fprint(w, ud)
+}
+
+// --- Provision Apply (Phase 13 Sprint 4) ---
+
+// provisionApplyRequest is the gated body for the provision/apply endpoint.
+// Requires operator identity and explicit acknowledgement.
+type provisionApplyRequest struct {
+	TemplateName     string `json:"template_name"`
+	NodeName         string `json:"node_name"`
+	Operator         string `json:"operator"`
+	Acknowledgement string `json:"acknowledgement"`
+}
+
+// provisionApplyResponse is the result of a successful provision.
+type provisionApplyResponse struct {
+	NodeName   string `json:"node_name"`
+	Role       string `json:"role"`
+	Region     string `json:"region"`
+	DropletID  int    `json:"droplet_id"`
+	IPAddress  string `json:"ip_address"`
+	FirewallID string `json:"firewall_id,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	OK         bool   `json:"ok"`
+}
+
+func (s *Server) handleProvisionApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body provisionApplyRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	if body.Operator == "" {
+		http.Error(w, "operator identity is required", http.StatusForbidden)
+		return
+	}
+
+	if body.Acknowledgement != "I acknowledge" {
+		http.Error(w, "acknowledgement must be 'I acknowledge'", http.StatusForbidden)
+		return
+	}
+
+	tmpl, ok := s.templates.GetTemplate(body.TemplateName)
+	if !ok {
+		http.Error(w, fmt.Sprintf("template %q not found", body.TemplateName), http.StatusNotFound)
+		return
+	}
+
+	if body.NodeName == "" {
+		http.Error(w, "node_name is required", http.StatusBadRequest)
+		return
+	}
+
+	ud := provider.GenerateCloudInit(provider.CloudInitConfig{
+		NodeName: body.NodeName,
+		Role:     tmpl.Role,
+		Region:   tmpl.Region,
+	})
+
+	result, err := s.providerDO.ProvisionWithDefaults(r.Context(), tmpl, body.NodeName, ud)
+	if err != nil {
+		s.logger.Write(audit.Entry{
+			Actor:    body.Operator,
+			Action:   "provision_apply",
+			Detail:   fmt.Sprintf("failed to provision node %q: %v", body.NodeName, err),
+			NodeName: body.NodeName,
+			Outcome:  "error",
+			Error:    err.Error(),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:    body.Operator,
+		Action:   "provision_apply",
+		Detail:   fmt.Sprintf("provisioned node %q (droplet %d, IP %s)", body.NodeName, result.DropletID, result.IPAddress),
+		NodeName: body.NodeName,
+		Outcome:  "success",
+	})
+
+	resp := provisionApplyResponse{
+		NodeName:   result.NodeName,
+		Role:       string(result.Role),
+		Region:     result.Region,
+		DropletID:  result.DropletID,
+		IPAddress:  result.IPAddress,
+		FirewallID: result.FirewallID,
+		CreatedAt:  result.CreatedAt.UTC().Format(time.RFC3339),
+		OK:         true,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
 }
 
 func writeProviderError(w http.ResponseWriter, err error) {
