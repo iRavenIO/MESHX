@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,51 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/client/manager/store"
+	"github.com/iRavenIO/MESHX/client/manager/yubikey"
 )
+
+// --- helpers for Sprint 2 workflow tests ---
+
+func newServerWithYubiKey(t *testing.T, approved bool) *Server {
+	t.Helper()
+	tmpDir := t.TempDir()
+
+	signer := &yubikey.StubTouchSigner{Approved: approved}
+	detector := &yubikey.StubDeviceDetector{
+		Info: &yubikey.DeviceInfo{
+			Present:      true,
+			SerialNumber: "TEST-WF-001",
+			FirmwareVer:  "5.4.0",
+			SigningKey:   yubikey.KeyStatePresent,
+			PublicKey:    make([]byte, 32),
+			Fingerprint:  "deadbeef",
+		},
+	}
+	ykMgr := yubikey.NewManager(detector, signer)
+
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir}, ykMgr)
+	if err != nil {
+		t.Fatalf("NewServer with YubiKey: %v", err)
+	}
+	return srv
+}
+
+func newServerAbsentYubiKey(t *testing.T) *Server {
+	t.Helper()
+	tmpDir := t.TempDir()
+
+	signer := &yubikey.StubTouchSigner{Approved: true}
+	detector := &yubikey.StubDeviceDetector{
+		Info: &yubikey.DeviceInfo{Present: false},
+	}
+	ykMgr := yubikey.NewManager(detector, signer)
+
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir}, ykMgr)
+	if err != nil {
+		t.Fatalf("NewServer with absent YubiKey: %v", err)
+	}
+	return srv
+}
 
 // TestLoopbackOnly_ValidateAddress verifies that non-loopback addresses are rejected.
 func TestLoopbackOnly_ValidateAddress(t *testing.T) {
@@ -211,6 +256,252 @@ func TestAuditLogPage(t *testing.T) {
 	body, _ := io.ReadAll(w.Body)
 	if !strings.Contains(string(body), "Audit Log") {
 		t.Error("audit page should contain title")
+	}
+}
+
+// --- Sprint 2: Workflow API route tests ---
+
+// TestWorkflowRoutes_NotRegisteredWithoutYubiKey verifies workflow routes
+// are absent when no YubiKey manager is provided.
+func TestWorkflowRoutes_NotRegisteredWithoutYubiKey(t *testing.T) {
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	routes := []string{
+		"/api/workflow/preview",
+		"/api/workflow/apply",
+		"/api/yubikey/status",
+	}
+	for _, path := range routes {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, req)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("POST %s = %d without YubiKey manager, want 404", path, w.Code)
+		}
+	}
+}
+
+// TestYubiKeyStatus_Present verifies status endpoint when device is connected.
+func TestYubiKeyStatus_Present(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/yubikey/status", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("yubikey status = %d, want 200", w.Code)
+	}
+
+	var resp yubikeyStatusResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if !resp.Present {
+		t.Error("expected present=true")
+	}
+	if resp.SerialNumber != "TEST-WF-001" {
+		t.Errorf("serial = %q, want %q", resp.SerialNumber, "TEST-WF-001")
+	}
+	if resp.SigningKey != "active" {
+		t.Errorf("signing key = %q, want %q", resp.SigningKey, "active")
+	}
+}
+
+// TestYubiKeyStatus_Absent verifies status endpoint when device is missing.
+func TestYubiKeyStatus_Absent(t *testing.T) {
+	srv := newServerAbsentYubiKey(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/yubikey/status", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("yubikey status = %d, want 200", w.Code)
+	}
+
+	var resp yubikeyStatusResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if resp.Present {
+		t.Error("expected present=false for absent device")
+	}
+}
+
+// TestWorkflowPreview_Success verifies preview endpoint returns warnings.
+func TestWorkflowPreview_Success(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	body := `{"artifact_type":"revoke","node_name":"exit-01","payload":"test data"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/preview", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("preview status = %d, want 200", w.Code)
+	}
+
+	var resp workflowPreviewResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if resp.ArtifactType != "revoke" {
+		t.Errorf("artifact type = %q, want %q", resp.ArtifactType, "revoke")
+	}
+	if resp.ReadyToApply {
+		t.Error("preview should not set ready_to_apply")
+	}
+	if len(resp.Warnings) == 0 {
+		t.Error("revoke preview should include irreversibility warning")
+	}
+}
+
+// TestWorkflowPreview_InvalidType verifies preview rejects unknown types.
+func TestWorkflowPreview_InvalidType(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	body := `{"artifact_type":"unknown","node_name":"node-01","payload":"data"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/preview", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("preview invalid type = %d, want 400", w.Code)
+	}
+}
+
+// TestWorkflowApply_Success verifies full apply with all gates.
+func TestWorkflowApply_Success(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	body := `{
+		"artifact_type": "enrollment",
+		"node_name": "relay-01",
+		"payload": "enrollment artifact data",
+		"operator": "operator-test",
+		"acknowledgement": "I acknowledge"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("apply status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+
+	var resp workflowApplyResponse
+	json.NewDecoder(w.Body).Decode(&resp)
+
+	if !resp.OK {
+		t.Error("expected ok=true")
+	}
+	if resp.Operator != "operator-test" {
+		t.Errorf("operator = %q, want %q", resp.Operator, "operator-test")
+	}
+	if resp.SignedAt == "" {
+		t.Error("signed_at should be set")
+	}
+}
+
+// TestWorkflowApply_MissingOperator verifies 403 when operator is empty.
+func TestWorkflowApply_MissingOperator(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	body := `{
+		"artifact_type": "enrollment",
+		"node_name": "relay-01",
+		"payload": "data",
+		"operator": "",
+		"acknowledgement": "I acknowledge"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("apply no operator = %d, want 403", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "operator identity required") {
+		t.Errorf("expected operator error message, got: %s", w.Body.String())
+	}
+}
+
+// TestWorkflowApply_MissingAck verifies 403 when acknowledgement is missing.
+func TestWorkflowApply_MissingAck(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	body := `{
+		"artifact_type": "enrollment",
+		"node_name": "relay-01",
+		"payload": "data",
+		"operator": "operator-alice",
+		"acknowledgement": ""
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("apply no ack = %d, want 403", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "I acknowledge") {
+		t.Errorf("expected ack error message, got: %s", w.Body.String())
+	}
+}
+
+// TestWorkflowApply_NoYubiKey verifies 403 when hardware is absent.
+func TestWorkflowApply_NoYubiKey(t *testing.T) {
+	srv := newServerAbsentYubiKey(t)
+
+	body := `{
+		"artifact_type": "enrollment",
+		"node_name": "relay-01",
+		"payload": "data",
+		"operator": "operator-bob",
+		"acknowledgement": "I acknowledge"
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("apply no yubikey = %d, want 403", w.Code)
+	}
+}
+
+// TestWorkflowApply_MethodNotAllowed verifies GET is rejected on apply endpoint.
+func TestWorkflowApply_MethodNotAllowed(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/workflow/apply", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET apply = %d, want 405", w.Code)
+	}
+}
+
+// TestWorkflowApply_InvalidJSON verifies malformed JSON is rejected.
+func TestWorkflowApply_InvalidJSON(t *testing.T) {
+	srv := newServerWithYubiKey(t, true)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/workflow/apply", strings.NewReader("not json"))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("invalid JSON = %d, want 400", w.Code)
 	}
 }
 

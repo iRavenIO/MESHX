@@ -15,6 +15,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -23,6 +24,8 @@ import (
 	"github.com/iRavenIO/MESHX/client/manager/audit"
 	"github.com/iRavenIO/MESHX/client/manager/store"
 	"github.com/iRavenIO/MESHX/client/manager/ui"
+	"github.com/iRavenIO/MESHX/client/manager/workflows"
+	"github.com/iRavenIO/MESHX/client/manager/yubikey"
 )
 
 const (
@@ -50,12 +53,15 @@ type Server struct {
 	config   Config
 	logger   *audit.Logger
 	registry *store.Registry
+	yubikey  *yubikey.Manager
+	wf       *workflows.Engine
 	mux      *http.ServeMux
 }
 
 // NewServer creates a Server from the given config.
 // Returns error if DataDir cannot be initialized.
-func NewServer(cfg Config) (*Server, error) {
+// ykMgr is optional — pass nil to disable YubiKey-gated workflow endpoints.
+func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 	if cfg.BindAddr == "" {
 		cfg.BindAddr = DefaultBindAddr
 	}
@@ -83,6 +89,13 @@ func NewServer(cfg Config) (*Server, error) {
 		registry: registry,
 		mux:      http.NewServeMux(),
 	}
+
+	// Wire YubiKey + workflow engine if manager provided.
+	if len(ykMgr) > 0 && ykMgr[0] != nil {
+		s.yubikey = ykMgr[0]
+		s.wf = workflows.NewEngine(s.yubikey, s.logger)
+	}
+
 	s.registerRoutes()
 	return s, nil
 }
@@ -93,6 +106,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/nodes", s.handleNodes)
 	s.mux.HandleFunc("/audit", s.handleAuditLog)
 	s.mux.HandleFunc("/health", s.handleHealth)
+
+	// Sprint 2: YubiKey-gated workflow endpoints (POST only).
+	// Only registered when a YubiKey manager is provided.
+	if s.wf != nil {
+		s.mux.HandleFunc("/api/workflow/preview", s.handleWorkflowPreview)
+		s.mux.HandleFunc("/api/workflow/apply", s.handleWorkflowApply)
+		s.mux.HandleFunc("/api/yubikey/status", s.handleYubiKeyStatus)
+	}
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
@@ -175,6 +196,140 @@ func (s *Server) handleAuditLog(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
 	fmt.Fprintln(w, "OK")
+}
+
+// --- Workflow API handlers (Sprint 2) ---
+
+// workflowRequest is the JSON body for preview and apply endpoints.
+type workflowRequest struct {
+	ArtifactType    string `json:"artifact_type"`
+	NodeName        string `json:"node_name"`
+	Payload         string `json:"payload"` // Base64 or plain text
+	Operator        string `json:"operator"`
+	Acknowledgement string `json:"acknowledgement"`
+}
+
+// workflowPreviewResponse is the JSON response for preview.
+type workflowPreviewResponse struct {
+	ArtifactType string   `json:"artifact_type"`
+	NodeName     string   `json:"node_name"`
+	PayloadSize  int      `json:"payload_size"`
+	Warnings     []string `json:"warnings,omitempty"`
+	ReadyToApply bool     `json:"ready_to_apply"`
+}
+
+// workflowApplyResponse is the JSON response for apply.
+type workflowApplyResponse struct {
+	ArtifactType string `json:"artifact_type"`
+	NodeName     string `json:"node_name"`
+	Operator     string `json:"operator"`
+	SignedAt     string `json:"signed_at"`
+	OK           bool   `json:"ok"`
+}
+
+// yubikeyStatusResponse is the JSON response for YubiKey status.
+type yubikeyStatusResponse struct {
+	Present      bool   `json:"present"`
+	SerialNumber string `json:"serial_number,omitempty"`
+	FirmwareVer  string `json:"firmware_ver,omitempty"`
+	SigningKey   string `json:"signing_key,omitempty"`
+}
+
+func (s *Server) handleWorkflowPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body workflowRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	result, err := s.wf.Preview(workflows.ApplyRequest{
+		ArtifactType: workflows.ArtifactType(body.ArtifactType),
+		NodeName:     body.NodeName,
+		Payload:      []byte(body.Payload),
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	resp := workflowPreviewResponse{
+		ArtifactType: string(result.ArtifactType),
+		NodeName:     result.NodeName,
+		PayloadSize:  result.PayloadSize,
+		Warnings:     result.Warnings,
+		ReadyToApply: result.ReadyToApply,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleWorkflowApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body workflowRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	result, err := s.wf.Apply(r.Context(), workflows.ApplyRequest{
+		ArtifactType:    workflows.ArtifactType(body.ArtifactType),
+		NodeName:        body.NodeName,
+		Payload:         []byte(body.Payload),
+		Operator:        body.Operator,
+		Acknowledgement: body.Acknowledgement,
+	})
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	resp := workflowApplyResponse{
+		ArtifactType: string(result.ArtifactType),
+		NodeName:     result.NodeName,
+		Operator:     result.Operator,
+		SignedAt:     result.SignedAt.UTC().Format(time.RFC3339),
+		OK:           true,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleYubiKeyStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	info, err := s.yubikey.DetectDevice()
+	if err != nil {
+		http.Error(w, "detection failed", http.StatusInternalServerError)
+		return
+	}
+
+	resp := yubikeyStatusResponse{
+		Present: info.Present,
+	}
+	if info.Present {
+		resp.SerialNumber = info.SerialNumber
+		resp.FirmwareVer = info.FirmwareVer
+		resp.SigningKey = info.SigningKey.String()
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
 }
 
 // --- Loopback enforcement ---
