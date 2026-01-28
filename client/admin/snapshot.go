@@ -12,13 +12,14 @@ import "time"
 
 // SystemSnapshot is the top-level read-only view of the client system.
 type SystemSnapshot struct {
-	TakenAt     time.Time          `json:"taken_at"`
-	Certificate CertSnapshot       `json:"certificate"`
-	Runtime     RuntimeSnapshot    `json:"runtime"`
-	Metrics     MetricsSnapshot    `json:"metrics"`
-	AuditLog    AuditLogSnapshot   `json:"audit_log"`
-	Profile     ProfileSnapshot    `json:"profile"`
-	Health      HealthSnapshot     `json:"health"`
+	TakenAt          time.Time        `json:"taken_at"`
+	Certificate      CertSnapshot     `json:"certificate"`
+	Runtime          RuntimeSnapshot  `json:"runtime"`
+	Metrics          MetricsSnapshot  `json:"metrics"`
+	AuditLog         AuditLogSnapshot `json:"audit_log"`
+	Profile          ProfileSnapshot  `json:"profile"`
+	Health           HealthSnapshot   `json:"health"`
+	ActionsAvailable bool             `json:"actions_available"` // Sprint 4: controlled action endpoints registered
 }
 
 // CertSnapshot is a read-only view of the local membership certificate.

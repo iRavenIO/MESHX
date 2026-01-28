@@ -29,6 +29,9 @@ func Render(snap SystemSnapshot) string {
 	b.WriteString(renderRuntimeSection(snap.Runtime))
 	b.WriteString(renderMetricsSection(snap.Metrics))
 	b.WriteString(renderProfileSection(snap.Profile))
+	if snap.ActionsAvailable {
+		b.WriteString(renderActionForms())
+	}
 	b.WriteString(renderAuditLogSection(snap.AuditLog))
 	b.WriteString(renderFooter(snap.TakenAt))
 	b.WriteString("</body>\n</html>\n")
@@ -271,6 +274,49 @@ func renderFooter(takenAt time.Time) string {
 </div>
 </div>
 `, html.EscapeString(formatTime(takenAt)))
+}
+
+func renderActionForms() string {
+	return `<h2>Controlled Actions (Explicit, Signed, Confirmed)</h2>
+<div style="font-size:0.72rem;color:#4a4e58;margin-bottom:12px;">
+Every action requires explicit operator confirmation. Output is a signed artifact for download only — no live deployment occurs.
+</div>
+
+<div class="card" style="border-color:#2a3545;">
+<div style="font-size:0.78rem;color:#60a5fa;font-weight:600;margin-bottom:10px;">Certificate Issuance</div>
+<form method="POST" action="/action/cert-issue">
+<div class="field-row"><label class="field-label">Node ID</label><input type="text" name="node_id" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><label class="field-label">Role</label><select name="role" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;"><option value="">— select —</option><option value="client">client</option><option value="relay">relay</option><option value="exit">exit</option></select></div>
+<div class="field-row"><label class="field-label">Platform</label><input type="text" name="platform" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><label class="field-label">Expiry (YYYY-MM-DD)</label><input type="text" name="expires_at" placeholder="2026-03-01" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><label class="field-label">Rationale</label><textarea name="rationale" rows="2" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:300px;resize:none;"></textarea></div>
+<div class="field-row"><label class="field-label">Operator Name</label><input type="text" name="operator" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><button type="submit" style="background:#1e3a2e;color:#4ade80;border:1px solid #2d5a3f;padding:6px 16px;border-radius:6px;font-size:0.78rem;font-weight:600;cursor:pointer;">Confirm & Sign Issuance</button></div>
+</form>
+</div>
+
+<div class="card" style="border-color:#3a2520;">
+<div style="font-size:0.78rem;color:#f87171;font-weight:600;margin-bottom:10px;">Certificate Revocation</div>
+<form method="POST" action="/action/cert-revoke">
+<div class="field-row"><label class="field-label">Certificate Fingerprint (16 hex chars)</label><input type="text" name="cert_fingerprint" maxlength="16" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;font-family:monospace;"></div>
+<div class="field-row"><label class="field-label">Rationale</label><textarea name="rationale" rows="2" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:300px;resize:none;"></textarea></div>
+<div class="field-row"><label class="field-label">Operator Name</label><input type="text" name="operator" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><label class="field-label" style="color:#f87171;">Acknowledgment (type exactly)</label><input type="text" name="acknowledgment" placeholder="I acknowledge this revocation" style="background:#1a1d26;border:1px solid #3a2520;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:300px;"></div>
+<div class="field-row"><button type="submit" style="background:#3a1e1e;color:#f87171;border:1px solid #5a2e2e;padding:6px 16px;border-radius:6px;font-size:0.78rem;font-weight:600;cursor:pointer;">Confirm & Sign Revocation</button></div>
+</form>
+</div>
+
+<div class="card" style="border-color:#2a3545;">
+<div style="font-size:0.78rem;color:#60a5fa;font-weight:600;margin-bottom:10px;">Profile Package Signing</div>
+<form method="POST" action="/action/profile-sign">
+<div class="field-row"><label class="field-label">Profile ID</label><input type="text" name="profile_id" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><label class="field-label">Profile Data (JSON)</label><textarea name="profile_data" rows="3" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.78rem;width:400px;resize:none;font-family:monospace;"></textarea></div>
+<div class="field-row"><label class="field-label">Operator Name</label><input type="text" name="operator" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:200px;"></div>
+<div class="field-row"><label class="field-label">Rationale</label><textarea name="rationale" rows="2" style="background:#1a1d26;border:1px solid #2a2d35;color:#e8eaee;padding:4px 8px;border-radius:4px;font-size:0.8rem;width:300px;resize:none;"></textarea></div>
+<div class="field-row"><button type="submit" style="background:#1e3a2e;color:#4ade80;border:1px solid #2d5a3f;padding:6px 16px;border-radius:6px;font-size:0.78rem;font-weight:600;cursor:pointer;">Confirm & Sign Profile</button></div>
+</form>
+</div>
+`
 }
 
 // --- Helpers ---
