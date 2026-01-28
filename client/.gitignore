@@ -1,0 +1,12 @@
+# Built binaries
+meshx-client
+meshx-admin
+meshx-activate
+meshx-manager
+
+# Test coverage
+coverage.out
+coverage.html
+
+# OS
+.DS_Store

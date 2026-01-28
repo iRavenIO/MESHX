@@ -1,0 +1,128 @@
+name: MESHX Build & Test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.os }} / ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        arch: [amd64, arm64]
+        exclude:
+          # GitHub-hosted macOS runners are arm64 only
+          - os: macos-latest
+            arch: amd64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with race detection
+        run: go test -race -count=1 ./...
+        env:
+          GOFLAGS: "-coverprofile=coverage.out"
+
+      - name: Build all binaries
+        env:
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          go build -o meshx-client ./cmd/meshx-client
+          go build -o meshx-manager ./cmd/meshx-manager
+          go build -o meshx-activate ./cli/meshx-activate
+          go build -o meshx-admin ./cli/meshx-admin
+
+      - name: Compute checksums
+        run: |
+          sha256sum meshx-client meshx-admin meshx-activate meshx-manager > checksums.txt
+          cat checksums.txt
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshx-binaries-${{ matrix.os }}-${{ matrix.arch }}
+          files: |
+            meshx-client
+            meshx-admin
+            meshx-activate
+            meshx-manager
+            checksums.txt
+          retention-days: 30
+
+      - name: Upload coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          files: coverage.out
+          retention-days: 7
+
+  release:
+    name: Publish Release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-test
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: meshx-binaries-*
+          merge-multiple: false
+
+      - name: Package release artifacts
+        run: |
+          # Collect all checksums into one file
+          cat meshx-binaries-*/checksums.txt > CHECKSUMS.txt
+
+          # Rename binaries with platform tags
+          for dir in meshx-binaries-*/; do
+            platform=$(echo "$dir" | sed 's|meshx-binaries-||;s|/||')
+            os=$(echo "$platform" | cut -d- -f1)
+            arch=$(echo "$platform" | cut -d- -f2)
+            for bin in meshx-client meshx-admin meshx-activate meshx-manager; do
+              if [ -f "$dir/$bin" ]; then
+                cp "$dir/$bin" "${bin}-${os}-${arch}"
+              fi
+            done
+          done
+
+          ls -la meshx-*-* CHECKSUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            meshx-client-*
+            meshx-admin-*
+            meshx-activate-*
+            meshx-manager-*
+            CHECKSUMS.txt
+          draft: false
+          prerelease: false

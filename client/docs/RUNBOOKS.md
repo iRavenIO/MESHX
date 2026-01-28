@@ -7,9 +7,21 @@ All operations are offline-controlled and operator-mediated.
 
 ## Prerequisites
 
-- `meshx-admin` CLI binary (built from `client/cli/meshx-admin/`)
+- `meshx-admin` CLI binary (built from `cli/meshx-admin/`)
+- `meshx-activate` CLI binary (built from `cli/meshx-activate/`)
+- `meshx-manager` binary (built from `cmd/meshx-manager/`)
 - Ed25519 private key file (hex-encoded, 64 bytes)
+- YubiKey (required for manager panel signing operations)
 - Understanding of the artifact lifecycle: produce → distribute → ingest → stage → activate
+
+### Build All Binaries
+
+```bash
+go build -o meshx-client ./cmd/meshx-client
+go build -o meshx-manager ./cmd/meshx-manager
+go build -o meshx-activate ./cli/meshx-activate
+go build -o meshx-admin ./cli/meshx-admin
+```
 
 ---
 
@@ -44,7 +56,7 @@ All operations are offline-controlled and operator-mediated.
    meshx-activate activate <intent_hash> --operator alice
    ```
 
-5. Verify node is operational via admin panel (127.0.0.1:8080).
+5. Verify node is operational via manager panel (127.0.0.1:9090).
 
 ---
 
@@ -124,7 +136,7 @@ All operations are offline-controlled and operator-mediated.
 
 1. **Immediate:** Isolate the suspect node (network-level, out of band).
 
-2. **Assess:** Check admin panel (127.0.0.1:8080) for audit log anomalies.
+2. **Assess:** Check manager panel (127.0.0.1:9090) audit log for anomalies.
 
 3. **Revoke:** If compromise confirmed, follow Runbook 3 (Node Replacement).
 
@@ -140,11 +152,110 @@ All operations are offline-controlled and operator-mediated.
 
 ---
 
+## Runbook 5: Manager Panel — Cold Start
+
+**When:** First time launching the operator panel on a machine with a YubiKey.
+
+**Steps:**
+
+1. Build and run the manager:
+   ```bash
+   go build -o meshx-manager ./cmd/meshx-manager
+   sudo ./meshx-manager --data-dir /opt/meshx/manager
+   ```
+
+2. Open browser to `http://127.0.0.1:9090`
+
+3. Authenticate with YubiKey (touch required).
+
+4. Register nodes via `/api/nodes/add` or the Nodes page.
+
+5. Issue enrollment artifacts via the Workflow page:
+   - Preview the workflow first (`POST /api/workflow/preview`)
+   - Apply requires fresh YubiKey touch (`POST /api/workflow/apply`)
+
+6. Download the signed artifact and distribute to the target node (out-of-band).
+
+7. On the target node, use `meshx-activate ingest` + `meshx-activate activate`.
+
+---
+
+## Runbook 6: Cloud Provisioning (DigitalOcean)
+
+**When:** Provisioning a new relay or exit node in a cloud provider.
+
+**Steps:**
+
+1. Launch the manager panel (see Runbook 5).
+
+2. Configure provider credentials:
+   - Navigate to the Provider page
+   - Enter your DigitalOcean API token via `POST /api/provider/token/set`
+   - Verify connectivity via `POST /api/provider/status`
+
+3. Define a provision template (if not already present):
+   - `POST /api/provision/templates/add` with role (relay/exit), region, size, image
+   - Preview cloud-init output: `POST /api/provision/preview`
+
+4. Execute provisioning (`POST /api/provision/apply`):
+   - Provide: operator identity, "I acknowledge" phrase, template name, node_name
+   - All 4 gates must pass before any cloud API call is made
+
+5. The node boots into `waiting_for_activation` state. No auto-activation occurs.
+
+6. Issue an enrollment artifact for the new node (Runbook 5, step 5).
+
+7. SSH to the provisioned node and run:
+   ```bash
+   meshx-activate ingest enrollment.json --trusted_key <admin_pub_hex>
+   meshx-activate activate <intent_hash> --operator <your_id>
+   ```
+
+8. Verify the node appears in the manager panel under Nodes.
+
+---
+
+## Runbook 7: Failure Drill — Relay Replacement
+
+**When:** A relay node becomes unreachable or is suspected compromised.
+
+**Steps:**
+
+1. **Observe:** Check manager panel — node should show as unhealthy or missing.
+
+2. **Isolate:** Network-level isolation of the suspect node (out of band).
+
+3. **Revoke:** Issue revocation artifact (see Runbook 3):
+   ```bash
+   meshx-admin revoke --key admin.key \
+     --fingerprint <node_fingerprint> \
+     --rationale "Node failure — relay-03" \
+     --operator alice \
+     --ack "I acknowledge this revocation" \
+     --json > revocation.json
+   ```
+
+4. **Provision replacement:** Use Runbook 6 (Cloud Provisioning) to create a new relay
+   with the same template but a new node_name.
+
+5. **Activate replacement:** Issue + ingest + activate enrollment on the new node.
+
+6. **Deregister old:** Remove the old node from the manager registry:
+   `POST /api/nodes/remove`
+
+7. **Verify:** Confirm the replacement node is healthy and the old node is rejected.
+
+---
+
 ## Safety Invariants
 
 - **No artifact is ever applied implicitly.** Staging is the terminal state
   until an explicit `activate` command.
-- **No network access during operations.** All commands are offline.
+- **No network access during operations.** All CLI commands are offline.
 - **No background processes.** Nothing happens without operator action.
 - **All failures are deterministic.** Same input always produces same rejection.
 - **Audit trail is append-only.** Every attempt (success or failure) is logged.
+- **No auto-activation.** Cloud-provisioned nodes boot into `waiting_for_activation`.
+- **Provider tokens never leave the machine.** Stored in OS-native secure storage.
+- **Manager panel is loopback-only.** Binds exclusively to `127.0.0.1:9090`.
+- **Every cloud action requires 4 gates.** Operator + acknowledgment + template + node_name.
