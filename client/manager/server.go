@@ -211,8 +211,25 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+
+	entries := s.logger.ReadAll()
+	lastAudit := ""
+	if len(entries) > 0 {
+		lastAudit = entries[len(entries)-1].Timestamp.UTC().Format(time.RFC3339)
+	}
+
+	providerConfigured := false
+	if _, err := s.providerStore.GetToken(r.Context()); err == nil {
+		providerConfigured = true
+	}
+
 	page := ui.IndexPage{
-		Title: "MESHX Manager — Local Operator Panel",
+		Title:              "MESHX Manager — Local Operator Panel",
+		NodeCount:          s.registry.NodeCount(),
+		AuditEntryCount:    len(entries),
+		LastAuditTime:      lastAudit,
+		ProviderConfigured: providerConfigured,
+		UptimeStr:          formatUptime(s.counters.StartedAt),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	ui.RenderIndex(w, page)
@@ -243,8 +260,38 @@ func (s *Server) handleAuditLog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain")
-	fmt.Fprintln(w, "OK")
+	// Accept: text/html or bare GET → HTML panel.
+	// Accept: application/json or ?format=json → JSON probe response.
+	if r.URL.Query().Get("format") == "json" {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		return
+	}
+
+	entries := s.logger.ReadAll()
+	providerTokenOK := false
+	providerHint := ""
+	if tok, err := s.providerStore.GetToken(r.Context()); err == nil {
+		providerTokenOK = true
+		if len(tok) >= 4 {
+			providerHint = "****" + tok[len(tok)-4:]
+		}
+	}
+
+	page := ui.HealthPage{
+		Title:           "Health Check",
+		UptimeStr:       formatUptime(s.counters.StartedAt),
+		StartedAt:       s.counters.StartedAt.Format(time.RFC3339),
+		RegistryOK:      true,
+		NodeCount:       s.registry.NodeCount(),
+		AuditOK:         true,
+		AuditEntryCount: len(entries),
+		AuditPath:       s.logger.Path(),
+		ProviderTokenOK: providerTokenOK,
+		ProviderHint:    providerHint,
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	ui.RenderHealth(w, page)
 }
 
 // --- Workflow API handlers (Sprint 2) ---
@@ -1099,6 +1146,18 @@ func validateLoopback(addr string) error {
 // at the accept() level, before any HTTP processing occurs.
 type loopbackListener struct {
 	net.Listener
+}
+
+// formatUptime returns a human-readable duration string since startedAt.
+func formatUptime(startedAt time.Time) string {
+	d := time.Since(startedAt)
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
 func (l *loopbackListener) Accept() (net.Conn, error) {

@@ -20,7 +20,26 @@ import (
 
 // IndexPage holds data for the dashboard landing page.
 type IndexPage struct {
-	Title string
+	Title              string
+	NodeCount          int
+	AuditEntryCount    int
+	LastAuditTime      string // RFC3339, empty if no entries
+	ProviderConfigured bool
+	UptimeStr          string // e.g. "2h 15m"
+}
+
+// HealthPage holds structured health data for the health check page.
+type HealthPage struct {
+	Title           string
+	UptimeStr       string
+	StartedAt       string // RFC3339
+	RegistryOK      bool
+	NodeCount       int
+	AuditOK         bool
+	AuditEntryCount int
+	AuditPath       string
+	ProviderTokenOK bool
+	ProviderHint    string
 }
 
 // NodesPage holds data for the node registry page.
@@ -93,25 +112,64 @@ func writePageEnd(w io.Writer) {
 // RenderIndex writes the dashboard HTML.
 func RenderIndex(w io.Writer, page IndexPage) {
 	writePageStart(w, page.Title)
+
+	// Summary status bar.
+	providerBadge := `<span style="color:#f87171;">not configured</span>`
+	if page.ProviderConfigured {
+		providerBadge = `<span style="color:#4ade80;">configured</span>`
+	}
+	lastAuditDisplay := "—"
+	if page.LastAuditTime != "" {
+		lastAuditDisplay = html.EscapeString(page.LastAuditTime)
+	}
+	fmt.Fprintf(w, `<div class="card" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:16px;">
+<div>
+  <div style="color:#64748b; font-size:11px; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px;">Nodes</div>
+  <div style="font-size:28px; font-weight:600; color:#e2e8f0;">%d</div>
+</div>
+<div>
+  <div style="color:#64748b; font-size:11px; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px;">Audit Entries</div>
+  <div style="font-size:28px; font-weight:600; color:#e2e8f0;">%d</div>
+</div>
+<div>
+  <div style="color:#64748b; font-size:11px; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px;">Provider</div>
+  <div style="font-size:18px; font-weight:500;">%s</div>
+</div>
+<div>
+  <div style="color:#64748b; font-size:11px; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px;">Last Audit</div>
+  <div style="font-size:12px; color:#94a3b8; padding-top:6px;">%s</div>
+</div>
+</div>
+`,
+		page.NodeCount,
+		page.AuditEntryCount,
+		providerBadge,
+		lastAuditDisplay,
+	)
+
 	fmt.Fprintf(w, `<div class="card">
-<h2>Welcome</h2>
-<p>MESHX Manager is a local-only operator panel. It orchestrates key setup, node enrollment, artifact issuance, and activation workflows.</p>
-<p style="color:#64748b; font-size:12px; margin-top:16px;">
-  Bound to 127.0.0.1 only. No network exposure. No autonomous actions.<br>
+<h2>About</h2>
+<p style="color:#cbd5e1; font-size:13px; line-height:1.6;">
+  MESHX Manager is a local-only operator panel. It orchestrates key setup, node enrollment, artifact issuance, and activation workflows.
+</p>
+<p style="color:#64748b; font-size:12px; margin-top:12px;">
+  Bound to 127.0.0.1 only &middot; No network exposure &middot; No autonomous actions &middot;
   All operations are audited and produce explicit artifacts or errors.
+  &middot; Uptime: %s
 </p>
 </div>
 
 <div class="card">
 <h2>Quick Links</h2>
-<ul style="margin:0; padding-left:20px; line-height:2;">
+<ul style="margin:0; padding-left:20px; line-height:2; font-size:13px;">
   <li><a href="/nodes" style="color:#7dd3fc;">Node Registry</a> — Define and track nodes</li>
   <li><a href="/provider" style="color:#7dd3fc;">Cloud Provider</a> — DigitalOcean infrastructure</li>
   <li><a href="/audit" style="color:#7dd3fc;">Audit Log</a> — Operation history</li>
   <li><a href="/health" style="color:#7dd3fc;">Health Check</a> — Server status</li>
 </ul>
 </div>
-`)
+`, html.EscapeString(page.UptimeStr))
+
 	writePageEnd(w)
 }
 
@@ -218,6 +276,65 @@ func RenderAudit(w io.Writer, page AuditPage) {
 
 	fmt.Fprintf(w, `</div>
 `)
+	writePageEnd(w)
+}
+
+// --- Provider ---
+
+// --- Health ---
+
+// RenderHealth writes the structured health check HTML.
+func RenderHealth(w io.Writer, page HealthPage) {
+	writePageStart(w, page.Title)
+
+	checkRow := func(label string, ok bool, detail string) {
+		icon := `<span style="color:#4ade80;">✓</span>`
+		if !ok {
+			icon = `<span style="color:#f87171;">✗</span>`
+		}
+		fmt.Fprintf(w, `<tr>
+  <td style="width:24px;">%s</td>
+  <td>%s</td>
+  <td style="color:#94a3b8;">%s</td>
+</tr>
+`, icon, html.EscapeString(label), html.EscapeString(detail))
+	}
+
+	fmt.Fprintf(w, `<div class="card">
+<h2>Manager Process</h2>
+<table>
+`)
+	checkRow("Process", true, "running")
+	checkRow("Uptime", true, page.UptimeStr)
+	checkRow("Started", true, page.StartedAt)
+	fmt.Fprintf(w, `</table>
+</div>
+
+<div class="card">
+<h2>Activation Store</h2>
+<table>
+`)
+	checkRow("Node Registry", page.RegistryOK, fmt.Sprintf("%d nodes", page.NodeCount))
+	checkRow("Audit Log", page.AuditOK, fmt.Sprintf("%d entries — %s", page.AuditEntryCount, page.AuditPath))
+	fmt.Fprintf(w, `</table>
+</div>
+
+<div class="card">
+<h2>Provider Adapter</h2>
+<table>
+`)
+	providerDetail := "no token configured"
+	if page.ProviderTokenOK {
+		providerDetail = "token present (" + html.EscapeString(page.ProviderHint) + ")"
+	}
+	checkRow("Token", page.ProviderTokenOK, providerDetail)
+	fmt.Fprintf(w, `</table>
+<p style="color:#64748b; font-size:11px; margin-top:12px;">
+  Health checks are local-only. No network probes to external nodes.
+</p>
+</div>
+`)
+
 	writePageEnd(w)
 }
 

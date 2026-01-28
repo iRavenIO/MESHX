@@ -120,8 +120,8 @@ func TestNoMutation_HealthEndpoint(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("health status = %d, want 200", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "OK") {
-		t.Errorf("health body = %q, want 'OK'", w.Body.String())
+	if !strings.Contains(w.Body.String(), "Health Check") {
+		t.Errorf("health body should contain 'Health Check' title")
 	}
 
 	// Health check must not create audit entries (read-only).
