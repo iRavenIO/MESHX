@@ -304,9 +304,9 @@ func TestPerformance_S14_HighThroughput_ExitBurn(t *testing.T) {
 	exit2[0] = 2
 	exit3[0] = 3
 
-	eht.RegisterExit(exit1, ExitTypeDatacenter)
-	eht.RegisterExit(exit2, ExitTypeDatacenter)
-	eht.RegisterExit(exit3, ExitTypeResidential)
+	eht.RegisterExit(exit1, ExitTypeDatacenter, "US")
+	eht.RegisterExit(exit2, ExitTypeDatacenter, "DE")
+	eht.RegisterExit(exit3, ExitTypeResidential, "NL")
 
 	// Adaptive mode and ramp controller
 	ammCfg := DefaultAdaptiveModeConfig()
@@ -355,7 +355,7 @@ func TestPerformance_S14_HighThroughput_ExitBurn(t *testing.T) {
 
 	// Phase 3: Switch to backup exit (exit2)
 	logger.Info("Phase 3: Switching to backup exit")
-	bestExitPtr := eht.GetBestExit(false)
+	bestExitPtr := eht.GetBestExit(false, nil)
 	require.NotNil(t, bestExitPtr, "Should find a backup exit")
 	currentExit = bestExitPtr // Already a pointer
 

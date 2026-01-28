@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iRavenIO/MESHX/core/controlplane"
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"go.uber.org/zap"
 )
@@ -22,6 +23,7 @@ const (
 type ExitHealth struct {
 	NodeID      gossip.NodeID
 	Type        ExitType
+	Region      string        // ISO 3166-1 alpha-2 country code (e.g., "DE", "NL", "IR")
 	EWMA        float64       // Exponentially weighted moving average (0.0-1.0)
 	FailureCount int
 	SuccessCount int
@@ -56,7 +58,7 @@ func NewExitHealthTracker(logger *zap.Logger) *ExitHealthTracker {
 }
 
 // RegisterExit adds or updates an exit node
-func (eht *ExitHealthTracker) RegisterExit(nodeID gossip.NodeID, exitType ExitType) {
+func (eht *ExitHealthTracker) RegisterExit(nodeID gossip.NodeID, exitType ExitType, region string) {
 	eht.mu.Lock()
 	defer eht.mu.Unlock()
 
@@ -64,12 +66,14 @@ func (eht *ExitHealthTracker) RegisterExit(nodeID gossip.NodeID, exitType ExitTy
 		eht.exits[nodeID] = &ExitHealth{
 			NodeID:      nodeID,
 			Type:        exitType,
+			Region:      region,
 			EWMA:        1.0, // Start optimistic
 			LastAttempt: time.Now(),
 		}
 		eht.logger.Debug("Registered exit node",
 			zap.String("node_id", hex.EncodeToString(nodeID[:8])),
-			zap.String("type", exitType.String()))
+			zap.String("type", exitType.String()),
+			zap.String("region", region))
 	}
 }
 
@@ -128,8 +132,13 @@ func (eht *ExitHealthTracker) RecordFailure(nodeID gossip.NodeID) {
 	}
 }
 
-// GetBestExit returns the healthiest available exit, prioritizing residential during high load
-func (eht *ExitHealthTracker) GetBestExit(prioritizeResidential bool) *gossip.NodeID {
+// GetBestExit returns the healthiest available exit, applying preferences when policy is provided
+// Preferences are soft constraints: they guide selection but never break connectivity
+// Parameters:
+//   - prioritizeResidential: Legacy flag for residential prioritization during high load
+//   - policy: Optional AdminPolicy with region preferences and internal exit settings
+// Returns: NodeID of best exit, or nil if no exits available (even after applying preferences)
+func (eht *ExitHealthTracker) GetBestExit(prioritizeResidential bool, policy *controlplane.AdminPolicy) *gossip.NodeID {
 	eht.mu.RLock()
 	defer eht.mu.RUnlock()
 
@@ -139,27 +148,32 @@ func (eht *ExitHealthTracker) GetBestExit(prioritizeResidential bool) *gossip.No
 	now := time.Now()
 
 	for _, exit := range eht.exits {
-		// Skip burned exits
+		// Skip burned exits (hard constraint: burned = not selectable)
 		if exit.Burned && now.Before(exit.BurnUntil) {
 			continue
 		}
 
-		// Calculate score
+		// Start with base health score (EWMA: 0.0-1.0)
 		score := exit.EWMA
 
-		// Prioritize residential during high load (protests, etc.)
+		// Apply type-based scoring (residential prioritization)
 		if prioritizeResidential && exit.Type == ExitTypeResidential {
-			score += 0.3 // Residential bonus
+			score += 0.3 // Residential bonus during high load
 		}
 
-		// Penalize datacenter exits slightly (burn faster historically)
+		// Penalize datacenter exits slightly (historical burn rate)
 		if exit.Type == ExitTypeDatacenter {
 			score -= 0.1
 		}
 
-		// Penalize recent failures
+		// Penalize recent failures (backoff)
 		if now.Sub(exit.LastAttempt) < 1*time.Minute {
 			score -= 0.2
+		}
+
+		// Apply AdminPolicy preferences (soft constraints)
+		if policy != nil && policy.IsActive() {
+			score = eht.applyPolicyPreferences(exit, score, policy)
 		}
 
 		if score > bestScore {
@@ -173,6 +187,45 @@ func (eht *ExitHealthTracker) GetBestExit(prioritizeResidential bool) *gossip.No
 	}
 
 	return &bestExit.NodeID
+}
+
+// applyPolicyPreferences applies AdminPolicy preferences to exit scoring
+// These are SOFT constraints: we adjust scores but never hard-block
+// Philosophy: Preferences guide, survival overrides
+func (eht *ExitHealthTracker) applyPolicyPreferences(exit *ExitHealth, baseScore float64, policy *controlplane.AdminPolicy) float64 {
+	score := baseScore
+
+	// Internal exits handling (e.g., exits located inside Iran)
+	// AllowInternalExits = false: penalize but don't block (fail-open)
+	if !policy.AllowInternalExits && exit.Region == "IR" {
+		score -= 0.4 // Significant penalty for internal exits when discouraged
+		eht.logger.Debug("Penalizing internal exit",
+			zap.String("node_id", hex.EncodeToString(exit.NodeID[:8])),
+			zap.String("region", exit.Region),
+			zap.Float64("penalty", -0.4))
+	}
+
+	// Preferred regions: boost score
+	if policy.HasExitPreferences() {
+		if policy.IsExitRegionPreferred(exit.Region) {
+			score += 0.5 // Strong bonus for preferred regions
+			eht.logger.Debug("Boosting preferred exit region",
+				zap.String("node_id", hex.EncodeToString(exit.NodeID[:8])),
+				zap.String("region", exit.Region),
+				zap.Float64("bonus", 0.5))
+		}
+
+		// Avoided regions: penalize but don't block
+		if policy.IsExitRegionAvoided(exit.Region) {
+			score -= 0.3 // Moderate penalty for avoided regions
+			eht.logger.Debug("Penalizing avoided exit region",
+				zap.String("node_id", hex.EncodeToString(exit.NodeID[:8])),
+				zap.String("region", exit.Region),
+				zap.Float64("penalty", -0.3))
+		}
+	}
+
+	return score
 }
 
 // GetExitHealth returns health metrics for an exit

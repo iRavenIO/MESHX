@@ -7,13 +7,15 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/dataplane"
+	"github.com/iRavenIO/MESHX/core/proto"
 	"go.uber.org/zap"
 )
 
 // FlowConn implements io.ReadWriteCloser for a MESHX flow
 type FlowConn struct {
-	client *Client
-	flow   *dataplane.Flow
+	client       *Client
+	flow         *dataplane.Flow
+	chunkBuilder *dataplane.ChunkBuilder // Lazy-initialized chunk builder
 
 	// Read buffer
 	readBuf  []byte
@@ -61,23 +63,98 @@ func (fc *FlowConn) Write(p []byte) (int, error) {
 		return 0, fmt.Errorf("flow not established")
 	}
 
-	// For Phase 5.3, simplified write implementation
-	// In production:
-	// 1. Chunk payload into MTU-sized pieces
-	// 2. For each chunk:
-	//    a. Call flow.Sender.SendChunk() to get seq and pathID
-	//    b. Encrypt with E2E key (flow.CK_up)
-	//    c. Wrap in hop AEAD
-	//    d. Send via client.sessionIO.SendChunk()
+	// Get chunk builder (create if needed)
+	builder, err := fc.getOrCreateChunkBuilder()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get chunk builder: %w", err)
+	}
 
-	// For now, just log the write
-	fc.logger.Debug("Write called",
-		zap.Int("len", len(p)))
+	// Chunk payload into MTU-sized pieces (max 16KB per chunk)
+	totalWritten := 0
+	offset := uint64(0)
 
-	// TODO: Implement actual chunking and encryption
-	// For Phase 5.3 testing, we'll skip this and rely on integration tests
+	for len(p) > 0 {
+		// Determine chunk size (max 16KB)
+		chunkSize := len(p)
+		if chunkSize > dataplane.MaxChunkPayloadSize {
+			chunkSize = dataplane.MaxChunkPayloadSize
+		}
 
-	return len(p), nil
+		chunkData := p[:chunkSize]
+		p = p[chunkSize:]
+
+		// Get next sequence number from sender
+		// For Phase 5.5 MVP: use simple counter (full window management in Phase 5.6)
+		seq := fc.flow.Sender.NextSeq
+		fc.flow.Sender.NextSeq++
+
+		// Build hop parameters (simplified for single-hop MVP)
+		// For Phase 5.5 MVP: use full 16-byte flow ID as local flow ID
+		hopParams := &dataplane.HopParams{
+			LocalFlowID:  fc.flow.FlowID[:], // Full 16 bytes for MVP (production uses per-hop mapping)
+			PathID:       0,                  // Single path for MVP
+			TTL:          10,
+			Flags:        0,
+			NextHopToken: fc.flow.ExitNodeID[:16], // Use exit node ID as next-hop token
+		}
+
+		// Build encrypted chunk
+		encChunk, err := builder.BuildChunk(seq, offset, chunkData, 0, hopParams)
+		if err != nil {
+			return totalWritten, fmt.Errorf("failed to build chunk: %w", err)
+		}
+
+		// Convert to proto.Chunk
+		protoChunk := &proto.Chunk{
+			HopHeaderCiphertext: encChunk.HopHeaderCiphertext,
+			E2ECiphertext:       encChunk.E2ECiphertext,
+		}
+
+		// Send via session IO (which wraps normalizer if enabled)
+		if err := fc.client.sessionIO.SendChunk(nil, protoChunk); err != nil {
+			return totalWritten, fmt.Errorf("failed to send chunk: %w", err)
+		}
+
+		totalWritten += chunkSize
+		offset += uint64(chunkSize)
+
+		fc.logger.Debug("Sent chunk",
+			zap.Uint64("seq", seq),
+			zap.Int("size", chunkSize),
+			zap.Uint64("offset", offset))
+	}
+
+	return totalWritten, nil
+}
+
+// getOrCreateChunkBuilder creates or returns existing chunk builder for this flow
+func (fc *FlowConn) getOrCreateChunkBuilder() (*dataplane.ChunkBuilder, error) {
+	if fc.chunkBuilder != nil {
+		return fc.chunkBuilder, nil
+	}
+
+	// For Phase 5.5 MVP: use placeholder keys (must match node's placeholder keys)
+	// In production (Phase 5.6): derive from DH key exchange in FlowSetup
+	var chainKey [32]byte
+	var hopKey [32]byte
+
+	// Use flow ID as seed for E2E encryption (simplified)
+	copy(chainKey[:], fc.flow.FlowID[:])
+	// Use same placeholder hop key as relay nodes
+	copy(hopKey[:], []byte("placeholder-hop-key-for-testing-only"))
+
+	builder, err := dataplane.NewChunkBuilder(
+		fc.flow.FlowID,
+		dataplane.DirectionUplink, // Client -> Exit
+		chainKey,
+		hopKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	fc.chunkBuilder = builder
+	return builder, nil
 }
 
 // Close closes the flow (implements io.Closer)

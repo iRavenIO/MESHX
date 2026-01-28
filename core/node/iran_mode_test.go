@@ -153,7 +153,7 @@ func TestExitHealth_EWMA(t *testing.T) {
 	eht := NewExitHealthTracker(logger)
 
 	nodeID := gossip.NodeID{1, 2, 3}
-	eht.RegisterExit(nodeID, ExitTypeDatacenter)
+	eht.RegisterExit(nodeID, ExitTypeDatacenter, "US")
 
 	// Record success
 	eht.RecordSuccess(nodeID)
@@ -175,7 +175,7 @@ func TestExitHealth_BurnAfterRetries(t *testing.T) {
 	eht := NewExitHealthTracker(logger)
 
 	nodeID := gossip.NodeID{1, 2, 3}
-	eht.RegisterExit(nodeID, ExitTypeDatacenter)
+	eht.RegisterExit(nodeID, ExitTypeDatacenter, "US")
 
 	// Record 3 failures (max retries)
 	for i := 0; i < 3; i++ {
@@ -188,7 +188,7 @@ func TestExitHealth_BurnAfterRetries(t *testing.T) {
 	assert.Equal(t, 3, health.Retries)
 
 	// GetBestExit should not return burned exit
-	bestExit := eht.GetBestExit(false)
+	bestExit := eht.GetBestExit(false, nil)
 	assert.Nil(t, bestExit)
 }
 
@@ -200,14 +200,14 @@ func TestExitHealth_ResidentialPriority(t *testing.T) {
 	datacenterID := gossip.NodeID{1, 0, 0}
 	residentialID := gossip.NodeID{2, 0, 0}
 
-	eht.RegisterExit(datacenterID, ExitTypeDatacenter)
-	eht.RegisterExit(residentialID, ExitTypeResidential)
+	eht.RegisterExit(datacenterID, ExitTypeDatacenter, "US")
+	eht.RegisterExit(residentialID, ExitTypeResidential, "DE")
 
 	// Both have same EWMA initially (1.0)
 	// Without priority, datacenter might be selected
 	// With priority, residential gets bonus
 
-	bestWithPriority := eht.GetBestExit(true)
+	bestWithPriority := eht.GetBestExit(true, nil)
 	require.NotNil(t, bestWithPriority)
 	assert.Equal(t, residentialID, *bestWithPriority)
 }

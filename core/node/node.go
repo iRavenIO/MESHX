@@ -9,6 +9,7 @@ import (
 
 	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/adminstate"
+	"github.com/iRavenIO/MESHX/core/controlplane"
 	"github.com/iRavenIO/MESHX/core/dataplane/normalizer"
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
@@ -77,6 +78,11 @@ type Node struct {
 	replayFilter    *gossip.ReplayFilter
 	adminState      *adminstate.AdminState
 	coordinator     *integration.Coordinator
+
+	// Phase 8: Session Enforcement
+	sessionGuard   *SessionGuard              // Identity-gated session enforcement
+	identityCache  *PeerIdentityCache         // Verified peer identities
+	membershipCert *controlplane.MembershipCertificate // This node's certificate
 
 	// Transport
 	transport           *transport.QUICTransport
