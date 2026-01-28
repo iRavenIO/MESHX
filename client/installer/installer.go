@@ -103,19 +103,20 @@ func Install(cfg *InstallConfig) *InstallResult {
 	}
 	record.RecordStage(StateStoreInit, stageStart, time.Now(), true, "")
 
-	// --- Save record ---
+	// --- Complete ---
+	record.MarkComplete()
+	result.Success = true
+
+	// --- Save record (after marking complete so persisted state is COMPLETE) ---
 	if !cfg.DryRun {
 		if err := record.Save(layout.MetaDir); err != nil {
 			errMsg := fmt.Sprintf("cannot persist installer record: %v", err)
 			result.Errors = append(result.Errors, errMsg)
-			record.MarkFailed(errMsg)
+			result.Success = false
 			return result
 		}
 	}
 
-	// --- Complete ---
-	record.MarkComplete()
-	result.Success = true
 	return result
 }
 
