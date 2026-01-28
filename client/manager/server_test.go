@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/client/manager/provider/do"
 	"github.com/iRavenIO/MESHX/client/manager/store"
 	"github.com/iRavenIO/MESHX/client/manager/yubikey"
 )
@@ -881,6 +882,250 @@ func TestNodeRemove_NotFound(t *testing.T) {
 	}
 }
 
+// --- Provider API tests (Phase 13 Sprint 2) ---
+
+func newServerWithMockDO(t *testing.T, doHandler http.Handler) *Server {
+	t.Helper()
+	tmpDir := t.TempDir()
+	srv, err := NewServer(Config{BindAddr: "127.0.0.1:0", DataDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	// Replace native store with fresh in-memory store for test isolation.
+	memStore := do.NewInMemoryStore()
+	srv.providerStore = do.NewTokenProvider(memStore)
+	srv.providerDO = do.NewAdapter(srv.providerStore.GetToken, nil)
+
+	mock := httptest.NewServer(doHandler)
+	t.Cleanup(mock.Close)
+	srv.providerDO.WithBaseURL(mock.URL)
+	return srv
+}
+
+func TestProviderPage_Renders(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/provider", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /provider = %d, want 200", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "Cloud Provider") {
+		t.Errorf("expected 'Cloud Provider' in body")
+	}
+	if !strings.Contains(body, "Not configured") {
+		t.Errorf("expected 'Not configured' when no token set")
+	}
+}
+
+func TestProviderStatus_NoToken(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/status", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/provider/status = %d", w.Code)
+	}
+	var resp providerStatusResponse
+	json.NewDecoder(w.Result().Body).Decode(&resp)
+	if resp.TokenConfigured {
+		t.Error("expected token_configured=false when no token set")
+	}
+}
+
+func TestProviderTokenSet_And_Status(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.Write([]byte(`{"regions":[],"sizes":[],"images":[]}`))
+	})
+	srv := newServerWithMockDO(t, handler)
+
+	body := `{"token":"do_api_test_token_9876"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/provider/token/set = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var setResp map[string]interface{}
+	json.NewDecoder(w.Result().Body).Decode(&setResp)
+	if setResp["ok"] != true {
+		t.Errorf("expected ok=true, got %v", setResp)
+	}
+	if hint, ok := setResp["token_hint"].(string); !ok || hint != "****9876" {
+		t.Errorf("expected token_hint=****9876, got %q", setResp["token_hint"])
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/api/provider/status", nil)
+	w2 := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w2, req2)
+
+	var statusResp providerStatusResponse
+	json.NewDecoder(w2.Result().Body).Decode(&statusResp)
+	if !statusResp.TokenConfigured {
+		t.Error("expected token_configured=true after set")
+	}
+	if statusResp.TokenHint != "****9876" {
+		t.Errorf("expected token_hint=****9876, got %q", statusResp.TokenHint)
+	}
+}
+
+func TestProviderTokenClear(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	setBody := `{"token":"do_api_clear_test_abcd"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody))
+	srv.mux.ServeHTTP(httptest.NewRecorder(), req)
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/provider/token/clear", strings.NewReader("{}"))
+	w2 := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("POST /api/provider/token/clear = %d", w2.Code)
+	}
+
+	req3 := httptest.NewRequest(http.MethodGet, "/api/provider/status", nil)
+	w3 := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w3, req3)
+
+	var resp providerStatusResponse
+	json.NewDecoder(w3.Result().Body).Decode(&resp)
+	if resp.TokenConfigured {
+		t.Error("expected token_configured=false after clear")
+	}
+}
+
+func TestProviderRegions_NoToken(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/regions", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusPreconditionFailed {
+		t.Errorf("GET /api/provider/regions without token = %d, want 412", w.Code)
+	}
+}
+
+func TestProviderRegions_Success(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/regions" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"regions": []map[string]interface{}{
+					{"slug": "fra1", "name": "Frankfurt 1", "available": true},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	})
+	srv := newServerWithMockDO(t, handler)
+
+	setBody := `{"token":"do_api_regions_test_1234"}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/regions", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/provider/regions = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var regions []map[string]interface{}
+	json.NewDecoder(w.Result().Body).Decode(&regions)
+	if len(regions) != 1 || regions[0]["slug"] != "fra1" {
+		t.Errorf("unexpected regions: %v", regions)
+	}
+}
+
+func TestProviderSizes_Success(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sizes" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"sizes": []map[string]interface{}{
+					{"slug": "s-2vcpu-4gb", "memory": float64(4096), "vcpus": 2, "disk": 50, "available": true, "price_monthly": 24.0},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	})
+	srv := newServerWithMockDO(t, handler)
+
+	setBody := `{"token":"do_api_sizes_test_5678"}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/sizes", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/provider/sizes = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var sizes []map[string]interface{}
+	json.NewDecoder(w.Result().Body).Decode(&sizes)
+	if len(sizes) != 1 {
+		t.Errorf("expected 1 size, got %d", len(sizes))
+	}
+}
+
+func TestProviderImages_Success(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/images" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"images": []map[string]interface{}{
+					{"id": 100, "name": "Ubuntu 22.04", "distribution": "Ubuntu", "min_disk_gb": 20, "type": "distribution", "status": "available"},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	})
+	srv := newServerWithMockDO(t, handler)
+
+	setBody := `{"token":"do_api_images_test_abcd"}`
+	srv.mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/provider/token/set", strings.NewReader(setBody)))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/images", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/provider/images = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	var images []map[string]interface{}
+	json.NewDecoder(w.Result().Body).Decode(&images)
+	if len(images) != 1 || images[0]["name"] != "Ubuntu 22.04" {
+		t.Errorf("unexpected images: %v", images)
+	}
+}
+
+func TestProviderTokenSet_MethodNotAllowed(t *testing.T) {
+	srv := newServerWithMockDO(t, http.NotFoundHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/provider/token/set", nil)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /api/provider/token/set = %d, want 405", w.Code)
+	}
+}
+
 // TestMetrics_ReflectsNodeCount verifies metrics update after node add.
 func TestMetrics_ReflectsNodeCount(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -889,7 +1134,6 @@ func TestMetrics_ReflectsNodeCount(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 
-	// Add a node.
 	srv.registry.AddNode(store.Node{
 		Name:     "metric-node",
 		Role:     store.RoleRelay,

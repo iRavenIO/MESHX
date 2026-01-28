@@ -35,13 +35,20 @@ type AuditPage struct {
 	Entries []audit.Entry
 }
 
+// ProviderPage holds data for the cloud provider configuration page.
+type ProviderPage struct {
+	Title           string
+	TokenConfigured bool
+	TokenHint       string // e.g. "****ab12"
+}
+
 // --- Common shell ---
 
 func writePageStart(w io.Writer, title string) {
 	escaped := html.EscapeString(title)
 	fmt.Fprintf(w, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>%s</title>\n", escaped)
 	io.WriteString(w, pageCSS)
-	fmt.Fprintf(w, "</head>\n<body>\n<div class=\"shell\">\n<nav>\n  <a href=\"/\">Dashboard</a>\n  <a href=\"/nodes\">Nodes</a>\n  <a href=\"/audit\">Audit Log</a>\n  <a href=\"/health\">Health</a>\n</nav>\n<h1>%s</h1>\n", escaped)
+	fmt.Fprintf(w, "</head>\n<body>\n<div class=\"shell\">\n<nav>\n  <a href=\"/\">Dashboard</a>\n  <a href=\"/nodes\">Nodes</a>\n  <a href=\"/audit\">Audit Log</a>\n  <a href=\"/provider\">Provider</a>\n  <a href=\"/health\">Health</a>\n</nav>\n<h1>%s</h1>\n", escaped)
 }
 
 const pageCSS = `<style>
@@ -99,6 +106,7 @@ func RenderIndex(w io.Writer, page IndexPage) {
 <h2>Quick Links</h2>
 <ul style="margin:0; padding-left:20px; line-height:2;">
   <li><a href="/nodes" style="color:#7dd3fc;">Node Registry</a> — Define and track nodes</li>
+  <li><a href="/provider" style="color:#7dd3fc;">Cloud Provider</a> — DigitalOcean infrastructure</li>
   <li><a href="/audit" style="color:#7dd3fc;">Audit Log</a> — Operation history</li>
   <li><a href="/health" style="color:#7dd3fc;">Health Check</a> — Server status</li>
 </ul>
@@ -210,6 +218,51 @@ func RenderAudit(w io.Writer, page AuditPage) {
 
 	fmt.Fprintf(w, `</div>
 `)
+	writePageEnd(w)
+}
+
+// --- Provider ---
+
+// RenderProvider writes the cloud provider configuration HTML.
+func RenderProvider(w io.Writer, page ProviderPage) {
+	writePageStart(w, page.Title)
+
+	statusText := "Not configured"
+	statusColor := "#f87171"
+	if page.TokenConfigured {
+		statusText = "Configured"
+		statusColor = "#4ade80"
+		if page.TokenHint != "" {
+			statusText += " (" + html.EscapeString(page.TokenHint) + ")"
+		}
+	}
+
+	fmt.Fprintf(w, `<div class="card">
+<h2>Token Status</h2>
+<p style="color:%s; font-weight:600;">%s</p>
+<p style="color:#64748b; font-size:12px;">
+  Token is stored in the OS-native credential store (macOS Keychain / Linux Secret Service).<br>
+  Never persisted to disk in plaintext. Redacted from all error messages.
+</p>
+</div>
+
+<div class="card">
+<h2>Configuration</h2>
+<p style="color:#94a3b8; font-size:13px;">
+  Use the API endpoints below to manage the provider token:<br>
+  <code style="color:#7dd3fc;">POST /api/provider/token/set</code> — set token<br>
+  <code style="color:#7dd3fc;">POST /api/provider/token/clear</code> — clear token<br>
+  <code style="color:#7dd3fc;">GET  /api/provider/status</code> — check status + reachability<br>
+  <code style="color:#7dd3fc;">GET  /api/provider/regions</code> — list regions<br>
+  <code style="color:#7dd3fc;">GET  /api/provider/sizes</code> — list VM sizes<br>
+  <code style="color:#7dd3fc;">GET  /api/provider/images</code> — list OS images
+</p>
+</div>
+`,
+		statusColor,
+		html.EscapeString(statusText),
+	)
+
 	writePageEnd(w)
 }
 

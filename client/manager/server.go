@@ -16,6 +16,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -24,6 +25,8 @@ import (
 	"github.com/iRavenIO/MESHX/client/manager/activation"
 	"github.com/iRavenIO/MESHX/client/manager/audit"
 	"github.com/iRavenIO/MESHX/client/manager/observability"
+	"github.com/iRavenIO/MESHX/client/manager/provider"
+	"github.com/iRavenIO/MESHX/client/manager/provider/do"
 	"github.com/iRavenIO/MESHX/client/manager/store"
 	"github.com/iRavenIO/MESHX/client/manager/ui"
 	"github.com/iRavenIO/MESHX/client/manager/workflows"
@@ -52,14 +55,16 @@ type Config struct {
 
 // Server is the MESHX-Manager HTTP server.
 type Server struct {
-	config     Config
-	logger     *audit.Logger
-	registry   *store.Registry
-	yubikey    *yubikey.Manager
-	wf         *workflows.Engine
-	activation *activation.Orchestrator
-	counters   *observability.Counters
-	mux        *http.ServeMux
+	config        Config
+	logger        *audit.Logger
+	registry      *store.Registry
+	yubikey       *yubikey.Manager
+	wf            *workflows.Engine
+	activation    *activation.Orchestrator
+	counters      *observability.Counters
+	providerStore *do.TokenProvider
+	providerDO    *do.Adapter
+	mux           *http.ServeMux
 }
 
 // NewServer creates a Server from the given config.
@@ -102,6 +107,14 @@ func NewServer(cfg Config, ykMgr ...*yubikey.Manager) (*Server, error) {
 		s.wf = workflows.NewEngine(s.yubikey, s.logger)
 	}
 
+	// Phase 13: provider adapter with native secret store.
+	nativeStore, storeErr := do.NewNativeSecretStore()
+	if storeErr != nil {
+		nativeStore = do.NewInMemoryStore()
+	}
+	s.providerStore = do.NewTokenProvider(nativeStore)
+	s.providerDO = do.NewAdapter(s.providerStore.GetToken, nil)
+
 	s.registerRoutes()
 	return s, nil
 }
@@ -129,6 +142,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/metrics", s.handleMetrics)
 	s.mux.HandleFunc("/api/nodes/add", s.handleNodeAdd)
 	s.mux.HandleFunc("/api/nodes/remove", s.handleNodeRemove)
+
+	// Phase 13 Sprint 2: Provider UX + token management.
+	s.mux.HandleFunc("/provider", s.handleProviderPage)
+	s.mux.HandleFunc("/api/provider/status", s.handleProviderStatus)
+	s.mux.HandleFunc("/api/provider/token/set", s.handleProviderTokenSet)
+	s.mux.HandleFunc("/api/provider/token/clear", s.handleProviderTokenClear)
+	s.mux.HandleFunc("/api/provider/regions", s.handleProviderRegions)
+	s.mux.HandleFunc("/api/provider/sizes", s.handleProviderSizes)
+	s.mux.HandleFunc("/api/provider/images", s.handleProviderImages)
 }
 
 // Run starts the HTTP server. Blocks until ctx is cancelled.
@@ -586,6 +608,178 @@ func (s *Server) handleNodeRemove(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
+}
+
+// --- Provider API handlers (Phase 13 Sprint 2) ---
+
+type providerTokenSetRequest struct {
+	Token string `json:"token"`
+}
+
+type providerStatusResponse struct {
+	TokenConfigured bool   `json:"token_configured"`
+	TokenHint       string `json:"token_hint,omitempty"` // last 4 chars only
+	Reachable       bool   `json:"reachable"`
+}
+
+func (s *Server) handleProviderPage(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/provider" {
+		http.NotFound(w, r)
+		return
+	}
+
+	// Probe token status for the page.
+	tokenConfigured := false
+	tokenHint := ""
+	if _, err := s.providerStore.GetToken(r.Context()); err == nil {
+		tokenConfigured = true
+	}
+	// Retrieve token for hint (last 4 only — never expose full token).
+	if tok, err := s.providerStore.GetToken(r.Context()); err == nil && len(tok) >= 4 {
+		tokenHint = "****" + tok[len(tok)-4:]
+	}
+
+	page := ui.ProviderPage{
+		Title:           "Cloud Provider — DigitalOcean",
+		TokenConfigured: tokenConfigured,
+		TokenHint:       tokenHint,
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	ui.RenderProvider(w, page)
+}
+
+func (s *Server) handleProviderStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	resp := providerStatusResponse{}
+
+	tok, err := s.providerStore.GetToken(r.Context())
+	if err == nil && tok != "" {
+		resp.TokenConfigured = true
+		if len(tok) >= 4 {
+			resp.TokenHint = "****" + tok[len(tok)-4:]
+		}
+		// Quick reachability check.
+		if _, listErr := s.providerDO.ListRegions(r.Context()); listErr == nil {
+			resp.Reachable = true
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleProviderTokenSet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body providerTokenSetRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.providerStore.SetToken(r.Context(), body.Token); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "provider_token_set",
+		Detail:  "DigitalOcean token configured",
+		Outcome: "success",
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":         true,
+		"token_hint": "****" + body.Token[len(body.Token)-4:],
+	})
+}
+
+func (s *Server) handleProviderTokenClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if err := s.providerStore.ClearToken(r.Context()); err != nil {
+		http.Error(w, "clear failed", http.StatusInternalServerError)
+		return
+	}
+
+	s.logger.Write(audit.Entry{
+		Actor:   "operator",
+		Action:  "provider_token_clear",
+		Detail:  "DigitalOcean token removed",
+		Outcome: "success",
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleProviderRegions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	regions, err := s.providerDO.ListRegions(r.Context())
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(regions)
+}
+
+func (s *Server) handleProviderSizes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sizes, err := s.providerDO.ListSizes(r.Context())
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(sizes)
+}
+
+func (s *Server) handleProviderImages(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	images, err := s.providerDO.ListImages(r.Context())
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(images)
+}
+
+func writeProviderError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, provider.ErrTokenMissing):
+		code = http.StatusPreconditionFailed
+	case errors.Is(err, provider.ErrUnauthorized):
+		code = http.StatusUnauthorized
+	case errors.Is(err, provider.ErrRateLimit):
+		code = http.StatusTooManyRequests
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
 // --- Loopback enforcement ---
