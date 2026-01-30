@@ -1,15 +1,10 @@
 name: Build and Push Docker Images
 
+# Only runs when a version tag is pushed (e.g., v1.0.0, v1.2.3)
 on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version tag for the images'
-        required: true
-        default: 'latest'
 
 env:
   REGISTRY: docker.io
@@ -51,9 +46,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.component }}
           tags: |
             type=ref,event=tag
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ github.event.inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
-            type=sha,prefix=
+            type=raw,value=latest
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
@@ -69,24 +62,16 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Create a combined manifest for easy deployment
+  # Log built images
   create-manifest:
     runs-on: ubuntu-latest
     needs: build-and-push
     steps:
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Create and push manifest list
+      - name: Log built images
         run: |
           VERSION="${{ github.ref_name }}"
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          fi
-
           echo "Images built and pushed:"
           echo "  - docker.io/koushamad/meshx-exit:${VERSION}"
+          echo "  - docker.io/koushamad/meshx-exit:latest"
           echo "  - docker.io/koushamad/meshx-relay:${VERSION}"
+          echo "  - docker.io/koushamad/meshx-relay:latest"
