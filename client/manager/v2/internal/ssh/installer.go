@@ -24,7 +24,7 @@ type InstallConfig struct {
 // DefaultInstallConfig returns default installation configuration.
 func DefaultInstallConfig() InstallConfig {
 	return InstallConfig{
-		ImageTag: "v1.0.0",
+		ImageTag: "latest",
 	}
 }
 
