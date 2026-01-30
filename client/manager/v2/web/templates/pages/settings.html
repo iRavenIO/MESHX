@@ -1,0 +1,311 @@
+{{define "pages/settings"}}
+<div class="space-y-6 max-w-4xl">
+    <!-- Header -->
+    <div>
+        <h2 class="text-lg font-semibold">Settings</h2>
+        <p class="text-sm text-slate-500">Configure application settings and API tokens</p>
+    </div>
+
+    <!-- Theme Settings -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+            <h3 class="font-medium">Appearance</h3>
+        </div>
+        <div class="p-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="font-medium">Theme</p>
+                    <p class="text-sm text-slate-500">Choose between light and dark mode</p>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <button
+                        onclick="document.documentElement.classList.remove('dark')"
+                        class="px-3 py-1 text-sm rounded-lg bg-slate-100 dark:bg-transparent dark:border dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    >
+                        Light
+                    </button>
+                    <button
+                        onclick="document.documentElement.classList.add('dark')"
+                        class="px-3 py-1 text-sm rounded-lg bg-transparent dark:bg-slate-700 border border-slate-200 dark:border-transparent hover:bg-slate-100 dark:hover:bg-slate-600"
+                    >
+                        Dark
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Session Settings -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+            <h3 class="font-medium">Security</h3>
+        </div>
+        <div class="p-4 space-y-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="font-medium">Session Timeout</p>
+                    <p class="text-sm text-slate-500">Time before sessions expire</p>
+                </div>
+                <span class="text-sm">{{.Settings.SessionTimeoutMins}} minutes</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="font-medium">Max Login Attempts</p>
+                    <p class="text-sm text-slate-500">Failed attempts before lockout</p>
+                </div>
+                <span class="text-sm">{{.Settings.MaxLoginAttempts}}</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="font-medium">Lockout Duration</p>
+                    <p class="text-sm text-slate-500">Time before retry is allowed</p>
+                </div>
+                <span class="text-sm">{{.Settings.LockoutDurationMins}} minutes</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- SSH & Installation Settings -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700" x-data="sshSettings()">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+            <h3 class="font-medium">SSH & Installation</h3>
+        </div>
+        <div class="p-4 space-y-4">
+            <div>
+                <label class="block text-sm font-medium mb-1">Default SSH Key Path</label>
+                <input type="text" x-model="keyPath" placeholder="~/.ssh/id_ed25519"
+                    class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm">
+                <p class="text-xs text-slate-500 mt-1">Path to SSH private key for connecting to VMs (can be overridden per provider)</p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1">Default SSH User</label>
+                <input type="text" x-model="defaultUser" placeholder="root"
+                    class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1">Git Reference (branch/tag)</label>
+                <input type="text" x-model="gitRef" placeholder="main"
+                    class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                <p class="text-xs text-slate-500 mt-1">Branch or tag to checkout during installation</p>
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1">GitHub Token (for private repos)</label>
+                <input type="password" x-model="gitToken" placeholder="ghp_xxxxxxxxxxxx"
+                    class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm">
+                <p class="text-xs text-slate-500 mt-1">Personal access token with repo scope for cloning private MESHX repo</p>
+            </div>
+            <div class="flex justify-end pt-2">
+                <button @click="save()" :disabled="saving"
+                    class="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg transition-colors">
+                    <span x-text="saving ? 'Saving...' : 'Save SSH Settings'"></span>
+                </button>
+            </div>
+            <div x-show="message" :class="success ? 'text-green-500' : 'text-red-500'" class="text-sm" x-text="message"></div>
+        </div>
+    </div>
+
+    <!-- API Tokens -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <h3 class="font-medium">API Tokens</h3>
+            <button
+                x-data
+                @click="$dispatch('open-modal', 'new-token')"
+                class="text-sm text-primary-500 hover:text-primary-600"
+            >
+                Generate Token
+            </button>
+        </div>
+        <div class="divide-y divide-slate-200 dark:divide-slate-700">
+            {{range .APITokens}}
+            <div class="px-4 py-3 flex items-center justify-between">
+                <div>
+                    <p class="font-medium">{{.Name}}</p>
+                    <p class="text-xs text-slate-500">
+                        Created {{.CreatedAt.Format "2006-01-02"}}
+                        {{if .LastUsedAt}}• Last used {{.LastUsedAt.Format "2006-01-02 15:04"}}{{end}}
+                    </p>
+                </div>
+                <div class="flex items-center space-x-3">
+                    {{if .ExpiresAt}}
+                    <span class="text-xs text-slate-500">Expires {{.ExpiresAt.Format "2006-01-02"}}</span>
+                    {{end}}
+                    <button
+                        onclick="if(confirm('Delete API token {{.Name}}?')) { fetch('/api/tokens/{{.ID}}', {method:'DELETE'}).then(() => location.reload()) }"
+                        class="text-red-500 hover:text-red-600 text-sm"
+                    >
+                        Delete
+                    </button>
+                </div>
+            </div>
+            {{else}}
+            <div class="px-4 py-8 text-center text-slate-500 text-sm">
+                No API tokens created
+            </div>
+            {{end}}
+        </div>
+    </div>
+
+    <!-- Backup & Restore -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+            <h3 class="font-medium">Backup & Restore</h3>
+        </div>
+        <div class="p-4 space-y-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="font-medium">Export Configuration</p>
+                    <p class="text-sm text-slate-500">Download all settings and node data as JSON</p>
+                </div>
+                <a href="/backup" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                    Export
+                </a>
+            </div>
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="font-medium">Import Configuration</p>
+                    <p class="text-sm text-slate-500">Restore from a backup file</p>
+                </div>
+                <label class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors cursor-pointer">
+                    Import
+                    <input type="file" accept=".json" class="hidden" onchange="/* TODO: handle import */">
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- About -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+            <h3 class="font-medium">About</h3>
+        </div>
+        <div class="p-4">
+            <dl class="space-y-2 text-sm">
+                <div class="flex justify-between">
+                    <dt class="text-slate-500">Version</dt>
+                    <dd>v{{version}}</dd>
+                </div>
+                <div class="flex justify-between">
+                    <dt class="text-slate-500">Build</dt>
+                    <dd class="font-mono">{{build}}</dd>
+                </div>
+            </dl>
+        </div>
+    </div>
+</div>
+
+<!-- New Token Modal -->
+<div
+    x-data="{ open: false, token: '' }"
+    @open-modal.window="if ($event.detail === 'new-token') open = true"
+    x-show="open"
+    x-cloak
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+>
+    <div @click="open = false" class="fixed inset-0 bg-black/50"></div>
+    <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-md w-full p-6">
+        <h3 class="text-lg font-medium mb-4">Generate API Token</h3>
+        <template x-if="!token">
+            <form @submit.prevent="/* TODO: generate token */" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium mb-1">Token Name</label>
+                    <input type="text" name="name" required placeholder="e.g., CI/CD Pipeline" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">Permissions</label>
+                    <div class="space-y-2 mt-2">
+                        <label class="flex items-center">
+                            <input type="checkbox" name="permissions" value="read" class="rounded border-slate-300 dark:border-slate-600 mr-2">
+                            <span class="text-sm">Read (view nodes, audit log)</span>
+                        </label>
+                        <label class="flex items-center">
+                            <input type="checkbox" name="permissions" value="write" class="rounded border-slate-300 dark:border-slate-600 mr-2">
+                            <span class="text-sm">Write (create/update nodes)</span>
+                        </label>
+                        <label class="flex items-center">
+                            <input type="checkbox" name="permissions" value="admin" class="rounded border-slate-300 dark:border-slate-600 mr-2">
+                            <span class="text-sm">Admin (all operations)</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="flex justify-end space-x-3 pt-4">
+                    <button type="button" @click="open = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg">Generate</button>
+                </div>
+            </form>
+        </template>
+        <template x-if="token">
+            <div class="space-y-4">
+                <div class="p-4 bg-amber-100 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg">
+                    <p class="text-sm text-amber-700 dark:text-amber-400 mb-2">
+                        This token will only be shown once. Copy it now!
+                    </p>
+                    <code class="block p-2 bg-white dark:bg-slate-900 rounded text-sm font-mono break-all" x-text="token"></code>
+                </div>
+                <button @click="open = false; token = ''" class="w-full px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg">Done</button>
+            </div>
+        </template>
+    </div>
+</div>
+
+<script>
+function sshSettings() {
+    return {
+        keyPath: '',
+        defaultUser: 'root',
+        gitRef: 'main',
+        gitToken: '',
+        saving: false,
+        message: '',
+        success: false,
+
+        init() {
+            fetch('/api/settings/ssh')
+                .then(r => r.json())
+                .then(data => {
+                    if (data.settings) {
+                        this.keyPath = data.settings.key_path || '';
+                        this.defaultUser = data.settings.default_user || 'root';
+                        this.gitRef = data.settings.git_ref || 'main';
+                        this.gitToken = data.settings.git_token || '';
+                    }
+                })
+                .catch(() => {});
+        },
+
+        async save() {
+            this.saving = true;
+            this.message = '';
+
+            try {
+                const resp = await fetch('/api/settings/ssh', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        key_path: this.keyPath,
+                        default_user: this.defaultUser,
+                        git_ref: this.gitRef,
+                        git_token: this.gitToken
+                    })
+                });
+
+                const data = await resp.json();
+                if (data.success) {
+                    this.message = 'Settings saved successfully';
+                    this.success = true;
+                } else {
+                    this.message = data.error || 'Failed to save settings';
+                    this.success = false;
+                }
+            } catch (err) {
+                this.message = 'Error: ' + err.message;
+                this.success = false;
+            }
+
+            this.saving = false;
+            setTimeout(() => { this.message = ''; }, 3000);
+        }
+    };
+}
+</script>
+{{end}}

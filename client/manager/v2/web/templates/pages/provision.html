@@ -1,0 +1,486 @@
+{{define "pages/provision"}}
+<div class="space-y-6" x-data="provisionWizard()">
+    <!-- Header -->
+    <div>
+        <h2 class="text-lg font-semibold">Provision New Server</h2>
+        <p class="text-sm text-slate-500">Deploy a new node to your cloud provider</p>
+    </div>
+
+    <!-- Progress Steps -->
+    <div class="flex items-center justify-center space-x-4 mb-8">
+        <template x-for="(stepName, index) in ['Provider', 'Configuration', 'Node Settings', 'Review']" :key="index">
+            <div class="flex items-center">
+                <div
+                    :class="step > index + 1 ? 'bg-green-500' : step === index + 1 ? 'bg-primary-500' : 'bg-slate-300 dark:bg-slate-600'"
+                    class="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-medium"
+                >
+                    <template x-if="step > index + 1">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                        </svg>
+                    </template>
+                    <template x-if="step <= index + 1">
+                        <span x-text="index + 1"></span>
+                    </template>
+                </div>
+                <span class="ml-2 text-sm" :class="step >= index + 1 ? 'text-slate-900 dark:text-white' : 'text-slate-400'" x-text="stepName"></span>
+                <template x-if="index < 3">
+                    <div class="w-12 h-0.5 mx-4" :class="step > index + 1 ? 'bg-green-500' : 'bg-slate-300 dark:bg-slate-600'"></div>
+                </template>
+            </div>
+        </template>
+    </div>
+
+    <!-- Wizard Content -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-6">
+        <!-- Step 1: Select Provider -->
+        <div x-show="step === 1" class="space-y-6">
+            <h3 class="text-lg font-medium">Select Cloud Provider</h3>
+
+            <!-- Error message -->
+            <div x-show="error" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                <p class="text-sm text-red-700 dark:text-red-400" x-text="error"></p>
+            </div>
+
+            <!-- Loading indicator when fetching data -->
+            <div x-show="loading" class="flex items-center justify-center py-4">
+                <svg class="animate-spin h-6 w-6 text-primary-500" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span class="ml-2 text-slate-500">Loading provider data...</span>
+            </div>
+
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {{range .Providers}}
+                <button
+                    @click="selectProvider('{{.Provider}}', '{{.ID}}')"
+                    :class="selectedAccountId === '{{.ID}}' ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-slate-200 dark:border-slate-700'"
+                    :disabled="loading"
+                    class="p-4 border-2 rounded-lg hover:border-primary-400 transition-colors text-left disabled:opacity-50"
+                >
+                    <div class="w-10 h-10 rounded-lg flex items-center justify-center text-white font-bold mb-2
+                        {{if eq .Provider "digitalocean"}}bg-blue-500{{else if eq .Provider "aws"}}bg-orange-500{{else if eq .Provider "gcp"}}bg-blue-600{{else if eq .Provider "hetzner"}}bg-red-600{{else}}bg-slate-500{{end}}">
+                        {{if eq .Provider "digitalocean"}}DO{{else if eq .Provider "aws"}}AWS{{else if eq .Provider "gcp"}}GCP{{else if eq .Provider "hetzner"}}HZ{{else}}?{{end}}
+                    </div>
+                    <p class="font-medium capitalize">{{.Provider}}</p>
+                    <p class="text-xs text-slate-500">{{.Name}}</p>
+                </button>
+                {{else}}
+                <div class="col-span-full text-center py-8">
+                    <p class="text-slate-500 mb-4">No cloud providers configured</p>
+                    <a href="/providers" class="text-primary-500 hover:text-primary-600">Add a provider first</a>
+                </div>
+                {{end}}
+            </div>
+        </div>
+
+        <!-- Step 2: Server Configuration -->
+        <div x-show="step === 2" class="space-y-6">
+            <h3 class="text-lg font-medium">Server Configuration</h3>
+
+            <!-- Loading indicator -->
+            <div x-show="loading" class="flex items-center justify-center py-8">
+                <svg class="animate-spin h-8 w-8 text-primary-500" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span class="ml-2 text-slate-500">Loading provider data...</span>
+            </div>
+
+            <div x-show="!loading" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- Region -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Region</label>
+                    <select x-model="config.region" @change="onRegionChange()" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                        <option value="">Select a region...</option>
+                        <template x-for="region in regions" :key="region.slug">
+                            <option :value="region.slug" x-text="region.name + (region.country ? ' (' + region.country + ')' : '')"></option>
+                        </template>
+                    </select>
+                    <p class="text-xs text-slate-500 mt-1" x-show="regions.length === 0">No regions available</p>
+                </div>
+
+                <!-- Size -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Size</label>
+                    <select x-model="config.size" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                        <option value="">Select a size...</option>
+                        <template x-for="size in sizes" :key="size.slug">
+                            <option :value="size.slug" x-text="size.name + (size.price_monthly ? ' - $' + size.price_monthly.toFixed(2) + '/mo' : '')"></option>
+                        </template>
+                    </select>
+                    <p class="text-xs text-slate-500 mt-1" x-show="sizes.length === 0">Select a region first</p>
+                </div>
+
+                <!-- Image -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Operating System</label>
+                    <select x-model="config.image" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                        <option value="">Select an image...</option>
+                        <template x-for="image in images" :key="image.slug">
+                            <option :value="image.slug" x-text="image.name + (image.distribution ? ' (' + image.distribution + ')' : '')"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <!-- SSH Key -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">SSH Key</label>
+                    <select x-model="config.ssh_key" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                        <option value="">No SSH key (use password)</option>
+                        <template x-for="key in sshKeys" :key="key.id">
+                            <option :value="key.id" x-text="key.name + ' (' + key.fingerprint.substring(0, 16) + '...)'"></option>
+                        </template>
+                    </select>
+                    <p class="text-xs text-slate-500 mt-1" x-show="sshKeys.length === 0">No SSH keys found in your cloud account</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 3: Node Settings -->
+        <div x-show="step === 3" class="space-y-6">
+            <h3 class="text-lg font-medium">Node Settings</h3>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- Node Name -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Node Name</label>
+                    <input type="text" x-model="config.node_name" placeholder="e.g., exit-nyc-01" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                    <p class="text-xs text-slate-500 mt-1">Unique identifier for this node</p>
+                </div>
+
+                <!-- Role -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Role</label>
+                    <select x-model="config.role" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                        <option value="exit">Exit Node</option>
+                        <option value="relay">Relay Node</option>
+                        <option value="admin">Admin Node</option>
+                    </select>
+                </div>
+
+                <!-- Group -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Group (Optional)</label>
+                    <select x-model="config.group_id" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                        <option value="">No group</option>
+                        {{range .Groups}}
+                        <option value="{{.ID}}">{{.Name}}</option>
+                        {{end}}
+                    </select>
+                </div>
+            </div>
+
+            <!-- Cloud-init -->
+            <div>
+                <label class="block text-sm font-medium mb-2">Cloud-init Script (Optional)</label>
+                <textarea x-model="config.cloud_init" rows="6" placeholder="#cloud-config&#10;&#10;packages:&#10;  - wireguard" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm"></textarea>
+            </div>
+        </div>
+
+        <!-- Step 4: Review -->
+        <div x-show="step === 4" class="space-y-6">
+            <h3 class="text-lg font-medium">Review & Deploy</h3>
+
+            <!-- Error message -->
+            <div x-show="error" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                <p class="text-sm text-red-700 dark:text-red-400" x-text="error"></p>
+            </div>
+
+            <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 space-y-3">
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Provider</span>
+                    <span class="font-medium capitalize" x-text="selectedProvider"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Region</span>
+                    <span class="font-medium" x-text="getRegionName(config.region)"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Size</span>
+                    <span class="font-medium" x-text="getSizeName(config.size)"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Image</span>
+                    <span class="font-medium" x-text="getImageName(config.image)"></span>
+                </div>
+                <hr class="border-slate-200 dark:border-slate-700">
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Node Name</span>
+                    <span class="font-medium" x-text="config.node_name"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Role</span>
+                    <span class="font-medium capitalize" x-text="config.role"></span>
+                </div>
+                <template x-if="config.ssh_key">
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">SSH Key</span>
+                        <span class="font-medium" x-text="sshKeys.find(k => k.id === config.ssh_key)?.name || config.ssh_key"></span>
+                    </div>
+                </template>
+            </div>
+
+            <div class="p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                <p class="text-sm text-amber-700 dark:text-amber-400">
+                    <strong>Note:</strong> This will create a new server and register it as a node. You will be billed by your cloud provider.
+                </p>
+            </div>
+        </div>
+
+        <!-- Navigation -->
+        <div class="flex justify-between mt-8 pt-6 border-t border-slate-200 dark:border-slate-700">
+            <button
+                x-show="step > 1"
+                @click="step--"
+                class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            >
+                Back
+            </button>
+            <div x-show="step === 1"></div>
+
+            <button
+                x-show="step < 4"
+                @click="nextStep()"
+                :disabled="!canProceed()"
+                :class="canProceed() ? 'bg-primary-600 hover:bg-primary-700' : 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed'"
+                class="px-4 py-2 text-white text-sm font-medium rounded-lg transition-colors"
+            >
+                Continue
+            </button>
+
+            <button
+                x-show="step === 4"
+                @click="deploy()"
+                :disabled="deploying"
+                class="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-green-600/50 text-white text-sm font-medium rounded-lg transition-colors flex items-center"
+            >
+                <svg x-show="deploying" class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span x-text="deploying ? 'Deploying...' : 'Deploy Server'"></span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Templates -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <h3 class="font-medium">Saved Templates</h3>
+            <button class="text-sm text-primary-500 hover:text-primary-600">Save Current</button>
+        </div>
+        <div class="p-4">
+            {{if .Templates}}
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {{range .Templates}}
+                <button class="p-3 text-left border border-slate-200 dark:border-slate-700 rounded-lg hover:border-primary-500 transition-colors">
+                    <p class="font-medium">{{.Name}}</p>
+                    <p class="text-xs text-slate-500">{{.Provider}} • {{.Region}} • {{.Size}}</p>
+                </button>
+                {{end}}
+            </div>
+            {{else}}
+            <p class="text-sm text-slate-500 text-center py-4">No saved templates. Configure a server and save it as a template for quick reuse.</p>
+            {{end}}
+        </div>
+    </div>
+</div>
+
+<script>
+function provisionWizard() {
+    return {
+        step: 1,
+        selectedProvider: '',
+        selectedAccountId: '',
+        deploying: false,
+        loading: false,
+        error: '',
+        config: {
+            region: '',
+            size: '',
+            image: '',
+            ssh_key: '',
+            node_name: '',
+            role: 'exit',
+            group_id: '',
+            cloud_init: ''
+        },
+        // Data loaded from API
+        regions: [],
+        sizes: [],
+        images: [],
+        sshKeys: [],
+
+        async selectProvider(provider, accountId) {
+            this.selectedProvider = provider;
+            this.selectedAccountId = accountId;
+            this.error = '';
+
+            // Reset config when provider changes
+            this.config.region = '';
+            this.config.size = '';
+            this.config.image = '';
+            this.config.ssh_key = '';
+
+            // Load provider data
+            this.loading = true;
+            try {
+                await Promise.all([
+                    this.loadRegions(),
+                    this.loadImages(),
+                    this.loadSSHKeys()
+                ]);
+            } catch (err) {
+                this.error = 'Failed to load provider data: ' + err.message;
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        async loadRegions() {
+            const resp = await fetch(`/api/providers/${this.selectedAccountId}/regions`);
+            if (!resp.ok) throw new Error('Failed to load regions');
+            this.regions = await resp.json();
+        },
+
+        async loadSizes() {
+            const region = this.config.region || '';
+            const resp = await fetch(`/api/providers/${this.selectedAccountId}/sizes?region=${region}`);
+            if (!resp.ok) throw new Error('Failed to load sizes');
+            this.sizes = await resp.json();
+        },
+
+        async loadImages() {
+            const resp = await fetch(`/api/providers/${this.selectedAccountId}/images`);
+            if (!resp.ok) throw new Error('Failed to load images');
+            this.images = await resp.json();
+        },
+
+        async loadSSHKeys() {
+            const resp = await fetch(`/api/providers/${this.selectedAccountId}/ssh-keys`);
+            if (!resp.ok) throw new Error('Failed to load SSH keys');
+            this.sshKeys = await resp.json();
+        },
+
+        async onRegionChange() {
+            // Reload sizes when region changes (some providers have region-specific pricing)
+            this.loading = true;
+            try {
+                await this.loadSizes();
+            } catch (err) {
+                console.error('Failed to load sizes:', err);
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        canProceed() {
+            if (this.loading) return false;
+            if (this.step === 1) return this.selectedProvider !== '';
+            if (this.step === 2) return this.config.region && this.config.size && this.config.image;
+            if (this.step === 3) return this.config.node_name && this.config.role;
+            return true;
+        },
+
+        async nextStep() {
+            if (!this.canProceed()) return;
+
+            // Load sizes when moving to step 2 (need region for some providers)
+            if (this.step === 1) {
+                this.loading = true;
+                try {
+                    await this.loadSizes();
+                } catch (err) {
+                    console.error('Failed to load sizes:', err);
+                }
+                this.loading = false;
+            }
+
+            if (this.step < 4) {
+                this.step++;
+            }
+        },
+
+        getRegionName(slug) {
+            const region = this.regions.find(r => r.slug === slug);
+            return region ? region.name : slug;
+        },
+
+        getSizeName(slug) {
+            const size = this.sizes.find(s => s.slug === slug);
+            return size ? size.name : slug;
+        },
+
+        getImageName(slug) {
+            const image = this.images.find(i => i.slug === slug);
+            return image ? image.name : slug;
+        },
+
+        async deploy() {
+            this.deploying = true;
+            this.error = '';
+
+            try {
+                const spec = {
+                    name: this.config.node_name,
+                    region: this.config.region,
+                    size: this.config.size,
+                    image: this.config.image,
+                    ssh_key_ids: this.config.ssh_key ? [this.config.ssh_key] : [],
+                    user_data: this.config.cloud_init,
+                    tags: ['meshx', this.config.role]
+                };
+
+                const resp = await fetch(`/api/providers/${this.selectedAccountId}/servers`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(spec)
+                });
+
+                if (!resp.ok) {
+                    const errorText = await resp.text();
+                    throw new Error(errorText || 'Failed to create server');
+                }
+
+                const server = await resp.json();
+
+                // Also register as a node in the local database
+                const nodeResp = await fetch('/api/nodes', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        name: this.config.node_name,
+                        role: this.config.role,
+                        platform: 'linux',
+                        region: this.config.region,
+                        provider: this.selectedProvider,
+                        provider_id: server.id,
+                        ip_address: server.ipv4 || '',
+                        group_id: this.config.group_id || null
+                    })
+                });
+
+                if (nodeResp.ok) {
+                    window.location.href = '/nodes';
+                } else {
+                    // Server created but node registration failed
+                    alert('Server created (ID: ' + server.id + ') but node registration failed. You can add it manually.');
+                    window.location.href = '/servers';
+                }
+            } catch (err) {
+                this.error = 'Deployment failed: ' + err.message;
+                alert(this.error);
+            } finally {
+                this.deploying = false;
+            }
+        }
+    };
+}
+</script>
+{{end}}

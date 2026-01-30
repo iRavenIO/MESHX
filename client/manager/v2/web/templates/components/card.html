@@ -1,0 +1,41 @@
+{{define "components/card"}}
+<!-- Card component -->
+<div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+    {{if .Header}}
+    <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+        <h3 class="font-medium">{{.Header}}</h3>
+        {{if .HeaderAction}}
+        <div>{{.HeaderAction}}</div>
+        {{end}}
+    </div>
+    {{end}}
+    <div class="p-4">
+        {{.Content}}
+    </div>
+    {{if .Footer}}
+    <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50">
+        {{.Footer}}
+    </div>
+    {{end}}
+</div>
+{{end}}
+
+{{define "components/stat-card"}}
+<!-- Stat card component -->
+<div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+    <div class="flex items-center justify-between">
+        <div>
+            <p class="text-sm text-slate-500 dark:text-slate-400">{{.Label}}</p>
+            <p class="text-2xl font-bold mt-1">{{.Value}}</p>
+            {{if .Subtitle}}
+            <p class="text-xs text-slate-500 mt-1">{{.Subtitle}}</p>
+            {{end}}
+        </div>
+        {{if .Icon}}
+        <div class="w-12 h-12 rounded-lg bg-{{.Color}}-100 dark:bg-{{.Color}}-900/30 flex items-center justify-center text-{{.Color}}-600 dark:text-{{.Color}}-400">
+            {{.Icon | safe}}
+        </div>
+        {{end}}
+    </div>
+</div>
+{{end}}

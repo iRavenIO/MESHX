@@ -1,0 +1,109 @@
+{{define "components/nav"}}
+<!-- Dashboard -->
+<a href="/" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "dashboard"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Dashboard</span>
+</a>
+
+<!-- Nodes -->
+<a href="/nodes" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if or (eq .ActiveNav "nodes") (eq .ActiveNav "nodes-add")}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Nodes</span>
+</a>
+
+<!-- Groups -->
+<a href="/groups" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "groups"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Groups</span>
+</a>
+
+<!-- Map -->
+<a href="/map" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "map"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">World Map</span>
+</a>
+
+<div class="pt-4 pb-2" x-show="sidebarOpen">
+    <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Providers</p>
+</div>
+
+<!-- Providers -->
+<a href="/providers" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "providers"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Cloud Providers</span>
+</a>
+
+<!-- Servers -->
+<a href="/servers" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "servers"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Servers</span>
+</a>
+
+<!-- Provision -->
+<a href="/provision" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "provision"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Provision</span>
+</a>
+
+<div class="pt-4 pb-2" x-show="sidebarOpen">
+    <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">System</p>
+</div>
+
+<!-- Audit Log -->
+<a href="/audit" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "audit"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Audit Log</span>
+</a>
+
+<!-- Health -->
+<a href="/health" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "health"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Health</span>
+</a>
+
+<!-- Settings -->
+<a href="/settings" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "settings"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Settings</span>
+</a>
+
+<!-- Cleanup -->
+<a href="/settings/cleanup" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "cleanup"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Cleanup</span>
+</a>
+{{end}}

@@ -1,0 +1,256 @@
+{{define "pages/servers"}}
+<div class="space-y-6" x-data="serversPage()">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Cloud Servers</h2>
+            <p class="text-sm text-slate-500">Manage servers across all cloud providers</p>
+        </div>
+        <div class="flex items-center space-x-3">
+            <button @click="refresh()" :disabled="loading" class="inline-flex items-center px-3 py-2 text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
+                <svg :class="loading ? 'animate-spin' : ''" class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                Refresh
+            </button>
+            <a href="/provision" class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg transition-colors">
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+                </svg>
+                Provision New
+            </a>
+        </div>
+    </div>
+
+    <!-- Provider Filter -->
+    <div class="flex items-center space-x-4">
+        <label class="text-sm text-slate-500">Filter by provider:</label>
+        <select x-model="filterProvider" @change="loadServers()" class="px-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+            <option value="">All Providers</option>
+            <template x-for="acc in providerAccounts" :key="acc.id">
+                <option :value="acc.id" x-text="acc.name + ' (' + acc.provider + ')'"></option>
+            </template>
+        </select>
+    </div>
+
+    <!-- Loading State -->
+    <div x-show="loading" class="flex items-center justify-center py-12">
+        <svg class="animate-spin h-8 w-8 text-primary-500" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+        <span class="ml-2 text-slate-500">Loading servers...</span>
+    </div>
+
+    <!-- Error State -->
+    <div x-show="error" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+        <p class="text-sm text-red-700 dark:text-red-400" x-text="error"></p>
+    </div>
+
+    <!-- Servers Table -->
+    <div x-show="!loading && servers.length > 0" class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
+            <thead class="bg-slate-50 dark:bg-slate-900">
+                <tr>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Name</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Provider</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Region</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Size</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">IP Address</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Status</th>
+                    <th class="px-4 py-3 text-right text-xs font-medium text-slate-500 uppercase tracking-wider">Actions</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                <template x-for="server in servers" :key="server.id">
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                        <td class="px-4 py-3">
+                            <div class="font-medium" x-text="server.name"></div>
+                            <div class="text-xs text-slate-500" x-text="server.id"></div>
+                        </td>
+                        <td class="px-4 py-3">
+                            <span class="inline-flex items-center px-2 py-1 rounded text-xs font-medium"
+                                :class="{
+                                    'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400': server.provider === 'digitalocean',
+                                    'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400': server.provider === 'aws',
+                                    'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400': server.provider === 'gcp',
+                                    'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': server.provider === 'hetzner'
+                                }"
+                                x-text="server.provider">
+                            </span>
+                        </td>
+                        <td class="px-4 py-3 text-sm" x-text="server.region"></td>
+                        <td class="px-4 py-3 text-sm" x-text="server.size"></td>
+                        <td class="px-4 py-3">
+                            <span class="font-mono text-sm" x-text="server.ipv4 || server.private_ip || '-'"></span>
+                        </td>
+                        <td class="px-4 py-3">
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium"
+                                :class="{
+                                    'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': server.status === 'active' || server.status === 'running',
+                                    'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': server.status === 'off' || server.status === 'stopped',
+                                    'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400': server.status === 'new' || server.status === 'pending'
+                                }"
+                                x-text="server.status">
+                            </span>
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            <div class="flex items-center justify-end space-x-2">
+                                <button @click="powerAction(server, 'on')" class="p-1 text-green-500 hover:text-green-600" title="Power On">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.636 18.364a9 9 0 010-12.728m12.728 0a9 9 0 010 12.728m-9.9-2.829a5 5 0 010-7.07m7.072 0a5 5 0 010 7.07M13 12a1 1 0 11-2 0 1 1 0 012 0z"/>
+                                    </svg>
+                                </button>
+                                <button @click="powerAction(server, 'off')" class="p-1 text-red-500 hover:text-red-600" title="Power Off">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636a9 9 0 11-12.728 0M12 3v8"/>
+                                    </svg>
+                                </button>
+                                <button @click="powerAction(server, 'reboot')" class="p-1 text-yellow-500 hover:text-yellow-600" title="Reboot">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                                    </svg>
+                                </button>
+                                <button @click="deleteServer(server)" class="p-1 text-slate-400 hover:text-red-500" title="Delete">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                    </svg>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Empty State -->
+    <div x-show="!loading && servers.length === 0" class="text-center py-12">
+        <svg class="mx-auto h-12 w-12 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
+        </svg>
+        <h3 class="mt-2 text-sm font-medium text-slate-900 dark:text-white">No servers</h3>
+        <p class="mt-1 text-sm text-slate-500">Get started by provisioning a new server.</p>
+        <div class="mt-6">
+            <a href="/provision" class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg transition-colors">
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+                </svg>
+                Provision Server
+            </a>
+        </div>
+    </div>
+</div>
+
+<script>
+function serversPage() {
+    return {
+        loading: true,
+        error: '',
+        servers: [],
+        providerAccounts: [],
+        filterProvider: '',
+
+        async init() {
+            await this.loadProviderAccounts();
+            await this.loadServers();
+        },
+
+        async loadProviderAccounts() {
+            try {
+                const resp = await fetch('/api/providers');
+                if (resp.ok) {
+                    this.providerAccounts = await resp.json();
+                }
+            } catch (err) {
+                console.error('Failed to load provider accounts:', err);
+            }
+        },
+
+        async loadServers() {
+            this.loading = true;
+            this.error = '';
+            this.servers = [];
+
+            try {
+                const accounts = this.filterProvider
+                    ? [this.providerAccounts.find(a => a.id === this.filterProvider)]
+                    : this.providerAccounts;
+
+                for (const acc of accounts) {
+                    if (!acc) continue;
+                    try {
+                        const resp = await fetch(`/api/providers/${acc.id}/servers`);
+                        if (resp.ok) {
+                            const providerServers = await resp.json();
+                            // Add provider info to each server
+                            for (const s of providerServers) {
+                                s.provider = acc.provider;
+                                s.accountId = acc.id;
+                            }
+                            this.servers = [...this.servers, ...providerServers];
+                        }
+                    } catch (err) {
+                        console.error(`Failed to load servers from ${acc.name}:`, err);
+                    }
+                }
+            } catch (err) {
+                this.error = 'Failed to load servers: ' + err.message;
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        async refresh() {
+            await this.loadServers();
+        },
+
+        async powerAction(server, action) {
+            if (!confirm(`Are you sure you want to power ${action} ${server.name}?`)) {
+                return;
+            }
+
+            try {
+                const resp = await fetch(`/api/providers/${server.accountId}/servers/${server.id}/power`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: action })
+                });
+
+                if (!resp.ok) {
+                    const errorText = await resp.text();
+                    throw new Error(errorText);
+                }
+
+                // Show success and refresh
+                await this.loadServers();
+            } catch (err) {
+                alert('Power action failed: ' + err.message);
+            }
+        },
+
+        async deleteServer(server) {
+            if (!confirm(`Are you sure you want to DELETE ${server.name}? This cannot be undone!`)) {
+                return;
+            }
+
+            try {
+                const resp = await fetch(`/api/providers/${server.accountId}/servers/${server.id}`, {
+                    method: 'DELETE'
+                });
+
+                if (!resp.ok) {
+                    const errorText = await resp.text();
+                    throw new Error(errorText);
+                }
+
+                // Remove from list and refresh
+                this.servers = this.servers.filter(s => s.id !== server.id);
+            } catch (err) {
+                alert('Delete failed: ' + err.message);
+            }
+        }
+    };
+}
+</script>
+{{end}}

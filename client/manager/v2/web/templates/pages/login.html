@@ -1,0 +1,314 @@
+{{define "pages/login"}}
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Login - MESHX Manager</title>
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="/static/images/meshx-icon.svg">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-slate-900 min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-md" x-data="loginPage()">
+        <!-- Logo -->
+        <div class="text-center mb-8">
+            <svg class="w-16 h-16 text-primary-500 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                <path d="M2 17l10 5 10-5"/>
+                <path d="M2 12l10 5 10-5"/>
+            </svg>
+            <h1 class="text-2xl font-bold text-white mt-4">MESHX Manager</h1>
+            <p class="text-slate-400 mt-1">Secure Node Management Panel</p>
+        </div>
+
+        <!-- YubiKey Status Indicator -->
+        <div class="mb-6">
+            <!-- State A: No YubiKey detected -->
+            <div x-show="deviceStatus === 'absent'" class="p-4 bg-yellow-900/30 border border-yellow-800 rounded-lg">
+                <div class="flex items-center">
+                    <svg class="w-6 h-6 text-yellow-500 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                    </svg>
+                    <div>
+                        <p class="text-yellow-400 font-medium">No YubiKey detected</p>
+                        <p class="text-yellow-500/80 text-sm mt-1">Insert your YubiKey and refresh the page.</p>
+                    </div>
+                </div>
+                <button @click="detectDevice()" class="mt-3 w-full py-2 px-4 bg-yellow-600 hover:bg-yellow-700 text-white text-sm font-medium rounded-lg transition-colors">
+                    Refresh Detection
+                </button>
+            </div>
+
+            <!-- State B: YubiKey detected with signing key -->
+            <div x-show="deviceStatus === 'present'" class="p-4 bg-green-900/30 border border-green-800 rounded-lg">
+                <div class="flex items-center">
+                    <svg class="w-6 h-6 text-green-500 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+                    </svg>
+                    <div>
+                        <p class="text-green-400 font-medium">YubiKey detected</p>
+                        <p class="text-green-500/80 text-sm mt-1">Enter PIN and touch to unlock.</p>
+                        <p x-show="keyInfo" class="text-green-600/60 text-xs mt-1" x-text="keyInfo ? keyInfo.algorithm + ' key' : ''"></p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- State C: YubiKey detected but no signing key -->
+            <div x-show="deviceStatus === 'nokey'" class="p-4 bg-red-900/30 border border-red-800 rounded-lg">
+                <div class="flex items-center">
+                    <svg class="w-6 h-6 text-red-500 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <div>
+                        <p class="text-red-400 font-medium">YubiKey detected but no supported signing key present</p>
+                        <p class="text-red-500/80 text-sm mt-1">Please configure a signing key in PIV slot 9C (Digital Signature).</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Loading state -->
+            <div x-show="deviceStatus === 'loading'" class="p-4 bg-slate-800 border border-slate-700 rounded-lg">
+                <div class="flex items-center">
+                    <svg class="animate-spin w-6 h-6 text-primary-500 mr-3" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <p class="text-slate-400">Detecting YubiKey...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Login form (only shown when YubiKey is present) -->
+        <div x-show="deviceStatus === 'present'" class="bg-slate-800 rounded-lg shadow-xl border border-slate-700 p-6">
+            <form @submit.prevent="submitLogin()">
+                <!-- Error message -->
+                <div x-show="error" class="mb-4 p-3 bg-red-900/30 border border-red-800 rounded text-red-400 text-sm" x-text="error"></div>
+
+                <!-- Operator name -->
+                <div class="mb-4">
+                    <label for="operator" class="block text-sm font-medium text-slate-300 mb-2">
+                        Operator Name
+                    </label>
+                    <input
+                        type="text"
+                        id="operator"
+                        x-model="operator"
+                        required
+                        autofocus
+                        placeholder="Enter your name"
+                        class="w-full px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                    >
+                    <p class="mt-1 text-xs text-slate-500">
+                        This name will be logged in audit records
+                    </p>
+                </div>
+
+                <!-- PIN -->
+                <div class="mb-6">
+                    <label for="pin" class="block text-sm font-medium text-slate-300 mb-2">
+                        YubiKey PIN
+                    </label>
+                    <input
+                        type="password"
+                        id="pin"
+                        x-model="pin"
+                        required
+                        placeholder="Enter your PIV PIN"
+                        class="w-full px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                    >
+                    <p class="mt-1 text-xs text-slate-500">
+                        Default PIV PIN is 123456 (change it!)
+                    </p>
+                </div>
+
+                <!-- Submit button -->
+                <button
+                    type="submit"
+                    :disabled="loading || !operator || !pin"
+                    class="w-full py-3 px-4 bg-primary-600 hover:bg-primary-700 disabled:bg-primary-600/50 disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors flex items-center justify-center"
+                >
+                    <!-- Normal state -->
+                    <span x-show="!loading && !waitingForTouch">
+                        <svg class="w-5 h-5 mr-2 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                        </svg>
+                        Unlock with YubiKey
+                    </span>
+
+                    <!-- Waiting for touch -->
+                    <span x-show="waitingForTouch" class="flex items-center">
+                        <svg class="animate-pulse w-5 h-5 mr-2 text-yellow-300" fill="currentColor" viewBox="0 0 24 24">
+                            <path d="M12 11c1.657 0 3-1.343 3-3V4c0-1.657-1.343-3-3-3S9 2.343 9 4v4c0 1.657 1.343 3 3 3z"/>
+                            <path d="M12 13c-2.761 0-5 2.239-5 5v2h10v-2c0-2.761-2.239-5-5-5z"/>
+                        </svg>
+                        Touch your YubiKey...
+                    </span>
+
+                    <!-- Processing -->
+                    <span x-show="loading && !waitingForTouch" class="flex items-center">
+                        <svg class="animate-spin w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        Verifying...
+                    </span>
+                </button>
+            </form>
+        </div>
+
+        <!-- Fallback login (when YubiKey is not available and fallback is enabled) -->
+        {{if not .YubiKeyRequired}}
+        <div x-show="deviceStatus === 'absent' || deviceStatus === 'nokey'" class="bg-slate-800 rounded-lg shadow-xl border border-slate-700 p-6 mt-4">
+            <p class="text-sm text-slate-400 mb-4">Fallback login (YubiKey not required)</p>
+            <form action="/login" method="POST">
+                <div class="mb-4">
+                    <label for="operator-fallback" class="block text-sm font-medium text-slate-300 mb-2">
+                        Operator Name
+                    </label>
+                    <input
+                        type="text"
+                        id="operator-fallback"
+                        name="operator"
+                        required
+                        placeholder="Enter your name"
+                        class="w-full px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                    >
+                </div>
+                <button type="submit" class="w-full py-2 px-4 bg-slate-600 hover:bg-slate-700 text-white font-medium rounded-lg transition-colors">
+                    Sign In (No YubiKey)
+                </button>
+            </form>
+        </div>
+        {{end}}
+
+        <!-- Security notice -->
+        <div class="mt-6 text-center">
+            <div class="flex items-center justify-center text-sm text-slate-500">
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                </svg>
+                Loopback-only access (127.0.0.1)
+            </div>
+            <p class="text-xs text-slate-600 mt-2">
+                v{{version}}
+            </p>
+        </div>
+    </div>
+
+    <script>
+        function loginPage() {
+            return {
+                deviceStatus: 'loading', // 'loading', 'absent', 'present', 'nokey'
+                keyInfo: null,
+                operator: '',
+                pin: '',
+                loading: false,
+                waitingForTouch: false,
+                error: '',
+                challengeToken: '',
+
+                async init() {
+                    await this.detectDevice();
+                },
+
+                async detectDevice() {
+                    this.deviceStatus = 'loading';
+                    this.error = '';
+
+                    try {
+                        const resp = await fetch('/api/auth/yubikey/detect');
+                        const data = await resp.json();
+
+                        if (data.status === 'present') {
+                            this.deviceStatus = 'present';
+                            this.keyInfo = data.key_info;
+                            // Pre-generate challenge
+                            await this.generateChallenge();
+                        } else if (data.status === 'nokey') {
+                            this.deviceStatus = 'nokey';
+                        } else {
+                            this.deviceStatus = 'absent';
+                        }
+                    } catch (err) {
+                        console.error('Detection failed:', err);
+                        this.deviceStatus = 'absent';
+                    }
+                },
+
+                async generateChallenge() {
+                    try {
+                        const resp = await fetch('/api/auth/yubikey/challenge', {
+                            method: 'POST'
+                        });
+                        const data = await resp.json();
+                        this.challengeToken = data.token;
+                    } catch (err) {
+                        console.error('Challenge generation failed:', err);
+                    }
+                },
+
+                async submitLogin() {
+                    if (!this.operator || !this.pin) {
+                        this.error = 'Please enter operator name and PIN';
+                        return;
+                    }
+
+                    this.loading = true;
+                    this.error = '';
+                    this.waitingForTouch = true;
+
+                    try {
+                        const resp = await fetch('/api/auth/yubikey/login', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                operator: this.operator,
+                                pin: this.pin,
+                                challenge_token: this.challengeToken
+                            })
+                        });
+
+                        const data = await resp.json();
+
+                        if (resp.ok && data.success) {
+                            // Redirect to dashboard
+                            window.location.href = '/';
+                        } else {
+                            this.error = data.error || 'Login failed';
+                            this.waitingForTouch = false;
+                            // Regenerate challenge for next attempt
+                            await this.generateChallenge();
+                        }
+                    } catch (err) {
+                        this.error = 'Login failed: ' + err.message;
+                        this.waitingForTouch = false;
+                    } finally {
+                        this.loading = false;
+                    }
+                }
+            };
+        }
+    </script>
+</body>
+</html>
+{{end}}

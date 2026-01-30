@@ -1,0 +1,281 @@
+{{define "pages/providers"}}
+<div class="space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Cloud Providers</h2>
+            <p class="text-sm text-slate-500">Manage cloud provider accounts for provisioning</p>
+        </div>
+        <button
+            x-data
+            @click="$dispatch('open-modal', 'add-provider')"
+            class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg transition-colors"
+        >
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+            </svg>
+            Add Provider
+        </button>
+    </div>
+
+    <!-- Provider Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- DigitalOcean -->
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <div class="flex items-center">
+                    <div class="w-10 h-10 rounded-lg bg-blue-500 flex items-center justify-center text-white font-bold mr-3">DO</div>
+                    <div>
+                        <h3 class="font-medium">DigitalOcean</h3>
+                        <p class="text-xs text-slate-500">{{.DOAccountCount}} account(s) configured</p>
+                    </div>
+                </div>
+                {{if gt .DOAccountCount 0}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                    Connected
+                </span>
+                {{else}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400">
+                    Not configured
+                </span>
+                {{end}}
+            </div>
+            <div class="p-4">
+                {{range .DOAccounts}}
+                <div class="flex items-center justify-between py-2 {{if not (eq . (index $.DOAccounts 0))}}border-t border-slate-100 dark:border-slate-700{{end}}">
+                    <div>
+                        <p class="font-medium">{{.Name}}</p>
+                        <p class="text-xs text-slate-500">
+                            {{if .LastVerifiedAt}}Last verified: {{.LastVerifiedAt.Format "Jan 2, 2006"}}{{else}}Never verified{{end}}
+                        </p>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        {{if .IsDefault}}
+                        <span class="text-xs text-primary-500">Default</span>
+                        {{end}}
+                        <button class="text-slate-400 hover:text-red-500">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                {{else}}
+                <p class="text-sm text-slate-500">No accounts configured</p>
+                {{end}}
+            </div>
+        </div>
+
+        <!-- AWS -->
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <div class="flex items-center">
+                    <div class="w-10 h-10 rounded-lg bg-orange-500 flex items-center justify-center text-white font-bold mr-3">AWS</div>
+                    <div>
+                        <h3 class="font-medium">Amazon Web Services</h3>
+                        <p class="text-xs text-slate-500">{{.AWSAccountCount}} account(s) configured</p>
+                    </div>
+                </div>
+                {{if gt .AWSAccountCount 0}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                    Connected
+                </span>
+                {{else}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400">
+                    Not configured
+                </span>
+                {{end}}
+            </div>
+            <div class="p-4">
+                {{range .AWSAccounts}}
+                <div class="flex items-center justify-between py-2">
+                    <div>
+                        <p class="font-medium">{{.Name}}</p>
+                    </div>
+                </div>
+                {{else}}
+                <p class="text-sm text-slate-500">No accounts configured</p>
+                {{end}}
+            </div>
+        </div>
+
+        <!-- GCP -->
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <div class="flex items-center">
+                    <div class="w-10 h-10 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold mr-3">GCP</div>
+                    <div>
+                        <h3 class="font-medium">Google Cloud Platform</h3>
+                        <p class="text-xs text-slate-500">{{.GCPAccountCount}} account(s) configured</p>
+                    </div>
+                </div>
+                {{if gt .GCPAccountCount 0}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                    Connected
+                </span>
+                {{else}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400">
+                    Not configured
+                </span>
+                {{end}}
+            </div>
+            <div class="p-4">
+                <p class="text-sm text-slate-500">No accounts configured</p>
+            </div>
+        </div>
+
+        <!-- Hetzner -->
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <div class="flex items-center">
+                    <div class="w-10 h-10 rounded-lg bg-red-600 flex items-center justify-center text-white font-bold mr-3">HZ</div>
+                    <div>
+                        <h3 class="font-medium">Hetzner Cloud</h3>
+                        <p class="text-xs text-slate-500">{{.HetznerAccountCount}} account(s) configured</p>
+                    </div>
+                </div>
+                {{if gt .HetznerAccountCount 0}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                    Connected
+                </span>
+                {{else}}
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400">
+                    Not configured
+                </span>
+                {{end}}
+            </div>
+            <div class="p-4">
+                <p class="text-sm text-slate-500">No accounts configured</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Add Provider Modal -->
+<div
+    x-data="{ open: false, provider: '', step: 1 }"
+    @open-modal.window="if ($event.detail === 'add-provider') { open = true; step = 1; provider = ''; }"
+    x-show="open"
+    x-cloak
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+>
+    <div @click="open = false" class="fixed inset-0 bg-black/50"></div>
+    <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-lg w-full p-6">
+        <h3 class="text-lg font-medium mb-4">Add Cloud Provider</h3>
+
+        <!-- Step 1: Select Provider -->
+        <div x-show="step === 1" class="space-y-4">
+            <p class="text-sm text-slate-500">Select a cloud provider to configure:</p>
+            <div class="grid grid-cols-2 gap-3">
+                <button @click="provider = 'digitalocean'; step = 2" class="p-4 border-2 border-slate-200 dark:border-slate-700 rounded-lg hover:border-primary-500 transition-colors text-left">
+                    <div class="w-10 h-10 rounded-lg bg-blue-500 flex items-center justify-center text-white font-bold mb-2">DO</div>
+                    <p class="font-medium">DigitalOcean</p>
+                </button>
+                <button @click="provider = 'aws'; step = 2" class="p-4 border-2 border-slate-200 dark:border-slate-700 rounded-lg hover:border-primary-500 transition-colors text-left">
+                    <div class="w-10 h-10 rounded-lg bg-orange-500 flex items-center justify-center text-white font-bold mb-2">AWS</div>
+                    <p class="font-medium">AWS</p>
+                </button>
+                <button @click="provider = 'gcp'; step = 2" class="p-4 border-2 border-slate-200 dark:border-slate-700 rounded-lg hover:border-primary-500 transition-colors text-left">
+                    <div class="w-10 h-10 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold mb-2">GCP</div>
+                    <p class="font-medium">Google Cloud</p>
+                </button>
+                <button @click="provider = 'hetzner'; step = 2" class="p-4 border-2 border-slate-200 dark:border-slate-700 rounded-lg hover:border-primary-500 transition-colors text-left">
+                    <div class="w-10 h-10 rounded-lg bg-red-600 flex items-center justify-center text-white font-bold mb-2">HZ</div>
+                    <p class="font-medium">Hetzner</p>
+                </button>
+            </div>
+        </div>
+
+        <!-- Step 2: Enter Credentials -->
+        <div x-show="step === 2">
+            <form action="/providers" method="POST" class="space-y-4">
+                <input type="hidden" name="provider" :value="provider">
+
+                <div>
+                    <label class="block text-sm font-medium mb-1">Account Name</label>
+                    <input type="text" name="name" required placeholder="e.g., Production, Personal" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                </div>
+
+                <!-- DigitalOcean -->
+                <template x-if="provider === 'digitalocean'">
+                    <div>
+                        <label class="block text-sm font-medium mb-1">API Token</label>
+                        <input type="password" name="token" required placeholder="dop_v1_..." class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono">
+                        <p class="text-xs text-slate-500 mt-1">Generate at: cloud.digitalocean.com/account/api/tokens</p>
+                    </div>
+                </template>
+
+                <!-- AWS -->
+                <template x-if="provider === 'aws'">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Access Key ID</label>
+                            <input type="text" name="access_key" required placeholder="AKIA..." class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Secret Access Key</label>
+                            <input type="password" name="secret_key" required class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Default Region</label>
+                            <select name="region" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                                <option value="us-east-1">US East (N. Virginia)</option>
+                                <option value="us-west-2">US West (Oregon)</option>
+                                <option value="eu-west-1">EU (Ireland)</option>
+                                <option value="ap-southeast-1">Asia Pacific (Singapore)</option>
+                            </select>
+                        </div>
+                    </div>
+                </template>
+
+                <!-- GCP -->
+                <template x-if="provider === 'gcp'">
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Service Account JSON</label>
+                        <textarea name="credentials" required rows="6" placeholder='{"type": "service_account", ...}' class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-xs"></textarea>
+                    </div>
+                </template>
+
+                <!-- Hetzner -->
+                <template x-if="provider === 'hetzner'">
+                    <div>
+                        <label class="block text-sm font-medium mb-1">API Token</label>
+                        <input type="password" name="token" required class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono">
+                        <p class="text-xs text-slate-500 mt-1">Generate at: console.hetzner.cloud/projects/*/security/tokens</p>
+                    </div>
+                </template>
+
+                <!-- SSH Key Configuration -->
+                <div class="border-t border-slate-200 dark:border-slate-700 pt-4 mt-4">
+                    <h4 class="text-sm font-medium mb-3">SSH Configuration (for remote installation)</h4>
+                    <div class="space-y-3">
+                        <div>
+                            <label class="block text-sm font-medium mb-1">SSH Private Key Path</label>
+                            <input type="text" name="ssh_key_path" placeholder="~/.ssh/id_ed25519" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm">
+                            <p class="text-xs text-slate-500 mt-1">Path to SSH private key for connecting to VMs</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">SSH User</label>
+                            <input type="text" name="ssh_user" value="root" placeholder="root" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                            <p class="text-xs text-slate-500 mt-1">Default: root (most cloud providers)</p>
+                        </div>
+                    </div>
+                </div>
+
+                <label class="flex items-center mt-4">
+                    <input type="checkbox" name="is_default" value="1" class="rounded border-slate-300 dark:border-slate-600 mr-2">
+                    <span class="text-sm">Set as default account for this provider</span>
+                </label>
+
+                <div class="flex justify-between pt-4">
+                    <button type="button" @click="step = 1" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Back</button>
+                    <div class="space-x-3">
+                        <button type="button" @click="open = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                        <button type="submit" class="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg">Add Account</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{{end}}

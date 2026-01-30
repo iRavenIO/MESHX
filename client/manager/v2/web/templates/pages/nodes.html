@@ -1,0 +1,167 @@
+{{define "pages/nodes"}}
+<div class="space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Node Registry</h2>
+            <p class="text-sm text-slate-500">Manage your mesh network nodes</p>
+        </div>
+        <a href="/nodes/new" class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg transition-colors">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+            </svg>
+            Add Node
+        </a>
+    </div>
+
+    <!-- Filters -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <form method="GET" class="flex flex-wrap gap-4">
+            <div class="flex-1 min-w-[200px]">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Search</label>
+                <input
+                    type="text"
+                    name="search"
+                    value="{{.Search}}"
+                    placeholder="Search by name..."
+                    class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                >
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Role</label>
+                <select name="role" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+                    <option value="">All Roles</option>
+                    <option value="exit" {{if eq .Role "exit"}}selected{{end}}>Exit</option>
+                    <option value="relay" {{if eq .Role "relay"}}selected{{end}}>Relay</option>
+                    <option value="admin" {{if eq .Role "admin"}}selected{{end}}>Admin</option>
+                </select>
+            </div>
+            <div class="w-48">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                <select name="status" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+                    <option value="">All Statuses</option>
+                    <option value="not_enrolled" {{if eq .Status "not_enrolled"}}selected{{end}}>Not Enrolled</option>
+                    <option value="artifact_created" {{if eq .Status "artifact_created"}}selected{{end}}>Artifact Created</option>
+                    <option value="ingested" {{if eq .Status "ingested"}}selected{{end}}>Ingested</option>
+                    <option value="activated" {{if eq .Status "activated"}}selected{{end}}>Activated</option>
+                    <option value="revoked" {{if eq .Status "revoked"}}selected{{end}}>Revoked</option>
+                </select>
+            </div>
+            <div class="flex items-end">
+                <button type="submit" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                    Filter
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Nodes Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full">
+                <thead class="bg-slate-50 dark:bg-slate-900/50">
+                    <tr>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Name</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Role</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Provider</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Region</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">IP Address</th>
+                        <th class="px-4 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                    {{range .Nodes}}
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                        <td class="px-4 py-3">
+                            <a href="/nodes/{{.ID}}" class="font-medium text-primary-600 hover:text-primary-700">{{.Name}}</a>
+                        </td>
+                        <td class="px-4 py-3">
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium role-{{.Role}} text-white">
+                                {{.Role}}
+                            </span>
+                        </td>
+                        <td class="px-4 py-3">
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium status-{{.Status}} text-white">
+                                {{.Status}}
+                            </span>
+                        </td>
+                        <td class="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">
+                            {{if .Provider}}
+                            <span class="capitalize">{{.Provider}}</span>
+                            {{else}}
+                            <span class="text-slate-400">-</span>
+                            {{end}}
+                        </td>
+                        <td class="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">
+                            {{if .Region}}{{.Region}}{{else}}<span class="text-slate-400">-</span>{{end}}
+                        </td>
+                        <td class="px-4 py-3 text-sm font-mono text-slate-600 dark:text-slate-400">
+                            {{if .IPAddress}}{{.IPAddress}}{{else}}<span class="text-slate-400">-</span>{{end}}
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            <div x-data="{ open: false }" class="relative inline-block text-left">
+                                <button @click="open = !open" class="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded">
+                                    <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"/>
+                                    </svg>
+                                </button>
+                                <div
+                                    x-show="open"
+                                    @click.away="open = false"
+                                    x-cloak
+                                    class="absolute right-0 mt-2 w-48 bg-white dark:bg-slate-800 rounded-lg shadow-lg border border-slate-200 dark:border-slate-700 py-1 z-10"
+                                >
+                                    <a href="/nodes/{{.ID}}" class="block px-4 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-700">View Details</a>
+                                    <a href="/nodes/{{.ID}}/edit" class="block px-4 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-700">Edit</a>
+                                    {{if eq .Status "not_enrolled"}}
+                                    <a href="/nodes/{{.ID}}/enroll" class="block px-4 py-2 text-sm text-green-600 hover:bg-slate-100 dark:hover:bg-slate-700">Create Enrollment</a>
+                                    {{end}}
+                                    {{if eq .Status "activated"}}
+                                    <a href="/nodes/{{.ID}}/revoke" class="block px-4 py-2 text-sm text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700">Revoke</a>
+                                    {{end}}
+                                    <hr class="my-1 border-slate-200 dark:border-slate-700">
+                                    <button
+                                        @click="if(confirm('Delete node {{.Name}}?')) { document.getElementById('delete-{{.ID}}').submit() }"
+                                        class="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700"
+                                    >
+                                        Delete
+                                    </button>
+                                    <form id="delete-{{.ID}}" action="/nodes/{{.ID}}/delete" method="POST" class="hidden"></form>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                    {{else}}
+                    <tr>
+                        <td colspan="7" class="px-4 py-8 text-center text-slate-500">
+                            No nodes found. <a href="/nodes/new" class="text-primary-600 hover:underline">Add your first node</a>
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+
+        {{if gt .TotalPages 1}}
+        <!-- Pagination -->
+        <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <p class="text-sm text-slate-500">
+                Showing {{.Offset | add 1}} to {{.Offset | add (len .Nodes)}} of {{.Total}} nodes
+            </p>
+            <div class="flex space-x-1">
+                {{if gt .Page 1}}
+                <a href="?page={{sub .Page 1}}&role={{.Role}}&status={{.Status}}" class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600">Previous</a>
+                {{end}}
+                {{range $i := seq .TotalPages}}
+                <a href="?page={{add $i 1}}&role={{$.Role}}&status={{$.Status}}" class="px-3 py-1 text-sm rounded {{if eq (add $i 1) $.Page}}bg-primary-600 text-white{{else}}bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600{{end}}">{{add $i 1}}</a>
+                {{end}}
+                {{if lt .Page .TotalPages}}
+                <a href="?page={{add .Page 1}}&role={{.Role}}&status={{.Status}}" class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600">Next</a>
+                {{end}}
+            </div>
+        </div>
+        {{end}}
+    </div>
+</div>
+{{end}}

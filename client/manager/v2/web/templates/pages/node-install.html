@@ -1,0 +1,577 @@
+{{define "pages/node-install"}}
+<div class="space-y-6" x-data="installPage()">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <a href="/nodes/{{.Node.ID}}" class="text-primary-500 hover:text-primary-600 text-sm flex items-center mb-2">
+                <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+                </svg>
+                Back to {{.Node.Name}}
+            </a>
+            <h2 class="text-lg font-semibold flex items-center">
+                Install MESHX Software
+                <span class="ml-3 inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-indigo-600 text-white">
+                    Step 2
+                </span>
+            </h2>
+            <p class="text-sm text-slate-500 mt-1">Install MESHX on the provisioned server via SSH</p>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Main Content -->
+        <div class="lg:col-span-2 space-y-6">
+            <!-- Server Info -->
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+                <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+                    <h3 class="font-medium">Server Details</h3>
+                </div>
+                <div class="p-4">
+                    <dl class="grid grid-cols-2 gap-4 text-sm">
+                        <div>
+                            <dt class="text-slate-500">Node Name</dt>
+                            <dd class="mt-1 font-medium">{{.Node.Name}}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-slate-500">IP Address</dt>
+                            <dd class="mt-1 font-mono">{{if .Node.IPAddress}}{{.Node.IPAddress}}{{else}}<span class="text-slate-400">Not assigned</span>{{end}}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-slate-500">Provider</dt>
+                            <dd class="mt-1 capitalize">{{.Node.Provider}}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-slate-500">Provider ID</dt>
+                            <dd class="mt-1 font-mono text-xs">{{.Node.ProviderID}}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-slate-500">Region</dt>
+                            <dd class="mt-1">{{.Node.Region}}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-slate-500">Role</dt>
+                            <dd class="mt-1 capitalize">{{.Node.Role}}</dd>
+                        </div>
+                    </dl>
+                </div>
+            </div>
+
+            <!-- Preflight Status -->
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+                <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                    <h3 class="font-medium">Preflight Checks</h3>
+                    <button @click="runPreflight()"
+                            :disabled="preflightRunning"
+                            class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-lg transition-colors disabled:opacity-50">
+                        <span x-show="!preflightRunning">Run Checks</span>
+                        <span x-show="preflightRunning" class="flex items-center">
+                            <svg class="animate-spin -ml-1 mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            Checking...
+                        </span>
+                    </button>
+                </div>
+                <div class="p-4">
+                    <div class="space-y-3">
+                        <!-- Node Eligible -->
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm">Node eligible for install</span>
+                            <span x-show="preflight.eligible === null" class="text-slate-400">-</span>
+                            <span x-show="preflight.eligible === true" class="text-green-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                            </span>
+                            <span x-show="preflight.eligible === false" class="text-red-500 text-sm" x-text="preflight.ineligibleReason"></span>
+                        </div>
+
+                        <!-- SSH Key -->
+                        <div class="flex items-center justify-between">
+                            <div class="text-sm">
+                                <span>SSH key valid</span>
+                                <span x-show="preflight.sshKeySource" class="text-xs text-slate-400 ml-1" x-text="'(from ' + preflight.sshKeySource + ')'"></span>
+                            </div>
+                            <span x-show="preflight.keyValid === null" class="text-slate-400">-</span>
+                            <span x-show="preflight.keyValid === true" class="text-green-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                            </span>
+                            <span x-show="preflight.keyValid === false" class="text-red-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                </svg>
+                            </span>
+                        </div>
+                        <!-- SSH Key Path (when available) -->
+                        <div x-show="preflight.sshKeyPath" class="text-xs text-slate-500 pl-4 -mt-2">
+                            <span class="font-mono" x-text="preflight.sshKeyPath"></span>
+                        </div>
+
+                        <!-- Host Key -->
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm">Host key verified</span>
+                            <span x-show="preflight.hostKeyKnown === null" class="text-slate-400">-</span>
+                            <span x-show="preflight.hostKeyKnown === true" class="text-green-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                            </span>
+                            <span x-show="preflight.hostKeyKnown === false && !preflight.hostKeyMismatch" class="text-amber-500">Needs confirmation</span>
+                            <span x-show="preflight.hostKeyMismatch === true" class="text-red-500">MISMATCH!</span>
+                        </div>
+
+                        <!-- SSH Connection -->
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm">SSH connection</span>
+                            <span x-show="preflight.connectionOk === null" class="text-slate-400">-</span>
+                            <span x-show="preflight.connectionOk === true" class="text-green-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                            </span>
+                            <span x-show="preflight.connectionOk === false" class="text-red-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                </svg>
+                            </span>
+                        </div>
+
+                        <!-- Sudo -->
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm">Sudo available</span>
+                            <span x-show="preflight.sudoAvail === null" class="text-slate-400">-</span>
+                            <span x-show="preflight.sudoAvail === true" class="text-green-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                            </span>
+                            <span x-show="preflight.sudoAvail === false" class="text-red-500">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                </svg>
+                            </span>
+                        </div>
+
+                        <!-- Disk Space -->
+                        <div class="flex items-center justify-between" x-show="preflight.diskSpaceGB !== null">
+                            <span class="text-sm">Disk space</span>
+                            <span class="text-sm" x-text="preflight.diskSpaceGB + ' GB available'"></span>
+                        </div>
+                    </div>
+
+                    <!-- Error Message -->
+                    <div x-show="preflight.error" class="mt-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                        <p class="text-sm text-red-600 dark:text-red-400" x-text="preflight.error"></p>
+                    </div>
+
+                    <!-- Host Key Confirmation -->
+                    <div x-show="showHostKeyConfirm" class="mt-4 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                        <h4 class="text-sm font-medium text-amber-800 dark:text-amber-200 mb-2">Confirm Host Key</h4>
+                        <p class="text-sm text-amber-700 dark:text-amber-300 mb-3">
+                            This is the first time connecting to this host. Please verify the fingerprint:
+                        </p>
+                        <div class="bg-slate-900 text-slate-100 p-3 rounded-lg font-mono text-xs mb-3">
+                            <div>Type: <span x-text="preflight.hostKeyType"></span></div>
+                            <div>Fingerprint: <span x-text="preflight.hostKeyFingerprint"></span></div>
+                        </div>
+                        <label class="flex items-center mb-3">
+                            <input type="checkbox" x-model="hostKeyConfirmed" class="h-4 w-4 text-primary-600 focus:ring-primary-500 border-slate-300 rounded">
+                            <span class="ml-2 text-sm text-amber-700 dark:text-amber-300">I confirm this host fingerprint is correct</span>
+                        </label>
+                        <button @click="confirmHostKey()"
+                                :disabled="!hostKeyConfirmed"
+                                class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                            Confirm Host Key
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Installation -->
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+                <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+                    <h3 class="font-medium">Run Installation</h3>
+                </div>
+                <div class="p-4 space-y-4">
+                    <!-- Requirements -->
+                    <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4">
+                        <h4 class="text-sm font-medium text-amber-800 dark:text-amber-200 mb-2">Remote Execution Warning</h4>
+                        <p class="text-sm text-amber-700 dark:text-amber-300">
+                            This will run commands on the remote server to install MESHX software.
+                            The service will be installed in <strong>disabled</strong> state with
+                            <code class="bg-amber-100 dark:bg-amber-800 px-1 rounded">waiting_for_activation: true</code>.
+                        </p>
+                    </div>
+
+                    <!-- SSH Key Path -->
+                    <div>
+                        <label class="block text-sm font-medium mb-2">SSH Key Path</label>
+                        <input type="text" x-model="sshKeyPath"
+                               class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm focus:ring-primary-500 focus:border-primary-500"
+                               placeholder="~/.ssh/id_ed25519">
+                    </div>
+
+                    <!-- Git Ref -->
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Git Reference (tag/branch)</label>
+                        <input type="text" x-model="gitRef"
+                               class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm focus:ring-primary-500 focus:border-primary-500"
+                               placeholder="main">
+                    </div>
+
+                    <!-- Operator Name -->
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Operator Name</label>
+                        <input type="text" x-model="operatorName"
+                               class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm focus:ring-primary-500 focus:border-primary-500"
+                               placeholder="Your name">
+                    </div>
+
+                    <!-- Acknowledgment -->
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Acknowledgment</label>
+                        <p class="text-xs text-slate-500 mb-2">Type: <code class="bg-slate-100 dark:bg-slate-700 px-1 rounded">I acknowledge this will run remote commands on a VM</code></p>
+                        <input type="text" x-model="ackPhrase"
+                               class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm focus:ring-primary-500 focus:border-primary-500"
+                               placeholder="Type acknowledgment phrase">
+                    </div>
+
+                    <!-- Install Button -->
+                    <button @click="runInstall()"
+                            :disabled="!canInstall || installing"
+                            class="w-full px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center">
+                        <span x-show="!installing">
+                            <svg class="w-5 h-5 mr-2 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                            </svg>
+                            Install MESHX
+                        </span>
+                        <span x-show="installing" class="flex items-center">
+                            <svg class="animate-spin -ml-1 mr-3 h-5 w-5" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            Installing... <span x-text="currentStep"></span>
+                        </span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Installation Progress -->
+            <div x-show="installSteps.length > 0" class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+                <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
+                    <h3 class="font-medium">Installation Progress</h3>
+                </div>
+                <div class="p-4">
+                    <div class="space-y-2">
+                        <template x-for="step in installSteps" :key="step.Step">
+                            <div class="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-700 last:border-0">
+                                <div class="flex items-center">
+                                    <span x-show="step.Success" class="text-green-500 mr-2">
+                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                        </svg>
+                                    </span>
+                                    <span x-show="!step.Success" class="text-red-500 mr-2">
+                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                        </svg>
+                                    </span>
+                                    <span class="text-sm" x-text="step.Step"></span>
+                                </div>
+                                <span class="text-xs text-slate-500" x-text="(step.Elapsed / 1000000000).toFixed(1) + 's'"></span>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Success Message -->
+                    <div x-show="installSuccess" class="mt-4 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+                        <h4 class="text-sm font-medium text-green-800 dark:text-green-200">Installation Complete!</h4>
+                        <p class="text-sm text-green-700 dark:text-green-300 mt-1">
+                            MESHX has been installed. The node is now in <strong>INSTALLED</strong> status.
+                            The service is disabled and waiting for activation.
+                        </p>
+                        <a href="/nodes/{{.Node.ID}}/enroll" class="mt-3 inline-flex items-center px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-lg transition-colors">
+                            Continue to Enrollment
+                            <svg class="w-4 h-4 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                            </svg>
+                        </a>
+                    </div>
+
+                    <!-- Error Message -->
+                    <div x-show="installError" class="mt-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                        <h4 class="text-sm font-medium text-red-800 dark:text-red-200">Installation Failed</h4>
+                        <p class="text-sm text-red-700 dark:text-red-300 mt-1" x-text="installError"></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar -->
+        <div class="space-y-6">
+            <!-- Progress -->
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+                <h3 class="font-medium mb-4">Progress</h3>
+                <div class="space-y-3">
+                    <div class="flex items-center text-sm">
+                        <div class="w-6 h-6 rounded-full bg-green-600 flex items-center justify-center mr-3">
+                            <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                            </svg>
+                        </div>
+                        <span class="text-slate-500 line-through">Provision Server</span>
+                    </div>
+                    <div class="flex items-center text-sm">
+                        <div class="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center mr-3">
+                            <span class="text-white text-xs font-medium">2</span>
+                        </div>
+                        <span class="font-medium">Install MESHX</span>
+                    </div>
+                    <div class="flex items-center text-sm">
+                        <div class="w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-600 flex items-center justify-center mr-3">
+                            <span class="text-slate-600 dark:text-slate-300 text-xs font-medium">3</span>
+                        </div>
+                        <span class="text-slate-500">Create Enrollment</span>
+                    </div>
+                    <div class="flex items-center text-sm">
+                        <div class="w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-600 flex items-center justify-center mr-3">
+                            <span class="text-slate-600 dark:text-slate-300 text-xs font-medium">4</span>
+                        </div>
+                        <span class="text-slate-500">Activate Node</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- What Gets Installed -->
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+                <h3 class="font-medium mb-3">What Gets Installed</h3>
+                <ul class="text-sm text-slate-600 dark:text-slate-400 space-y-2">
+                    <li class="flex items-start">
+                        <svg class="w-4 h-4 mr-2 mt-0.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                        </svg>
+                        Git, Go, build tools
+                    </li>
+                    <li class="flex items-start">
+                        <svg class="w-4 h-4 mr-2 mt-0.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                        </svg>
+                        MESHX source in /opt/meshx/src
+                    </li>
+                    <li class="flex items-start">
+                        <svg class="w-4 h-4 mr-2 mt-0.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                        </svg>
+                        meshx-node binary in /opt/meshx/bin
+                    </li>
+                    <li class="flex items-start">
+                        <svg class="w-4 h-4 mr-2 mt-0.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                        </svg>
+                        Config in /etc/meshx/config.yaml
+                    </li>
+                    <li class="flex items-start">
+                        <svg class="w-4 h-4 mr-2 mt-0.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                        </svg>
+                        Systemd service (disabled)
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function installPage() {
+    return {
+        nodeId: '{{.Node.ID}}',
+        sshKeyPath: '',
+        gitRef: 'main',
+        operatorName: '',
+        ackPhrase: '',
+        hostKeyConfirmed: false,
+
+        preflightRunning: false,
+        preflight: {
+            eligible: null,
+            ineligibleReason: '',
+            keyValid: null,
+            sshKeyPath: '',
+            sshKeySource: '',
+            hostKeyKnown: null,
+            hostKeyMismatch: null,
+            hostKeyType: '',
+            hostKeyFingerprint: '',
+            connectionOk: null,
+            sudoAvail: null,
+            diskSpaceGB: null,
+            error: ''
+        },
+        showHostKeyConfirm: false,
+
+        installing: false,
+        currentStep: '',
+        installSteps: [],
+        installSuccess: false,
+        installError: '',
+
+        get canInstall() {
+            return this.preflight.eligible &&
+                   this.preflight.keyValid &&
+                   this.preflight.hostKeyKnown &&
+                   !this.preflight.hostKeyMismatch &&
+                   this.preflight.connectionOk &&
+                   this.preflight.sudoAvail &&
+                   this.operatorName.trim() !== '' &&
+                   this.ackPhrase === 'I acknowledge this will run remote commands on a VM';
+        },
+
+        async runPreflight() {
+            this.preflightRunning = true;
+            this.preflight.error = '';
+            this.showHostKeyConfirm = false;
+
+            try {
+                const resp = await fetch('/api/install/preflight', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: this.nodeId,
+                        ssh_key_path: this.sshKeyPath
+                    })
+                });
+
+                const data = await resp.json();
+
+                this.preflight.eligible = data.eligible;
+                this.preflight.ineligibleReason = data.ineligible_reason || '';
+                this.preflight.sshKeyPath = data.ssh_key_path || '';
+                this.preflight.sshKeySource = data.ssh_key_source || '';
+
+                // Update the SSH key path field if we got one from server
+                if (data.ssh_key_path) {
+                    this.sshKeyPath = data.ssh_key_path;
+                }
+
+                if (data.host_key) {
+                    this.preflight.hostKeyKnown = data.host_key.Known;
+                    this.preflight.hostKeyMismatch = data.host_key.Mismatch;
+                    this.preflight.hostKeyType = data.host_key.KeyType;
+                    this.preflight.hostKeyFingerprint = data.host_key.Fingerprint;
+
+                    if (!data.host_key.Known && !data.host_key.Mismatch) {
+                        this.showHostKeyConfirm = true;
+                    }
+                }
+
+                if (data.connection) {
+                    this.preflight.connectionOk = data.connection.Success;
+                    this.preflight.sudoAvail = data.connection.SudoAvail;
+                    this.preflight.diskSpaceGB = data.connection.DiskSpaceGB;
+                }
+
+                this.preflight.keyValid = !data.error || !data.error.includes('SSH key');
+
+                if (data.error && !this.showHostKeyConfirm) {
+                    this.preflight.error = data.error;
+                }
+
+            } catch (err) {
+                this.preflight.error = err.message;
+            } finally {
+                this.preflightRunning = false;
+            }
+        },
+
+        async confirmHostKey() {
+            try {
+                const resp = await fetch('/api/install/confirm-host', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: this.nodeId,
+                        fingerprint: this.preflight.hostKeyFingerprint,
+                        key_type: this.preflight.hostKeyType
+                    })
+                });
+
+                const data = await resp.json();
+                if (data.success) {
+                    this.showHostKeyConfirm = false;
+                    this.preflight.hostKeyKnown = true;
+                    // Re-run preflight to check connection
+                    await this.runPreflight();
+                } else {
+                    this.preflight.error = data.error || 'Failed to confirm host key';
+                }
+            } catch (err) {
+                this.preflight.error = err.message;
+            }
+        },
+
+        async runInstall() {
+            this.installing = true;
+            this.installSteps = [];
+            this.installSuccess = false;
+            this.installError = '';
+            this.currentStep = 'Starting...';
+
+            try {
+                const resp = await fetch('/api/install/run', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: this.nodeId,
+                        operator: this.operatorName,
+                        ack_phrase: this.ackPhrase,
+                        ssh_key_path: this.sshKeyPath,
+                        git_ref: this.gitRef,
+                        use_https: true
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (data.steps) {
+                    this.installSteps = data.steps;
+                    if (data.steps.length > 0) {
+                        this.currentStep = data.steps[data.steps.length - 1].Step;
+                    }
+                }
+
+                if (data.success) {
+                    this.installSuccess = true;
+                } else {
+                    this.installError = data.error || 'Installation failed';
+                }
+
+            } catch (err) {
+                this.installError = err.message;
+            } finally {
+                this.installing = false;
+                this.currentStep = '';
+            }
+        },
+
+        init() {
+            // Load SSH settings
+            fetch('/api/settings/ssh')
+                .then(r => r.json())
+                .then(data => {
+                    if (data.settings) {
+                        this.sshKeyPath = data.settings.key_path || '~/.ssh/id_ed25519';
+                        this.gitRef = data.settings.git_ref || 'main';
+                    }
+                })
+                .catch(() => {});
+        }
+    }
+}
+</script>
+{{end}}

@@ -1,0 +1,121 @@
+/* MESHX Manager v2 - Custom styles */
+
+/* These styles supplement Tailwind CSS */
+
+[x-cloak] {
+    display: none !important;
+}
+
+/* Custom scrollbar for dark mode */
+.dark ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.dark ::-webkit-scrollbar-track {
+    background: #1e293b;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+    background: #475569;
+    border-radius: 4px;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+    background: #64748b;
+}
+
+/* Status badge colors */
+.status-not_enrolled {
+    background-color: #6b7280;
+}
+
+.status-artifact_created {
+    background-color: #f59e0b;
+}
+
+.status-ingested {
+    background-color: #3b82f6;
+}
+
+.status-activated {
+    background-color: #22c55e;
+}
+
+.status-revoked {
+    background-color: #ef4444;
+}
+
+/* Role badge colors */
+.role-exit {
+    background-color: #8b5cf6;
+}
+
+.role-relay {
+    background-color: #06b6d4;
+}
+
+.role-admin {
+    background-color: #f97316;
+}
+
+/* Provider badge colors */
+.provider-digitalocean {
+    background-color: #0080ff;
+}
+
+.provider-aws {
+    background-color: #ff9900;
+}
+
+.provider-gcp {
+    background-color: #4285f4;
+}
+
+.provider-hetzner {
+    background-color: #d50c2d;
+}
+
+/* Animations */
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.animate-spin {
+    animation: spin 1s linear infinite;
+}
+
+/* Toast notifications */
+.toast {
+    position: fixed;
+    bottom: 1rem;
+    right: 1rem;
+    padding: 1rem;
+    border-radius: 0.5rem;
+    background: #1e293b;
+    color: #f8fafc;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    z-index: 9999;
+    transform: translateY(100%);
+    opacity: 0;
+    transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.toast.show {
+    transform: translateY(0);
+    opacity: 1;
+}
+
+.toast.success {
+    border-left: 4px solid #22c55e;
+}
+
+.toast.error {
+    border-left: 4px solid #ef4444;
+}
+
+.toast.warning {
+    border-left: 4px solid #f59e0b;
+}

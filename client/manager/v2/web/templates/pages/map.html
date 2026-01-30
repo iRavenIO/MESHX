@@ -1,0 +1,546 @@
+{{define "pages/map"}}
+<style>
+    .content-area { padding: 0 !important; overflow: hidden !important; }
+
+    #map-container {
+        position: relative;
+        width: 100%;
+        height: calc(100vh - 64px);
+        background: #0a0f1a;
+        overflow: hidden;
+    }
+
+    #world-map-svg {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 100%;
+        max-width: 1400px;
+        height: auto;
+    }
+
+    /* Node marker styles */
+    .node-marker {
+        cursor: pointer;
+        transition: transform 0.2s, filter 0.2s;
+    }
+    .node-marker:hover {
+        transform: scale(1.5);
+        filter: brightness(1.3);
+    }
+
+    /* Role colors */
+    .role-exit { fill: #8b5cf6; }
+    .role-relay { fill: #06b6d4; }
+    .role-client { fill: #22c55e; }
+    .role-admin { fill: #f97316; }
+
+    /* Status indicators */
+    .status-ring {
+        fill: none;
+        stroke-width: 2;
+    }
+    .status-connected { stroke: #22c55e; }
+    .status-activated { stroke: #10b981; }
+    .status-provisioned { stroke: #f59e0b; }
+    .status-not_enrolled { stroke: #6b7280; }
+
+    /* Pulse animation for connected nodes */
+    @keyframes pulse {
+        0%, 100% { opacity: 1; r: 6; }
+        50% { opacity: 0.6; r: 8; }
+    }
+    .pulse { animation: pulse 2s ease-in-out infinite; }
+
+    /* Legend Panel */
+    #legend-panel {
+        position: absolute;
+        bottom: 16px;
+        left: 16px;
+        z-index: 1000;
+        background: rgba(10, 15, 26, 0.95);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 12px;
+        padding: 16px;
+        min-width: 180px;
+    }
+
+    #legend-panel h3 {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        color: #888;
+        margin-bottom: 12px;
+    }
+
+    .legend-section {
+        margin-bottom: 12px;
+    }
+
+    .legend-section:last-child {
+        margin-bottom: 0;
+    }
+
+    .legend-title {
+        font-size: 10px;
+        color: #666;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+    }
+
+    .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 3px 0;
+        font-size: 12px;
+        color: #ccc;
+    }
+
+    .legend-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+    }
+
+    .legend-ring {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 2px solid;
+        background: transparent;
+    }
+
+    /* Stats Panel */
+    #stats-panel {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        z-index: 1000;
+        background: rgba(10, 15, 26, 0.95);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 12px;
+        padding: 20px;
+        width: 220px;
+    }
+
+    #stats-panel h2 {
+        font-size: 16px;
+        font-weight: 600;
+        margin-bottom: 16px;
+        color: #fff;
+    }
+
+    .stat-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 4px 0;
+        font-size: 13px;
+    }
+
+    .stat-label { color: #888; }
+    .stat-value { font-weight: 600; color: #fff; }
+    .stat-value.exit { color: #8b5cf6; }
+    .stat-value.relay { color: #06b6d4; }
+    .stat-value.connected { color: #22c55e; }
+    .stat-value.pending { color: #f59e0b; }
+
+    /* Node Detail Modal */
+    #node-detail-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.7);
+    }
+
+    .modal-content {
+        background: #1e293b;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 12px;
+        padding: 24px;
+        width: 400px;
+        max-width: 90vw;
+    }
+
+    .modal-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 16px;
+    }
+
+    .modal-title {
+        font-size: 18px;
+        font-weight: 600;
+        color: #fff;
+    }
+
+    .modal-close {
+        background: none;
+        border: none;
+        color: #888;
+        font-size: 24px;
+        cursor: pointer;
+        padding: 0;
+        line-height: 1;
+    }
+
+    .modal-close:hover { color: #fff; }
+
+    .detail-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 8px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .detail-label { color: #888; font-size: 13px; }
+    .detail-value { color: #fff; font-size: 13px; font-weight: 500; }
+
+    .modal-actions {
+        margin-top: 16px;
+        display: flex;
+        gap: 8px;
+    }
+
+    .btn-primary {
+        flex: 1;
+        padding: 10px 16px;
+        background: #3b82f6;
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        text-decoration: none;
+        text-align: center;
+    }
+
+    .btn-primary:hover { background: #2563eb; }
+
+    /* Unknown location marker */
+    .unknown-location {
+        position: absolute;
+        bottom: 80px;
+        left: 16px;
+        background: rgba(245, 158, 11, 0.1);
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 11px;
+        color: #f59e0b;
+    }
+</style>
+
+<div id="map-container" x-data="worldMap()" x-init="init()">
+    <!-- SVG World Map -->
+    <svg id="world-map-svg" viewBox="-180 -90 360 180" preserveAspectRatio="xMidYMid meet">
+        <defs>
+            <!-- Grid pattern -->
+            <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse">
+                <path d="M 30 0 L 0 0 0 30" fill="none" stroke="rgba(255,255,255,0.03)" stroke-width="0.5"/>
+            </pattern>
+            <!-- Glow filter -->
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="2" result="coloredBlur"/>
+                <feMerge>
+                    <feMergeNode in="coloredBlur"/>
+                    <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+            </filter>
+        </defs>
+
+        <!-- Background -->
+        <rect x="-180" y="-90" width="360" height="180" fill="#0a0f1a"/>
+        <rect x="-180" y="-90" width="360" height="180" fill="url(#grid)"/>
+
+        <!-- Simplified world landmasses (stylized) -->
+        <g fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.15)" stroke-width="0.3">
+            <!-- North America -->
+            <path d="M-165,15 L-125,15 L-100,30 L-95,50 L-80,55 L-55,45 L-55,25 L-75,15 L-100,20 L-125,-5 L-145,5 L-165,15 Z"/>
+            <!-- South America -->
+            <path d="M-80,-5 L-60,-10 L-45,-5 L-35,-35 L-45,-55 L-65,-55 L-75,-35 L-80,-5 Z"/>
+            <!-- Europe -->
+            <path d="M-10,35 L25,40 L40,55 L10,60 L-10,55 L-15,45 L-10,35 Z"/>
+            <!-- Africa -->
+            <path d="M-15,30 L20,25 L40,5 L35,-35 L10,-35 L-10,-20 L-20,10 L-15,30 Z"/>
+            <!-- Asia -->
+            <path d="M25,40 L60,55 L100,60 L140,50 L150,30 L130,20 L100,25 L70,30 L40,35 L25,40 Z"/>
+            <!-- Australia -->
+            <path d="M110,-20 L145,-20 L150,-40 L130,-45 L110,-35 L110,-20 Z"/>
+        </g>
+
+        <!-- Equator and tropics (subtle) -->
+        <line x1="-180" y1="0" x2="180" y2="0" stroke="rgba(255,255,255,0.05)" stroke-width="0.5" stroke-dasharray="5,5"/>
+        <line x1="-180" y1="23.5" x2="180" y2="23.5" stroke="rgba(255,255,255,0.03)" stroke-width="0.3"/>
+        <line x1="-180" y1="-23.5" x2="180" y2="-23.5" stroke="rgba(255,255,255,0.03)" stroke-width="0.3"/>
+
+        <!-- Node markers will be added here dynamically -->
+        <g id="node-markers"></g>
+    </svg>
+
+    <!-- Legend Panel -->
+    <div id="legend-panel">
+        <h3>Legend</h3>
+        <div class="legend-section">
+            <div class="legend-title">Role</div>
+            <div class="legend-item">
+                <div class="legend-dot" style="background: #8b5cf6;"></div>
+                <span>Exit Node</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-dot" style="background: #06b6d4;"></div>
+                <span>Relay Node</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-dot" style="background: #22c55e;"></div>
+                <span>Client</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-dot" style="background: #f97316;"></div>
+                <span>Admin</span>
+            </div>
+        </div>
+        <div class="legend-section">
+            <div class="legend-title">Status</div>
+            <div class="legend-item">
+                <div class="legend-ring" style="border-color: #22c55e;"></div>
+                <span>Connected</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-ring" style="border-color: #10b981;"></div>
+                <span>Activated</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-ring" style="border-color: #f59e0b;"></div>
+                <span>Provisioned</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-ring" style="border-color: #6b7280;"></div>
+                <span>Not Enrolled</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Stats Panel -->
+    <div id="stats-panel">
+        <h2>Network Overview</h2>
+        <div class="stat-row">
+            <span class="stat-label">Total Nodes</span>
+            <span class="stat-value" x-text="stats.total">0</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">Connected</span>
+            <span class="stat-value connected" x-text="stats.connected">0</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">Activated</span>
+            <span class="stat-value connected" x-text="stats.activated">0</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">Pending</span>
+            <span class="stat-value pending" x-text="stats.pending">0</span>
+        </div>
+        <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);">
+            <div class="stat-row">
+                <span class="stat-label">Exit Nodes</span>
+                <span class="stat-value exit" x-text="stats.exit">0</span>
+            </div>
+            <div class="stat-row">
+                <span class="stat-label">Relay Nodes</span>
+                <span class="stat-value relay" x-text="stats.relay">0</span>
+            </div>
+        </div>
+        <div style="margin-top: 16px;">
+            <a href="/nodes" class="btn-primary" style="display: block;">View All Nodes</a>
+        </div>
+    </div>
+
+    <!-- Unknown Location Warning -->
+    <div class="unknown-location" x-show="stats.unknownLocation > 0">
+        <span x-text="stats.unknownLocation"></span> node(s) with unknown location
+    </div>
+
+    <!-- Node Detail Modal -->
+    <div id="node-detail-modal" x-show="selectedNode" x-cloak @click.self="selectedNode = null">
+        <div class="modal-content" x-show="selectedNode">
+            <div class="modal-header">
+                <span class="modal-title" x-text="selectedNode?.name"></span>
+                <button class="modal-close" @click="selectedNode = null">&times;</button>
+            </div>
+            <div class="detail-row">
+                <span class="detail-label">Role</span>
+                <span class="detail-value" x-text="selectedNode?.role" style="text-transform: capitalize;"></span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-label">Status</span>
+                <span class="detail-value" x-text="selectedNode?.status?.replace('_', ' ')" style="text-transform: capitalize;"></span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-label">Provider</span>
+                <span class="detail-value" x-text="selectedNode?.provider || 'N/A'"></span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-label">Region</span>
+                <span class="detail-value" x-text="selectedNode?.region || 'N/A'"></span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-label">Country</span>
+                <span class="detail-value">
+                    <span x-text="selectedNode?.country_name || 'Unknown'"></span>
+                    <span x-show="selectedNode?.country_iso" x-text="'(' + selectedNode?.country_iso + ')'" style="color: #888;"></span>
+                </span>
+            </div>
+            <div class="detail-row" x-show="selectedNode?.ip_address">
+                <span class="detail-label">IP Address</span>
+                <span class="detail-value" x-text="selectedNode?.ip_address"></span>
+            </div>
+            <div class="detail-row" x-show="selectedNode?.location_unknown">
+                <span class="detail-label">Location</span>
+                <span class="detail-value" style="color: #f59e0b;">Unknown - region not mapped</span>
+            </div>
+            <div class="modal-actions">
+                <a :href="'/nodes/' + selectedNode?.id" class="btn-primary">View Details</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function worldMap() {
+    return {
+        nodes: [],
+        selectedNode: null,
+        stats: {
+            total: 0,
+            connected: 0,
+            activated: 0,
+            pending: 0,
+            exit: 0,
+            relay: 0,
+            unknownLocation: 0
+        },
+
+        async init() {
+            await this.loadNodes();
+        },
+
+        async loadNodes() {
+            try {
+                const resp = await fetch('/api/map/nodes');
+                if (!resp.ok) throw new Error('Failed to load nodes');
+                const data = await resp.json();
+                this.nodes = data.nodes || [];
+                this.updateStats();
+                this.renderMarkers();
+            } catch (err) {
+                console.error('Failed to load map nodes:', err);
+            }
+        },
+
+        updateStats() {
+            this.stats.total = this.nodes.length;
+            this.stats.connected = this.nodes.filter(n => n.status === 'connected').length;
+            this.stats.activated = this.nodes.filter(n => n.status === 'activated').length;
+            this.stats.pending = this.nodes.filter(n =>
+                ['not_enrolled', 'provisioned', 'installed', 'artifact_created', 'distributed', 'ingested', 'staged'].includes(n.status)
+            ).length;
+            this.stats.exit = this.nodes.filter(n => n.role === 'exit').length;
+            this.stats.relay = this.nodes.filter(n => n.role === 'relay').length;
+            this.stats.unknownLocation = this.nodes.filter(n => n.location_unknown).length;
+        },
+
+        renderMarkers() {
+            const container = document.getElementById('node-markers');
+            container.innerHTML = '';
+
+            // Track positions for clustering
+            const positions = {};
+
+            this.nodes.forEach((node, index) => {
+                // Skip nodes with no coordinates
+                if (node.location_unknown || (node.lat === 0 && node.lng === 0)) {
+                    return;
+                }
+
+                // Convert lat/lng to SVG coordinates
+                // SVG viewBox is -180 to 180 (x) and -90 to 90 (y)
+                // Lat is y (inverted), Lng is x
+                let x = node.lng;
+                let y = -node.lat; // Invert for SVG coordinate system
+
+                // Offset overlapping markers
+                const posKey = Math.round(x) + ',' + Math.round(y);
+                positions[posKey] = (positions[posKey] || 0) + 1;
+                const offset = (positions[posKey] - 1) * 3;
+                x += offset;
+                y += offset * 0.5;
+
+                const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                g.setAttribute('class', 'node-marker');
+                g.setAttribute('transform', `translate(${x}, ${y})`);
+                g.style.cursor = 'pointer';
+
+                // Status ring
+                const statusColors = {
+                    'connected': '#22c55e',
+                    'activated': '#10b981',
+                    'provisioned': '#f59e0b',
+                    'installed': '#f59e0b',
+                    'artifact_created': '#f59e0b',
+                    'distributed': '#f59e0b',
+                    'ingested': '#f59e0b',
+                    'staged': '#f59e0b',
+                    'not_enrolled': '#6b7280'
+                };
+                const statusColor = statusColors[node.status] || '#6b7280';
+
+                const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                ring.setAttribute('r', '5');
+                ring.setAttribute('fill', 'none');
+                ring.setAttribute('stroke', statusColor);
+                ring.setAttribute('stroke-width', '1.5');
+                if (node.status === 'connected') {
+                    ring.setAttribute('class', 'pulse');
+                }
+                g.appendChild(ring);
+
+                // Role dot
+                const roleColors = {
+                    'exit': '#8b5cf6',
+                    'relay': '#06b6d4',
+                    'client': '#22c55e',
+                    'admin': '#f97316'
+                };
+                const roleColor = roleColors[node.role] || '#4fc3f7';
+
+                const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                dot.setAttribute('r', '3');
+                dot.setAttribute('fill', roleColor);
+                dot.setAttribute('filter', 'url(#glow)');
+                g.appendChild(dot);
+
+                // Click handler
+                g.addEventListener('click', () => {
+                    this.selectedNode = node;
+                });
+
+                // Tooltip on hover
+                const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+                title.textContent = `${node.name}\n${node.role} - ${node.status}\n${node.country_name || 'Unknown'} (${node.region || 'N/A'})`;
+                g.appendChild(title);
+
+                container.appendChild(g);
+            });
+        }
+    };
+}
+</script>
+{{end}}

@@ -1,0 +1,612 @@
+{{define "pages/enroll-cloud"}}
+<div x-data="enrollCloudWizard()" class="space-y-6">
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <nav class="flex items-center space-x-2 text-sm text-slate-500 dark:text-slate-400 mb-2">
+                <a href="/enroll" class="hover:text-slate-700 dark:hover:text-slate-300">Add Node</a>
+                <span>/</span>
+                <span class="text-slate-900 dark:text-slate-100">Cloud Node</span>
+            </nav>
+            <h2 class="text-2xl font-bold">Provision Cloud Node</h2>
+            <p class="text-slate-500 dark:text-slate-400 mt-1">Deploy a relay or exit node on a cloud provider</p>
+        </div>
+    </div>
+
+    <!-- Progress Steps -->
+    <div class="flex items-center justify-center space-x-4 py-4">
+        <template x-for="(step, index) in ['Provider', 'Configuration', 'Review', 'Artifact']" :key="index">
+            <div class="flex items-center">
+                <div :class="currentStep > index ? 'bg-primary-500 text-white' : (currentStep === index ? 'bg-primary-500 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-500')"
+                     class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium">
+                    <span x-text="index + 1"></span>
+                </div>
+                <span :class="currentStep >= index ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400'"
+                      class="ml-2 text-sm font-medium hidden sm:block" x-text="step"></span>
+                <template x-if="index < 3">
+                    <div class="w-8 sm:w-16 h-0.5 mx-2 sm:mx-4" :class="currentStep > index ? 'bg-primary-500' : 'bg-slate-200 dark:bg-slate-700'"></div>
+                </template>
+            </div>
+        </template>
+    </div>
+
+    <!-- Wizard Card -->
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <!-- Step 1: Provider Selection -->
+        <div x-show="currentStep === 0" class="p-6 space-y-6">
+            <h3 class="text-lg font-semibold">Select Provider Account</h3>
+
+            <!-- Provider Accounts -->
+            <div class="space-y-3">
+                {{range .Providers}}
+                <label @click="selectProvider('{{.ID}}')"
+                       :class="form.providerAccountId === '{{.ID}}' ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-slate-200 dark:border-slate-700'"
+                       class="flex items-center p-4 border-2 rounded-xl cursor-pointer hover:border-primary-400 transition-all">
+                    <input type="radio" name="provider" value="{{.ID}}" x-model="form.providerAccountId" class="sr-only">
+                    <div class="w-10 h-10 rounded-lg flex items-center justify-center mr-4
+                        {{if eq .Provider "digitalocean"}}bg-blue-100 text-blue-600{{end}}
+                        {{if eq .Provider "aws"}}bg-amber-100 text-amber-600{{end}}
+                        {{if eq .Provider "gcp"}}bg-red-100 text-red-600{{end}}
+                        {{if eq .Provider "hetzner"}}bg-red-100 text-red-600{{end}}">
+                        {{if eq .Provider "digitalocean"}}DO{{end}}
+                        {{if eq .Provider "aws"}}AWS{{end}}
+                        {{if eq .Provider "gcp"}}GCP{{end}}
+                        {{if eq .Provider "hetzner"}}HZ{{end}}
+                    </div>
+                    <div class="flex-1">
+                        <div class="font-medium">{{.Name}}</div>
+                        <div class="text-sm text-slate-500">{{.Provider}}{{if .IsDefault}} (default){{end}}</div>
+                    </div>
+                    <div x-show="form.providerAccountId === '{{.ID}}'" class="text-primary-500">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/>
+                        </svg>
+                    </div>
+                </label>
+                {{else}}
+                <div class="text-center py-8 text-slate-500">
+                    <p>No provider accounts configured.</p>
+                    <a href="/providers" class="text-primary-500 hover:underline mt-2 inline-block">Add a provider account</a>
+                </div>
+                {{end}}
+            </div>
+
+            <!-- Role Selection -->
+            <div>
+                <label class="block text-sm font-medium mb-3">Node Role</label>
+                <div class="grid grid-cols-2 gap-4">
+                    <label :class="form.role === 'relay' ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-slate-200 dark:border-slate-700'"
+                           class="relative flex flex-col items-center p-4 border-2 rounded-xl cursor-pointer hover:border-primary-400 transition-all">
+                        <input type="radio" name="role" value="relay" x-model="form.role" class="sr-only">
+                        <div class="w-12 h-12 rounded-full bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center text-purple-600 dark:text-purple-400 mb-2">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+                            </svg>
+                        </div>
+                        <span class="font-medium">Relay</span>
+                        <span class="text-xs text-slate-500 text-center mt-1">Traffic forwarder</span>
+                    </label>
+                    <label :class="form.role === 'exit' ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-slate-200 dark:border-slate-700'"
+                           class="relative flex flex-col items-center p-4 border-2 rounded-xl cursor-pointer hover:border-primary-400 transition-all">
+                        <input type="radio" name="role" value="exit" x-model="form.role" class="sr-only">
+                        <div class="w-12 h-12 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400 mb-2">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
+                            </svg>
+                        </div>
+                        <span class="font-medium">Exit</span>
+                        <span class="text-xs text-slate-500 text-center mt-1">Internet gateway</span>
+                    </label>
+                </div>
+                <p class="text-xs text-slate-500 mt-2">Note: Only relay and exit nodes can be provisioned on cloud providers.</p>
+            </div>
+        </div>
+
+        <!-- Step 2: Configuration -->
+        <div x-show="currentStep === 1" class="p-6 space-y-6">
+            <h3 class="text-lg font-semibold">Server Configuration</h3>
+
+            <!-- Loading State -->
+            <div x-show="loadingResources" class="text-center py-8">
+                <svg class="animate-spin h-8 w-8 text-primary-500 mx-auto" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <p class="text-slate-500 mt-2">Loading provider resources...</p>
+            </div>
+
+            <div x-show="!loadingResources" class="space-y-6">
+                <!-- Region -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Region</label>
+                    <select x-model="form.region" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-primary-500 focus:border-primary-500">
+                        <option value="">Select region...</option>
+                        <template x-for="region in resources.regions" :key="region.slug">
+                            <option :value="region.slug" x-text="region.name + ' (' + region.slug + ')'"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <!-- Size -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Server Size</label>
+                    <select x-model="form.size" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-primary-500 focus:border-primary-500">
+                        <option value="">Select size...</option>
+                        <template x-for="size in resources.sizes" :key="size.slug">
+                            <option :value="size.slug" x-text="size.name + ' - $' + size.price_monthly + '/mo'"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <!-- Image -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Operating System</label>
+                    <select x-model="form.image" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-primary-500 focus:border-primary-500">
+                        <option value="">Select OS...</option>
+                        <template x-for="image in resources.images" :key="image.slug">
+                            <option :value="image.slug" x-text="image.name"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <!-- SSH Keys -->
+                <div x-show="resources.sshKeys && resources.sshKeys.length > 0">
+                    <label class="block text-sm font-medium mb-2">SSH Keys</label>
+                    <div class="space-y-2">
+                        <template x-for="key in resources.sshKeys" :key="key.id">
+                            <label class="flex items-center p-3 bg-slate-50 dark:bg-slate-900 rounded-lg cursor-pointer">
+                                <input type="checkbox" :value="key.id" x-model="form.sshKeyIds"
+                                       class="w-4 h-4 text-primary-600 bg-slate-100 border-slate-300 rounded focus:ring-primary-500">
+                                <span class="ml-3 text-sm" x-text="key.name"></span>
+                                <span class="ml-2 text-xs text-slate-500 font-mono" x-text="key.fingerprint"></span>
+                            </label>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Rationale (optional) -->
+                <div>
+                    <label class="block text-sm font-medium mb-2">Notes <span class="text-slate-400 text-xs">(optional)</span></label>
+                    <textarea x-model="form.rationale" rows="2" placeholder="Optional notes about this deployment"
+                              class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-primary-500 focus:border-primary-500"></textarea>
+                </div>
+            </div>
+        </div>
+
+        <!-- Step 3: Review -->
+        <div x-show="currentStep === 2" class="p-6 space-y-6">
+            <h3 class="text-lg font-semibold">Review & Provision</h3>
+
+            <!-- Provisioning Progress Overlay -->
+            <div x-show="provisioning" class="fixed inset-0 bg-slate-900/80 flex items-center justify-center z-50">
+                <div class="bg-white dark:bg-slate-800 rounded-xl shadow-2xl p-8 max-w-md w-full mx-4 text-center">
+                    <div class="mb-6">
+                        <svg class="animate-spin h-12 w-12 text-primary-500 mx-auto" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                    </div>
+                    <h3 class="text-xl font-bold mb-2">Provisioning Server</h3>
+                    <p class="text-slate-500 dark:text-slate-400 mb-4" x-text="provisionStatus"></p>
+
+                    <!-- Progress Bar -->
+                    <div class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 mb-4">
+                        <div class="bg-primary-500 h-2 rounded-full transition-all duration-500"
+                             :style="'width: ' + provisionProgress + '%'"></div>
+                    </div>
+
+                    <!-- Progress Steps -->
+                    <div class="text-left space-y-2 text-sm">
+                        <div class="flex items-center" :class="provisionProgress >= 20 ? 'text-green-500' : 'text-slate-400'">
+                            <svg x-show="provisionProgress >= 20" class="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+                            </svg>
+                            <svg x-show="provisionProgress < 20" class="animate-spin w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                            </svg>
+                            <span>Creating droplet...</span>
+                        </div>
+                        <div class="flex items-center" :class="provisionProgress >= 50 ? 'text-green-500' : (provisionProgress >= 20 ? 'text-slate-400' : 'text-slate-600')">
+                            <svg x-show="provisionProgress >= 50" class="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+                            </svg>
+                            <svg x-show="provisionProgress >= 20 && provisionProgress < 50" class="animate-spin w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                            </svg>
+                            <span x-show="provisionProgress < 20" class="ml-6">Assigning IP address...</span>
+                            <span x-show="provisionProgress >= 20">Assigning IP address...</span>
+                        </div>
+                        <div class="flex items-center" :class="provisionProgress >= 80 ? 'text-green-500' : (provisionProgress >= 50 ? 'text-slate-400' : 'text-slate-600')">
+                            <svg x-show="provisionProgress >= 80" class="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+                            </svg>
+                            <svg x-show="provisionProgress >= 50 && provisionProgress < 80" class="animate-spin w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                            </svg>
+                            <span x-show="provisionProgress < 50" class="ml-6">Registering node...</span>
+                            <span x-show="provisionProgress >= 50">Registering node...</span>
+                        </div>
+                        <div class="flex items-center" :class="provisionProgress >= 100 ? 'text-green-500' : (provisionProgress >= 80 ? 'text-slate-400' : 'text-slate-600')">
+                            <svg x-show="provisionProgress >= 100" class="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+                            </svg>
+                            <svg x-show="provisionProgress >= 80 && provisionProgress < 100" class="animate-spin w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                            </svg>
+                            <span x-show="provisionProgress < 80" class="ml-6">Finalizing...</span>
+                            <span x-show="provisionProgress >= 80">Finalizing...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Preview -->
+            <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 space-y-3">
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Node Name</span>
+                    <span class="font-mono text-sm" x-text="previewName || 'Loading...'"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Provider</span>
+                    <span x-text="selectedProvider?.name"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Role</span>
+                    <span class="capitalize" x-text="form.role"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Region</span>
+                    <span x-text="form.region"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Size</span>
+                    <span x-text="form.size"></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-500">Image</span>
+                    <span x-text="form.image"></span>
+                </div>
+            </div>
+
+            <!-- Cost Warning -->
+            <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
+                <div class="flex items-start">
+                    <svg class="w-5 h-5 text-blue-500 mt-0.5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <div>
+                        <h4 class="font-medium text-blue-800 dark:text-blue-200">Cost Notice</h4>
+                        <p class="text-sm text-blue-700 dark:text-blue-300 mt-1">
+                            This will create a billable resource on your cloud provider account.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Error Message -->
+            <div x-show="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 text-red-700 dark:text-red-400">
+                <span x-text="error"></span>
+            </div>
+        </div>
+
+        <!-- Step 4: Artifact -->
+        <div x-show="currentStep === 3" class="p-6 space-y-6">
+            <template x-if="!artifactCreated">
+                <div>
+                    <h3 class="text-lg font-semibold mb-4">Create Enrollment Artifact</h3>
+                    <p class="text-slate-500 dark:text-slate-400 mb-6">
+                        Server <span class="font-mono" x-text="provisionResult?.node_name"></span> is ready.
+                        Create an enrollment artifact to complete the setup.
+                    </p>
+
+                    <!-- Server Info -->
+                    <div class="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-4 mb-6">
+                        <div class="flex items-center mb-2">
+                            <svg class="w-5 h-5 text-green-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                            </svg>
+                            <span class="font-medium text-green-800 dark:text-green-200">Server Provisioned</span>
+                        </div>
+                        <p class="text-sm text-green-700 dark:text-green-300">
+                            IPv4: <span class="font-mono" x-text="provisionResult?.ipv4"></span>
+                            <template x-if="provisionResult?.ipv6">
+                                <span> | IPv6: <span class="font-mono" x-text="provisionResult?.ipv6"></span></span>
+                            </template>
+                        </p>
+                    </div>
+
+                    <!-- PIN Input -->
+                    <div>
+                        <label class="block text-sm font-medium mb-2">YubiKey PIN <span class="text-red-500">*</span></label>
+                        <input type="password" x-model="form.pin" maxlength="8" placeholder="Enter your PIN"
+                               class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-primary-500 focus:border-primary-500">
+                    </div>
+
+                    <!-- Error Message -->
+                    <div x-show="error" class="mt-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 text-red-700 dark:text-red-400">
+                        <span x-text="error"></span>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Success State -->
+            <template x-if="artifactCreated">
+                <div class="text-center py-8">
+                    <div class="w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <svg class="w-8 h-8 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                        </svg>
+                    </div>
+                    <h3 class="text-xl font-bold mb-2">Node Ready</h3>
+                    <p class="text-slate-500 dark:text-slate-400 mb-6">
+                        <span class="font-mono" x-text="provisionResult?.node_name"></span> has been provisioned and enrolled.
+                    </p>
+                    <div class="flex justify-center space-x-4">
+                        <a :href="'/api/enrollment/' + provisionResult?.node_id + '/download'"
+                           class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white font-medium rounded-lg">
+                            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                            </svg>
+                            Download Artifact
+                        </a>
+                        <a href="/nodes" class="inline-flex items-center px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-medium rounded-lg">
+                            View Nodes
+                        </a>
+                    </div>
+                    <p class="text-sm text-slate-500 mt-6">
+                        Copy the artifact to the server and run <code class="bg-slate-200 dark:bg-slate-700 px-1 rounded">meshx-activate ingest</code> then <code class="bg-slate-200 dark:bg-slate-700 px-1 rounded">meshx-activate activate</code>.
+                    </p>
+                </div>
+            </template>
+        </div>
+
+        <!-- Footer -->
+        <div x-show="currentStep < 3 || !artifactCreated" class="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex justify-between">
+            <button @click="prevStep()" x-show="currentStep > 0 && currentStep < 3"
+                    class="px-4 py-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100">
+                Back
+            </button>
+            <div x-show="currentStep === 0 || currentStep === 3"></div>
+            <button @click="nextStep()" x-show="currentStep < 2"
+                    :disabled="!canProceed() || loadingResources"
+                    :class="canProceed() && !loadingResources ? 'bg-primary-600 hover:bg-primary-700' : 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed'"
+                    class="px-6 py-2 text-white font-medium rounded-lg">
+                Continue
+            </button>
+            <button @click="provision()" x-show="currentStep === 2"
+                    :disabled="loading"
+                    :class="!loading ? 'bg-primary-600 hover:bg-primary-700' : 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed'"
+                    class="px-6 py-2 text-white font-medium rounded-lg flex items-center">
+                <svg x-show="loading" class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span x-text="loading ? 'Provisioning...' : 'Provision Server'"></span>
+            </button>
+            <button @click="createArtifact()" x-show="currentStep === 3 && !artifactCreated"
+                    :disabled="loading || !form.pin"
+                    :class="!loading && form.pin ? 'bg-primary-600 hover:bg-primary-700' : 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed'"
+                    class="px-6 py-2 text-white font-medium rounded-lg flex items-center">
+                <svg x-show="loading" class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span x-text="loading ? 'Touch YubiKey...' : 'Create Artifact'"></span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+function enrollCloudWizard() {
+    return {
+        currentStep: 0,
+        loading: false,
+        loadingResources: false,
+        provisioning: false,
+        provisionProgress: 0,
+        provisionStatus: 'Initializing...',
+        error: '',
+        previewName: '',
+        provisionResult: null,
+        artifactCreated: false,
+        selectedProvider: null,
+        resources: {
+            regions: [],
+            sizes: [],
+            images: [],
+            sshKeys: []
+        },
+        form: {
+            providerAccountId: '',
+            role: 'relay',
+            region: '',
+            size: '',
+            image: '',
+            sshKeyIds: [],
+            rationale: '',
+            pin: ''
+        },
+
+        canProceed() {
+            if (this.currentStep === 0) {
+                return this.form.providerAccountId && this.form.role;
+            }
+            if (this.currentStep === 1) {
+                return this.form.region && this.form.size && this.form.image;
+            }
+            return true;
+        },
+
+        async selectProvider(id) {
+            this.form.providerAccountId = id;
+            // Find provider details
+            const providers = {{.Providers | toJSON}};
+            this.selectedProvider = providers.find(p => p.id === id);
+        },
+
+        async nextStep() {
+            if (this.currentStep === 0 && this.form.providerAccountId) {
+                // Fetch provider resources
+                await this.fetchResources();
+            }
+            if (this.currentStep === 1) {
+                // Fetch name preview
+                await this.fetchNamePreview();
+            }
+            this.currentStep++;
+        },
+
+        prevStep() {
+            this.currentStep--;
+            this.error = '';
+        },
+
+        async fetchResources() {
+            this.loadingResources = true;
+            try {
+                const [regionsResp, sizesResp, imagesResp, sshKeysResp] = await Promise.all([
+                    fetch(`/api/providers/${this.form.providerAccountId}/regions`),
+                    fetch(`/api/providers/${this.form.providerAccountId}/sizes`),
+                    fetch(`/api/providers/${this.form.providerAccountId}/images`),
+                    fetch(`/api/providers/${this.form.providerAccountId}/ssh-keys`)
+                ]);
+
+                this.resources.regions = (await regionsResp.json()).filter(r => r.available);
+                this.resources.sizes = await sizesResp.json();
+                this.resources.images = (await imagesResp.json()).filter(i => i.type === 'base');
+                this.resources.sshKeys = await sshKeysResp.json();
+
+                // Set defaults
+                if (this.resources.sizes.length > 0) {
+                    this.form.size = this.resources.sizes.find(s => s.slug === 's-1vcpu-1gb')?.slug || this.resources.sizes[0].slug;
+                }
+                if (this.resources.images.length > 0) {
+                    this.form.image = this.resources.images.find(i => i.slug.includes('ubuntu-22'))?.slug || this.resources.images[0].slug;
+                }
+            } catch (e) {
+                this.error = 'Failed to load provider resources';
+            } finally {
+                this.loadingResources = false;
+            }
+        },
+
+        async fetchNamePreview() {
+            try {
+                const resp = await fetch('/api/naming/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        provider_account_id: this.form.providerAccountId,
+                        region: this.form.region,
+                        role: this.form.role
+                    })
+                });
+                const data = await resp.json();
+                this.previewName = data.name || 'Error';
+            } catch (e) {
+                this.previewName = 'Error generating name';
+            }
+        },
+
+        async provision() {
+            this.loading = true;
+            this.provisioning = true;
+            this.provisionProgress = 0;
+            this.provisionStatus = 'Sending request to cloud provider...';
+            this.error = '';
+
+            // Simulate progress while waiting for API
+            const progressInterval = setInterval(() => {
+                if (this.provisionProgress < 15) {
+                    this.provisionProgress += 3;
+                    this.provisionStatus = 'Creating droplet...';
+                } else if (this.provisionProgress < 45) {
+                    this.provisionProgress += 2;
+                    this.provisionStatus = 'Waiting for server to initialize...';
+                } else if (this.provisionProgress < 70) {
+                    this.provisionProgress += 1;
+                    this.provisionStatus = 'Assigning IP address...';
+                }
+            }, 500);
+
+            try {
+                const resp = await fetch('/api/provision/cloud', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        provider_account_id: this.form.providerAccountId,
+                        region: this.form.region,
+                        size: this.form.size,
+                        image: this.form.image,
+                        role: this.form.role,
+                        ssh_key_ids: this.form.sshKeyIds
+                    })
+                });
+
+                clearInterval(progressInterval);
+
+                const data = await resp.json();
+                if (!resp.ok) {
+                    throw new Error(data.error || 'Provisioning failed');
+                }
+
+                // Update progress
+                this.provisionProgress = 80;
+                this.provisionStatus = 'Registering node in MESHX...';
+                await this.sleep(500);
+
+                this.provisionProgress = 100;
+                this.provisionStatus = 'Server ready!';
+                await this.sleep(800);
+
+                this.provisionResult = data;
+                this.provisioning = false;
+                this.currentStep = 3;
+            } catch (e) {
+                clearInterval(progressInterval);
+                this.provisioning = false;
+                this.error = e.message;
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        },
+
+        async createArtifact() {
+            this.loading = true;
+            this.error = '';
+
+            try {
+                const resp = await fetch('/api/enrollment/create', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: this.provisionResult.node_id,
+                        pin: this.form.pin,
+                        rationale: this.form.rationale,
+                        expires_in_days: 0
+                    })
+                });
+                const data = await resp.json();
+                if (!resp.ok) {
+                    throw new Error(data.error || 'Failed to create artifact');
+                }
+                this.artifactCreated = true;
+            } catch (e) {
+                this.error = e.message;
+            } finally {
+                this.loading = false;
+            }
+        }
+    };
+}
+</script>
+{{end}}

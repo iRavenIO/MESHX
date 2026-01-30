@@ -1,0 +1,87 @@
+{{define "pages/enroll"}}
+<div class="space-y-6">
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-2xl font-bold">Add Node</h2>
+            <p class="text-slate-500 dark:text-slate-400 mt-1">Choose how you want to add a new node to the mesh network</p>
+        </div>
+    </div>
+
+    <!-- Node Type Selection -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- Cloud Node Option -->
+        <a href="/enroll/cloud" class="group block bg-white dark:bg-slate-800 rounded-xl shadow-sm border-2 border-slate-200 dark:border-slate-700 hover:border-primary-500 dark:hover:border-primary-500 transition-all p-6">
+            <div class="flex items-start space-x-4">
+                <div class="flex-shrink-0 w-14 h-14 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white">
+                    <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/>
+                    </svg>
+                </div>
+                <div class="flex-1">
+                    <h3 class="text-lg font-semibold group-hover:text-primary-500 transition-colors">Managed Cloud Node</h3>
+                    <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">
+                        Provision a relay or exit node on a cloud provider (DigitalOcean, AWS, etc.)
+                    </p>
+                    <div class="mt-3 flex flex-wrap gap-2">
+                        <span class="inline-flex items-center px-2 py-1 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 text-xs rounded">Relay</span>
+                        <span class="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 text-xs rounded">Exit</span>
+                    </div>
+                    {{if not .HasProviders}}
+                    <p class="text-amber-600 dark:text-amber-400 text-xs mt-3">
+                        <svg class="w-4 h-4 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                        </svg>
+                        No provider accounts configured. <a href="/providers" class="underline">Add one first</a>.
+                    </p>
+                    {{end}}
+                </div>
+                <svg class="w-5 h-5 text-slate-400 group-hover:text-primary-500 group-hover:translate-x-1 transition-all" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                </svg>
+            </div>
+        </a>
+
+        <!-- External Node Option -->
+        <a href="/enroll/external" class="group block bg-white dark:bg-slate-800 rounded-xl shadow-sm border-2 border-slate-200 dark:border-slate-700 hover:border-primary-500 dark:hover:border-primary-500 transition-all p-6">
+            <div class="flex items-start space-x-4">
+                <div class="flex-shrink-0 w-14 h-14 rounded-xl bg-gradient-to-br from-green-500 to-emerald-500 flex items-center justify-center text-white">
+                    <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>
+                    </svg>
+                </div>
+                <div class="flex-1">
+                    <h3 class="text-lg font-semibold group-hover:text-primary-500 transition-colors">External Node Enrollment</h3>
+                    <p class="text-slate-500 dark:text-slate-400 text-sm mt-1">
+                        Enroll a volunteer or externally-hosted node (client, relay, or exit)
+                    </p>
+                    <div class="mt-3 flex flex-wrap gap-2">
+                        <span class="inline-flex items-center px-2 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs rounded">Client</span>
+                        <span class="inline-flex items-center px-2 py-1 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 text-xs rounded">Relay</span>
+                        <span class="inline-flex items-center px-2 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 text-xs rounded">Exit</span>
+                    </div>
+                </div>
+                <svg class="w-5 h-5 text-slate-400 group-hover:text-primary-500 group-hover:translate-x-1 transition-all" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                </svg>
+            </div>
+        </a>
+    </div>
+
+    <!-- Info Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
+        <div class="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-4">
+            <h4 class="font-medium text-sm mb-2">Client Nodes</h4>
+            <p class="text-slate-500 dark:text-slate-400 text-xs">End-user devices (desktop/mobile) that connect to the mesh for privacy and access.</p>
+        </div>
+        <div class="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-4">
+            <h4 class="font-medium text-sm mb-2">Relay Nodes</h4>
+            <p class="text-slate-500 dark:text-slate-400 text-xs">Infrastructure nodes that forward encrypted traffic within the mesh network.</p>
+        </div>
+        <div class="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-4">
+            <h4 class="font-medium text-sm mb-2">Exit Nodes</h4>
+            <p class="text-slate-500 dark:text-slate-400 text-xs">Gateway nodes that provide egress from the mesh to the public internet.</p>
+        </div>
+    </div>
+</div>
+{{end}}

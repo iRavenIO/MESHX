@@ -1,0 +1,134 @@
+{{define "pages/audit"}}
+<div class="space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Audit Log</h2>
+            <p class="text-sm text-slate-500">Immutable record of all system activities</p>
+        </div>
+        <a href="/audit/export" class="inline-flex items-center px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+            </svg>
+            Export JSON
+        </a>
+    </div>
+
+    <!-- Filters -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <form method="GET" class="flex flex-wrap gap-4">
+            <div class="flex-1 min-w-[200px]">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Search</label>
+                <input
+                    type="text"
+                    name="search"
+                    value="{{.Search}}"
+                    placeholder="Search actions, details..."
+                    class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                >
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Actor</label>
+                <select name="actor" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+                    <option value="">All Actors</option>
+                    {{range .Actors}}
+                    <option value="{{.}}" {{if eq . $.Actor}}selected{{end}}>{{.}}</option>
+                    {{end}}
+                </select>
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Outcome</label>
+                <select name="outcome" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+                    <option value="">All Outcomes</option>
+                    <option value="success" {{if eq .Outcome "success"}}selected{{end}}>Success</option>
+                    <option value="failure" {{if eq .Outcome "failure"}}selected{{end}}>Failure</option>
+                    <option value="pending" {{if eq .Outcome "pending"}}selected{{end}}>Pending</option>
+                </select>
+            </div>
+            <div class="flex items-end">
+                <button type="submit" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                    Filter
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Audit Log Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full">
+                <thead class="bg-slate-50 dark:bg-slate-900/50">
+                    <tr>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Timestamp</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actor</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Action</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Resource</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Outcome</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Detail</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                    {{range .Entries}}
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                        <td class="px-4 py-3 text-sm font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                            {{.Timestamp.Format "2006-01-02 15:04:05"}}
+                        </td>
+                        <td class="px-4 py-3 text-sm">{{.Actor}}</td>
+                        <td class="px-4 py-3 text-sm font-medium">{{.Action}}</td>
+                        <td class="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">
+                            {{if .ResourceType}}
+                            {{.ResourceType}}{{if .ResourceID}}/{{.ResourceID}}{{end}}
+                            {{else}}
+                            <span class="text-slate-400">-</span>
+                            {{end}}
+                        </td>
+                        <td class="px-4 py-3">
+                            {{if eq .Outcome "success"}}
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                                Success
+                            </span>
+                            {{else if eq .Outcome "failure"}}
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400">
+                                Failure
+                            </span>
+                            {{else}}
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">
+                                Pending
+                            </span>
+                            {{end}}
+                        </td>
+                        <td class="px-4 py-3 text-sm text-slate-600 dark:text-slate-400 max-w-xs truncate" title="{{.Detail}}{{if .Error}} Error: {{.Error}}{{end}}">
+                            {{if .Detail}}{{.Detail}}{{end}}
+                            {{if .Error}}<span class="text-red-500">{{.Error}}</span>{{end}}
+                        </td>
+                    </tr>
+                    {{else}}
+                    <tr>
+                        <td colspan="6" class="px-4 py-8 text-center text-slate-500">
+                            No audit entries found
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+
+        {{if gt .TotalPages 1}}
+        <!-- Pagination -->
+        <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <p class="text-sm text-slate-500">
+                Showing {{.Offset | add 1}} to {{.Offset | add (len .Entries)}} of {{.Total}} entries
+            </p>
+            <div class="flex space-x-1">
+                {{if gt .Page 1}}
+                <a href="?page={{sub .Page 1}}&actor={{.Actor}}&outcome={{.Outcome}}&search={{.Search}}" class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600">Previous</a>
+                {{end}}
+                {{if lt .Page .TotalPages}}
+                <a href="?page={{add .Page 1}}&actor={{.Actor}}&outcome={{.Outcome}}&search={{.Search}}" class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600">Next</a>
+                {{end}}
+            </div>
+        </div>
+        {{end}}
+    </div>
+</div>
+{{end}}

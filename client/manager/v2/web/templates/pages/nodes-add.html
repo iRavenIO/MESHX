@@ -1,0 +1,487 @@
+{{define "pages/nodes-add"}}
+<div class="max-w-3xl mx-auto" x-data="nodeAddWizard()">
+    <!-- Header -->
+    <div class="mb-6">
+        <a href="/nodes" class="text-sm text-slate-400 hover:text-slate-300 flex items-center gap-1 mb-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+            </svg>
+            Back to Nodes
+        </a>
+        <h1 class="text-2xl font-semibold">Add Node</h1>
+        <p class="text-slate-500 mt-1">Create a new node in the mesh network</p>
+    </div>
+
+    {{if not .HasProviders}}
+    <!-- No Providers Warning -->
+    <div class="bg-amber-900/30 border border-amber-700 rounded-lg p-6 text-center">
+        <svg class="w-12 h-12 text-amber-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+        </svg>
+        <h3 class="text-lg font-medium text-amber-200 mb-2">No Cloud Providers Configured</h3>
+        <p class="text-amber-400 text-sm mb-4">You need to add a cloud provider account before creating nodes.</p>
+        <a href="/providers" class="inline-block px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-sm font-medium">
+            Add Provider Account
+        </a>
+    </div>
+    {{else}}
+
+    <!-- Progress Steps -->
+    <div class="flex items-center justify-between mb-8">
+        <template x-for="(stepName, i) in ['Provider', 'Configuration', 'Review']" :key="i">
+            <div class="flex items-center" :class="{ 'flex-1': i < 2 }">
+                <div class="flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium transition-colors"
+                    :class="step > i ? 'bg-green-600 text-white' : (step === i ? 'bg-primary-600 text-white' : 'bg-slate-700 text-slate-400')">
+                    <span x-show="step <= i" x-text="i + 1"></span>
+                    <svg x-show="step > i" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                </div>
+                <span class="ml-2 text-sm" :class="step >= i ? 'text-white' : 'text-slate-500'" x-text="stepName"></span>
+                <div x-show="i < 2" class="flex-1 h-px bg-slate-700 mx-4"></div>
+            </div>
+        </template>
+    </div>
+
+    <!-- Step 1: Select Provider -->
+    <div x-show="step === 0" class="bg-slate-800 rounded-lg border border-slate-700 p-6">
+        <h2 class="text-lg font-medium mb-4">Select Provider Account</h2>
+        <p class="text-sm text-slate-400 mb-6">Choose which cloud provider account to use for this node.</p>
+
+        <div class="grid grid-cols-1 gap-3">
+            {{range .ProviderAccounts}}
+            <label class="flex items-center p-4 border border-slate-600 rounded-lg cursor-pointer hover:border-primary-500 transition-colors"
+                :class="{ 'border-primary-500 bg-primary-500/10': selectedProvider === '{{.ID}}' }">
+                <input type="radio" name="provider" value="{{.ID}}" x-model="selectedProvider"
+                    data-provider-type="{{.Provider}}" data-provider-slug="{{.Slug}}"
+                    @change="onProviderSelect('{{.ID}}', '{{.Provider}}', '{{.Slug}}')"
+                    class="sr-only">
+                <div class="flex-1">
+                    <div class="font-medium">{{.Name}}</div>
+                    <div class="text-sm text-slate-400">{{.Provider}}</div>
+                </div>
+                <div class="w-5 h-5 rounded-full border-2 flex items-center justify-center"
+                    :class="selectedProvider === '{{.ID}}' ? 'border-primary-500' : 'border-slate-500'">
+                    <div x-show="selectedProvider === '{{.ID}}'" class="w-3 h-3 rounded-full bg-primary-500"></div>
+                </div>
+            </label>
+            {{end}}
+        </div>
+
+        <div class="mt-6 flex justify-end">
+            <button @click="nextStep()" :disabled="!selectedProvider"
+                class="px-6 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-600 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors">
+                Continue
+            </button>
+        </div>
+    </div>
+
+    <!-- Step 2: Configuration -->
+    <div x-show="step === 1" class="bg-slate-800 rounded-lg border border-slate-700 p-6">
+        <h2 class="text-lg font-medium mb-4">Configure Node</h2>
+
+        <!-- Loading State -->
+        <div x-show="loading" class="text-center py-8">
+            <svg class="animate-spin w-8 h-8 text-primary-500 mx-auto" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+            </svg>
+            <p class="mt-2 text-slate-400">Loading provider resources...</p>
+        </div>
+
+        <div x-show="!loading" class="space-y-6">
+            <!-- Role Selection -->
+            <div>
+                <label class="block text-sm font-medium mb-2">Node Role</label>
+                <div class="grid grid-cols-2 gap-3">
+                    <label class="flex items-center p-4 border border-slate-600 rounded-lg cursor-pointer hover:border-primary-500 transition-colors"
+                        :class="{ 'border-primary-500 bg-primary-500/10': nodeRole === 'relay' }">
+                        <input type="radio" name="role" value="relay" x-model="nodeRole" class="sr-only">
+                        <div class="flex-1">
+                            <div class="font-medium text-cyan-400">Relay Node</div>
+                            <div class="text-sm text-slate-400">Routes traffic through the mesh</div>
+                        </div>
+                    </label>
+                    <label class="flex items-center p-4 border border-slate-600 rounded-lg cursor-pointer hover:border-primary-500 transition-colors"
+                        :class="{ 'border-primary-500 bg-primary-500/10': nodeRole === 'exit' }">
+                        <input type="radio" name="role" value="exit" x-model="nodeRole" class="sr-only">
+                        <div class="flex-1">
+                            <div class="font-medium text-purple-400">Exit Node</div>
+                            <div class="text-sm text-slate-400">Provides internet egress</div>
+                        </div>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Region Selection -->
+            <div>
+                <label class="block text-sm font-medium mb-2">Region</label>
+                <select x-model="selectedRegion" @change="updatePreviewName()"
+                    class="w-full px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white focus:border-primary-500 focus:ring-1 focus:ring-primary-500">
+                    <option value="">Select a region...</option>
+                    <template x-for="region in regions" :key="region.slug">
+                        <option :value="region.slug" x-text="region.name + (region.available ? '' : ' (unavailable)')"></option>
+                    </template>
+                </select>
+                <p class="mt-1 text-sm text-slate-400" x-show="regionCountry">
+                    Country: <span x-text="regionCountry" class="text-white"></span>
+                </p>
+            </div>
+
+            <!-- Size Selection -->
+            <div>
+                <label class="block text-sm font-medium mb-2">Server Size</label>
+                <select x-model="selectedSize"
+                    class="w-full px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white focus:border-primary-500 focus:ring-1 focus:ring-primary-500">
+                    <option value="">Select a size...</option>
+                    <template x-for="size in sizes" :key="size.slug">
+                        <option :value="size.slug" x-text="size.slug + ' - ' + size.cpus + ' vCPU, ' + (size.memory_mb / 1024) + ' GB RAM - $' + size.price_monthly.toFixed(2) + '/mo'"></option>
+                    </template>
+                </select>
+            </div>
+
+            <!-- Image Selection -->
+            <div>
+                <label class="block text-sm font-medium mb-2">Operating System</label>
+                <select x-model="selectedImage"
+                    class="w-full px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white focus:border-primary-500 focus:ring-1 focus:ring-primary-500">
+                    <option value="">Select an image...</option>
+                    <template x-for="img in images" :key="img.slug">
+                        <option :value="img.slug" x-text="img.name"></option>
+                    </template>
+                </select>
+            </div>
+
+            <!-- SSH Key Selection -->
+            <div>
+                <label class="block text-sm font-medium mb-2">SSH Keys</label>
+                <div class="space-y-2 max-h-32 overflow-y-auto">
+                    <template x-for="key in sshKeys" :key="key.id">
+                        <label class="flex items-center p-2 border border-slate-600 rounded-lg cursor-pointer hover:border-primary-500 transition-colors">
+                            <input type="checkbox" :value="key.id" x-model="selectedSSHKeys"
+                                class="rounded border-slate-500 text-primary-500 focus:ring-primary-500 mr-3">
+                            <span class="flex-1" x-text="key.name"></span>
+                            <span class="text-xs text-slate-500 font-mono" x-text="key.fingerprint.slice(0, 20) + '...'"></span>
+                        </label>
+                    </template>
+                </div>
+                <div x-show="sshKeys.length === 0" class="p-3 bg-amber-900/20 border border-amber-700 rounded-lg">
+                    <p class="text-sm text-amber-400 mb-2">No SSH keys found in provider account.</p>
+                    <button type="button" @click="uploadSSHKey()" :disabled="uploadingKey"
+                        class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-600 text-white text-sm rounded-lg transition-colors flex items-center gap-2">
+                        <svg x-show="uploadingKey" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                        </svg>
+                        <span x-text="uploadingKey ? 'Uploading...' : 'Upload SSH Key from Provider Config'"></span>
+                    </button>
+                    <p class="text-xs text-slate-500 mt-2">This will upload your configured SSH key to the cloud provider.</p>
+                </div>
+                <p x-show="uploadKeyError" class="text-sm text-red-400 mt-2" x-text="uploadKeyError"></p>
+            </div>
+
+            <!-- Preview Name -->
+            <div x-show="previewName">
+                <label class="block text-sm font-medium mb-2">Generated Node Name</label>
+                <div class="px-4 py-3 bg-slate-900 border border-slate-600 rounded-lg font-mono text-primary-400" x-text="previewName"></div>
+            </div>
+        </div>
+
+        <div class="mt-6 flex justify-between">
+            <button @click="prevStep()"
+                class="px-6 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg text-sm font-medium transition-colors">
+                Back
+            </button>
+            <button @click="nextStep()" :disabled="!canProceedFromConfig"
+                class="px-6 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-600 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors">
+                Continue
+            </button>
+        </div>
+    </div>
+
+    <!-- Step 3: Review -->
+    <div x-show="step === 2" class="bg-slate-800 rounded-lg border border-slate-700 p-6">
+        <h2 class="text-lg font-medium mb-4">Review & Create</h2>
+
+        <div class="space-y-4">
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Node Name</span>
+                <span class="font-mono text-primary-400" x-text="previewName"></span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Role</span>
+                <span class="capitalize" x-text="nodeRole"></span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Provider</span>
+                <span x-text="providerType"></span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Region</span>
+                <span x-text="selectedRegion"></span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Country</span>
+                <span x-text="regionCountry || 'Unknown'"></span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Size</span>
+                <span x-text="selectedSize"></span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-slate-700">
+                <span class="text-slate-400">Image</span>
+                <span x-text="selectedImage"></span>
+            </div>
+            <div class="flex justify-between py-2">
+                <span class="text-slate-400">SSH Keys</span>
+                <span x-text="selectedSSHKeys.length + ' selected'"></span>
+            </div>
+        </div>
+
+        <div class="mt-6 p-4 bg-slate-900 rounded-lg border border-slate-600">
+            <p class="text-sm text-slate-400 mb-2">This will:</p>
+            <ul class="text-sm space-y-1">
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                    Create a cloud VM on <span class="text-white" x-text="providerType"></span>
+                </li>
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                    Register the node in MESHX with status "provisioned"
+                </li>
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01"/>
+                    </svg>
+                    You will need to create an enrollment artifact separately
+                </li>
+            </ul>
+        </div>
+
+        <!-- Error Display -->
+        <div x-show="error" class="mt-4 p-4 bg-red-900/30 border border-red-700 rounded-lg text-red-400 text-sm" x-text="error"></div>
+
+        <div class="mt-6 flex justify-between">
+            <button @click="prevStep()"
+                class="px-6 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg text-sm font-medium transition-colors">
+                Back
+            </button>
+            <button @click="createNode()" :disabled="creating"
+                class="px-6 py-2 bg-green-600 hover:bg-green-700 disabled:bg-slate-600 text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+                <svg x-show="creating" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                <span x-text="creating ? 'Creating VM (this may take 1-2 minutes)...' : 'Create Node'"></span>
+            </button>
+        </div>
+    </div>
+
+    {{end}}
+</div>
+
+<script>
+function nodeAddWizard() {
+    return {
+        step: 0,
+        loading: false,
+        creating: false,
+        error: null,
+
+        // Step 1
+        selectedProvider: '',
+        providerType: '',
+        providerSlug: '',
+
+        // Step 2
+        nodeRole: 'relay',
+        selectedRegion: '',
+        selectedSize: '',
+        selectedImage: '',
+        selectedSSHKeys: [],
+
+        regions: [],
+        sizes: [],
+        images: [],
+        sshKeys: [],
+        regionCountry: '',
+        previewName: '',
+        uploadingKey: false,
+        uploadKeyError: '',
+
+        // Country mappings for display
+        regionCountries: {
+            'nyc1': 'US', 'nyc2': 'US', 'nyc3': 'US',
+            'sfo1': 'US', 'sfo2': 'US', 'sfo3': 'US',
+            'tor1': 'CA',
+            'ams2': 'NL', 'ams3': 'NL',
+            'lon1': 'GB',
+            'fra1': 'DE',
+            'sgp1': 'SG',
+            'blr1': 'IN',
+            'syd1': 'AU',
+            'fsn1': 'DE', 'nbg1': 'DE', 'hel1': 'FI',
+            'ash': 'US', 'hil': 'US', 'sin': 'SG'
+        },
+
+        get canProceedFromConfig() {
+            return this.nodeRole && this.selectedRegion && this.selectedSize && this.selectedImage;
+        },
+
+        async onProviderSelect(id, type, slug) {
+            this.selectedProvider = id;
+            this.providerType = type;
+            this.providerSlug = slug;
+        },
+
+        async nextStep() {
+            if (this.step === 0 && this.selectedProvider) {
+                this.step = 1;
+                await this.loadProviderResources();
+            } else if (this.step === 1 && this.canProceedFromConfig) {
+                await this.updatePreviewName();
+                this.step = 2;
+            }
+        },
+
+        prevStep() {
+            if (this.step > 0) this.step--;
+        },
+
+        async loadProviderResources() {
+            this.loading = true;
+            try {
+                const [regionsRes, sizesRes, imagesRes, keysRes] = await Promise.all([
+                    fetch(`/api/providers/${this.selectedProvider}/regions`),
+                    fetch(`/api/providers/${this.selectedProvider}/sizes`),
+                    fetch(`/api/providers/${this.selectedProvider}/images`),
+                    fetch(`/api/providers/${this.selectedProvider}/ssh-keys`)
+                ]);
+
+                if (regionsRes.ok) this.regions = await regionsRes.json();
+                if (sizesRes.ok) this.sizes = await sizesRes.json();
+                if (imagesRes.ok) this.images = await imagesRes.json();
+                if (keysRes.ok) this.sshKeys = await keysRes.json();
+
+                // Set defaults
+                if (this.sizes.length > 0) {
+                    this.selectedSize = this.sizes[0].slug;
+                }
+                if (this.images.length > 0) {
+                    // Prefer Ubuntu 22.04
+                    const ubuntu = this.images.find(i => i.slug && i.slug.includes('ubuntu-22'));
+                    this.selectedImage = ubuntu ? ubuntu.slug : this.images[0].slug;
+                }
+            } catch (err) {
+                console.error('Failed to load provider resources:', err);
+            }
+            this.loading = false;
+        },
+
+        async updatePreviewName() {
+            if (!this.selectedRegion || !this.nodeRole) return;
+
+            this.regionCountry = this.regionCountries[this.selectedRegion] || 'Unknown';
+
+            try {
+                const resp = await fetch('/api/naming/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        provider_account_id: this.selectedProvider,
+                        region: this.selectedRegion,
+                        role: this.nodeRole
+                    })
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    this.previewName = data.name;
+                }
+            } catch (err) {
+                console.error('Failed to preview name:', err);
+            }
+        },
+
+        async uploadSSHKey() {
+            this.uploadingKey = true;
+            this.uploadKeyError = '';
+
+            try {
+                const resp = await fetch(`/api/providers/${this.selectedProvider}/upload-ssh-key`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+
+                const data = await resp.json();
+                if (data.success) {
+                    // Reload SSH keys
+                    const keysRes = await fetch(`/api/providers/${this.selectedProvider}/ssh-keys`);
+                    if (keysRes.ok) {
+                        this.sshKeys = await keysRes.json();
+                        // Auto-select the uploaded key
+                        if (data.ssh_key && data.ssh_key.id) {
+                            this.selectedSSHKeys = [data.ssh_key.id];
+                        }
+                    }
+                } else {
+                    this.uploadKeyError = data.error || 'Failed to upload SSH key';
+                }
+            } catch (err) {
+                this.uploadKeyError = 'Network error: ' + err.message;
+            }
+
+            this.uploadingKey = false;
+        },
+
+        async createNode() {
+            this.creating = true;
+            this.error = null;
+
+            // Use AbortController with 3 minute timeout (VM creation can take 2+ minutes)
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 180000); // 3 minutes
+
+            try {
+                const resp = await fetch('/api/provision/cloud', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    signal: controller.signal,
+                    body: JSON.stringify({
+                        provider_account_id: this.selectedProvider,
+                        region: this.selectedRegion,
+                        size: this.selectedSize,
+                        image: this.selectedImage,
+                        role: this.nodeRole,
+                        ssh_key_ids: this.selectedSSHKeys
+                    })
+                });
+
+                clearTimeout(timeoutId);
+
+                const data = await resp.json();
+                if (data.success) {
+                    // Redirect to node detail page
+                    window.location.href = '/nodes/' + data.node_id;
+                } else {
+                    this.error = data.error || 'Failed to create node';
+                }
+            } catch (err) {
+                clearTimeout(timeoutId);
+                if (err.name === 'AbortError') {
+                    // Request timed out - check if node was actually created
+                    this.error = 'Request timed out. The VM may still be creating. Check the Nodes page.';
+                } else {
+                    this.error = 'Network error: ' + err.message + '. The VM may have been created - check the Nodes page.';
+                }
+            }
+
+            this.creating = false;
+        }
+    };
+}
+</script>
+{{end}}
