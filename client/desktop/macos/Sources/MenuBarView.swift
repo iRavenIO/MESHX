@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuBarView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,7 +88,7 @@ struct MenuBarView: View {
                 .buttonStyle(.plain)
                 .background(Color.primary.opacity(0.05))
                 .cornerRadius(6)
-                .disabled(connectionManager.state == .connecting || connectionManager.state == .disconnecting || !connectionManager.isUnlocked)
+                .disabled(connectionManager.state == .connecting || connectionManager.state == .disconnecting || !connectionManager.hasIdentity)
 
                 // Location menu
                 Menu {
@@ -137,7 +138,7 @@ struct MenuBarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!connectionManager.isUnlocked)
+                .disabled(!connectionManager.hasIdentity)
             }
             .padding(8)
 
@@ -145,9 +146,7 @@ struct MenuBarView: View {
 
             // Bottom actions
             HStack {
-                Button(action: {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                }) {
+                Button(action: { openSettings() }) {
                     Label("Settings", systemImage: "gear")
                 }
                 .buttonStyle(.plain)

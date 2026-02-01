@@ -345,10 +345,17 @@ func importCmd(args []string) {
 		}
 	}
 
-	// Get identity info
-	if err := identityMgr.Unlock(*localPass); err != nil {
-		fmt.Fprintf(os.Stderr, "meshx-desktop: warning: could not verify import: %v\n", err)
-		os.Exit(1)
+	// Get identity info - try Load() first for Version 2, then Unlock() for Version 1
+	if err := identityMgr.Load(); err != nil {
+		if *localPass != "" {
+			if err := identityMgr.Unlock(*localPass); err != nil {
+				fmt.Fprintf(os.Stderr, "meshx-desktop: warning: could not verify import: %v\n", err)
+				os.Exit(1)
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "meshx-desktop: warning: could not verify import: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	ident, _ := identityMgr.GetIdentity()
@@ -358,7 +365,11 @@ func importCmd(args []string) {
 	fmt.Printf("  Seeds: %d entry relay(s)\n", len(ident.Seeds))
 	fmt.Printf("  Keystore: %s/identity.keystore\n", *dataDir)
 	fmt.Printf("\nYou can now start the client with:\n")
-	fmt.Printf("  meshx-desktop start --passphrase <your-local-passphrase>\n")
+	if *localPass != "" {
+		fmt.Printf("  meshx-desktop start --passphrase <your-local-passphrase>\n")
+	} else {
+		fmt.Printf("  meshx-desktop start\n")
+	}
 }
 
 // statusCmd handles the "status" subcommand.

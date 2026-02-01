@@ -11,6 +11,8 @@ class ConnectionManager: ObservableObject {
     @Published var hasIdentity: Bool = false
     @Published var isUnlocked: Bool = false
     @Published var nodeID: String = ""
+    @Published var seeds: [String] = []
+    @Published var savedIdentities: [SavedIdentity] = []
 
     // MARK: - Connection State
     @Published var state: ConnectionState = .disconnected
@@ -36,6 +38,11 @@ class ConnectionManager: ObservableObject {
     // MARK: - Settings
     @Published var killSwitchEnabled: Bool = false
     @Published var autoConnect: Bool = false
+    @Published var systemProxyEnabled: Bool = true  // Enable system-wide proxy by default
+
+    // MARK: - Proxy Configuration
+    private let socksHost = "127.0.0.1"
+    private let socksPort = "1080"
 
     // MARK: - Service
     private var serviceProcess: Process?
@@ -127,6 +134,8 @@ class ConnectionManager: ObservableObject {
 
     func stopService() {
         print("MESHX: Stopping service...")
+        // Always disable system proxy when stopping to ensure clean state
+        disableSystemProxy()
         disconnectFromService()
         serviceProcess?.terminate()
         serviceProcess = nil
@@ -239,9 +248,15 @@ class ConnectionManager: ObservableObject {
             let response = try await sendRequest("hasIdentity")
             if let result = response["result"] as? [String: Any] {
                 await MainActor.run {
-                    self.hasIdentity = result["hasIdentity"] as? Bool ?? false
-                    self.isUnlocked = result["isUnlocked"] as? Bool ?? false
-                    self.nodeID = result["nodeID"] as? String ?? ""
+                    let hasIdent = result["hasIdentity"] as? Bool ?? false
+                    self.hasIdentity = hasIdent
+                    // For passphrase-free (Version 2) identities, always unlock if identity exists
+                    if hasIdent {
+                        self.isUnlocked = true
+                    }
+                    if let nodeID = result["nodeID"] as? String, !nodeID.isEmpty {
+                        self.nodeID = nodeID
+                    }
                 }
             }
         } catch {
@@ -290,120 +305,194 @@ class ConnectionManager: ObservableObject {
         let keystorePath = appSupport.appendingPathComponent("MESHX/identity.keystore")
 
         hasIdentity = FileManager.default.fileExists(atPath: keystorePath.path)
-        isUnlocked = false
 
         if hasIdentity {
             print("MESHX: Identity found at \(keystorePath.path)")
+            // Auto-load identity (all Version 2 keystores are passphrase-free)
+            loadIdentity()
         } else {
+            isUnlocked = false
             print("MESHX: No identity found - enrollment required")
         }
     }
 
-    /// Import enrollment bundle and create local keystore
-    func importBundle(bundlePath: String, bundlePassphrase: String, localPassphrase: String) async throws {
-        print("MESHX: Importing bundle from \(bundlePath)")
+    /// Load identity from keystore (passphrase-free)
+    private func loadIdentity() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let keystorePath = appSupport.appendingPathComponent("MESHX/identity.keystore")
+
+        if let data = FileManager.default.contents(atPath: keystorePath.path),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let nodeID = json["node_id"] as? String ?? "meshx-unknown"
+            let seedsArray = json["seeds"] as? [String] ?? []
+            self.isUnlocked = true
+            self.nodeID = nodeID
+            self.seeds = seedsArray
+            print("MESHX: Loaded identity: \(nodeID) with \(seedsArray.count) seeds")
+
+            // Update saved identities list
+            loadSavedIdentities()
+        }
+    }
+
+    /// Load all saved identities from the identities directory
+    private func loadSavedIdentities() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let identitiesDir = appSupport.appendingPathComponent("MESHX/identities")
+
+        // Create identities directory if it doesn't exist
+        try? FileManager.default.createDirectory(at: identitiesDir, withIntermediateDirectories: true)
+
+        var identities: [SavedIdentity] = []
+
+        // Load current identity
+        let currentKeystorePath = appSupport.appendingPathComponent("MESHX/identity.keystore")
+        if let data = FileManager.default.contents(atPath: currentKeystorePath.path),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let nodeID = json["node_id"] as? String {
+            let seedsArray = json["seeds"] as? [String] ?? []
+            let name = extractName(from: nodeID)
+            identities.append(SavedIdentity(
+                nodeID: nodeID,
+                name: name,
+                seeds: seedsArray,
+                createdAt: Date()
+            ))
+        }
+
+        // Load any additional saved identities
+        if let files = try? FileManager.default.contentsOfDirectory(at: identitiesDir, includingPropertiesForKeys: nil) {
+            for file in files where file.pathExtension == "keystore" {
+                if let data = FileManager.default.contents(atPath: file.path),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let nodeID = json["node_id"] as? String,
+                   !identities.contains(where: { $0.nodeID == nodeID }) {
+                    let seedsArray = json["seeds"] as? [String] ?? []
+                    let name = extractName(from: nodeID)
+                    identities.append(SavedIdentity(
+                        nodeID: nodeID,
+                        name: name,
+                        seeds: seedsArray,
+                        createdAt: Date()
+                    ))
+                }
+            }
+        }
+
+        savedIdentities = identities
+    }
+
+    /// Extract a friendly name from node ID
+    private func extractName(from nodeID: String) -> String {
+        // Extract name pattern like "meshx-ext-client-xx-1" -> "Client XX 1"
+        if nodeID.contains("-client-") {
+            let parts = nodeID.components(separatedBy: "-")
+            if parts.count >= 4 {
+                return "Client \(parts.suffix(2).joined(separator: " ").uppercased())"
+            }
+        }
+        return String(nodeID.prefix(16))
+    }
+
+    /// Switch to a different saved identity
+    func switchIdentity(to nodeID: String) async {
+        guard !isConnected else { return }
+
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let identitiesDir = appSupport.appendingPathComponent("MESHX/identities")
+        let targetPath = identitiesDir.appendingPathComponent("\(nodeID).keystore")
+
+        guard FileManager.default.fileExists(atPath: targetPath.path) else {
+            print("MESHX: Identity not found: \(nodeID)")
+            return
+        }
+
+        // Backup current identity
+        let currentPath = appSupport.appendingPathComponent("MESHX/identity.keystore")
+        if FileManager.default.fileExists(atPath: currentPath.path),
+           let data = FileManager.default.contents(atPath: currentPath.path),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let currentNodeID = json["node_id"] as? String {
+            let backupPath = identitiesDir.appendingPathComponent("\(currentNodeID).keystore")
+            try? FileManager.default.copyItem(at: currentPath, to: backupPath)
+        }
+
+        // Switch to new identity
+        try? FileManager.default.removeItem(at: currentPath)
+        try? FileManager.default.copyItem(at: targetPath, to: currentPath)
+
+        // Reload
+        checkIdentity()
+    }
+
+    /// Import enrollment bundle and create local keystore (passphrase-free Version 2 format)
+    func importBundle(bundlePath: String) async throws {
+        print("MESHX: Importing bundle from \(bundlePath) (passphrase-free)")
+
+        // Read the bundle to extract seeds
+        let bundleURL = URL(fileURLWithPath: bundlePath)
+        let bundleData = try Data(contentsOf: bundleURL)
+        guard let bundle = try JSONSerialization.jsonObject(with: bundleData) as? [String: Any] else {
+            throw IdentityError.bundleInvalid
+        }
+
+        // Extract seeds from bundle
+        let bundleSeeds = bundle["seeds"] as? [String] ?? []
 
         // Try to call Go service
         if socketConnection != nil {
-            let params: [String: Any] = [
-                "bundlePath": bundlePath,
-                "bundlePassphrase": bundlePassphrase,
-                "localPassphrase": localPassphrase
-            ]
+            let params: [String: Any] = ["bundlePath": bundlePath]
             let response = try await sendRequest("importBundle", params: params)
             if let result = response["result"] as? [String: Any] {
                 await MainActor.run {
                     self.hasIdentity = true
                     self.nodeID = result["nodeID"] as? String ?? ""
+                    self.seeds = bundleSeeds
                     self.isUnlocked = true
                     self.loadMockExitNodes()
+                    self.loadSavedIdentities()
                 }
             }
             return
         }
 
-        // Fall back to local simulation
-        try await Task.sleep(nanoseconds: 1_500_000_000)
-
-        guard localPassphrase.count >= 16 else {
-            throw IdentityError.weakPassphrase
-        }
-
-        guard bundlePassphrase.count >= 8 else {
-            throw IdentityError.invalidPassphrase
+        // Fall back to local import - parse bundle and create keystore
+        guard let identity = bundle["identity"] as? [String: Any],
+              let nodeID = identity["node_id"] as? String,
+              let privateKey = identity["private_key"] as? String,
+              let certificate = identity["certificate"] as? String else {
+            throw IdentityError.bundleInvalid
         }
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let meshxDir = appSupport.appendingPathComponent("MESHX")
         try FileManager.default.createDirectory(at: meshxDir, withIntermediateDirectories: true)
 
+        // Create Version 2 keystore with all data from bundle
+        let keystore: [String: Any] = [
+            "version": 2,
+            "node_id": nodeID,
+            "private_key": privateKey,
+            "certificate": certificate,
+            "seeds": bundleSeeds
+        ]
+
         let keystorePath = meshxDir.appendingPathComponent("identity.keystore")
-        let mockKeystore = """
-        {
-            "version": 1,
-            "node_id": "meshx-\(UUID().uuidString.prefix(8))",
-            "created_at": "\(ISO8601DateFormatter().string(from: Date()))"
-        }
-        """
-        try mockKeystore.write(to: keystorePath, atomically: true, encoding: .utf8)
+        let keystoreData = try JSONSerialization.data(withJSONObject: keystore, options: [.prettyPrinted, .sortedKeys])
+        try keystoreData.write(to: keystorePath)
 
         await MainActor.run {
             self.hasIdentity = true
-            self.nodeID = "meshx-" + UUID().uuidString.prefix(8).lowercased()
+            self.nodeID = nodeID
+            self.seeds = bundleSeeds
             self.isUnlocked = true
             self.loadMockExitNodes()
+            self.loadSavedIdentities()
         }
 
-        print("MESHX: Bundle imported successfully")
+        print("MESHX: Bundle imported successfully - Node: \(nodeID), Seeds: \(bundleSeeds.count)")
     }
 
-    /// Unlock the keystore with passphrase
-    func unlock(passphrase: String) async throws {
-        guard hasIdentity else {
-            throw IdentityError.noIdentity
-        }
-
-        print("MESHX: Unlocking identity...")
-
-        // Try to call Go service
-        if socketConnection != nil {
-            let params = ["passphrase": passphrase]
-            let _ = try await sendRequest("unlock", params: params)
-            await MainActor.run {
-                self.isUnlocked = true
-                self.loadMockExitNodes()
-            }
-            return
-        }
-
-        // Fall back to local simulation
-        try await Task.sleep(nanoseconds: 500_000_000)
-
-        guard passphrase.count >= 16 else {
-            throw IdentityError.invalidPassphrase
-        }
-
-        await MainActor.run {
-            self.isUnlocked = true
-            self.nodeID = "meshx-" + UUID().uuidString.prefix(8).lowercased()
-            self.loadMockExitNodes()
-        }
-    }
-
-    func lock() {
-        isUnlocked = false
-        nodeID = ""
-        if isConnected {
-            disconnect()
-        }
-
-        // Try to call Go service
-        if socketConnection != nil {
-            Task {
-                let _ = try? await sendRequest("lock")
-            }
-        }
-    }
 
     func deleteIdentity() throws {
         // Try to call Go service
@@ -538,6 +627,9 @@ class ConnectionManager: ObservableObject {
                 self.latencyMs = exit.latencyMs
                 self.connectedAt = Date()
 
+                // Enable system-wide proxy so all traffic goes through MESHX
+                self.enableSystemProxy()
+
                 self.startStatsTimer()
             }
 
@@ -559,6 +651,9 @@ class ConnectionManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 500_000_000)
 
             await MainActor.run {
+                // Disable system-wide proxy first
+                self.disableSystemProxy()
+
                 self.state = .disconnected
                 self.isConnected = false
                 self.exitCountry = ""
@@ -603,6 +698,48 @@ class ConnectionManager: ObservableObject {
         statusTimer = nil
     }
 
+    // MARK: - System Proxy Configuration
+
+    /// Enable system-wide SOCKS proxy so all traffic goes through MESHX
+    private func enableSystemProxy() {
+        guard systemProxyEnabled else { return }
+
+        print("MESHX: Enabling system-wide SOCKS proxy")
+        let script = """
+        networkservices=$(networksetup -listallnetworkservices | tail -n +2)
+        while IFS= read -r service; do
+            networksetup -setsocksfirewallproxy "$service" \(socksHost) \(socksPort) 2>/dev/null
+            networksetup -setsocksfirewallproxystate "$service" on 2>/dev/null
+        done <<< "$networkservices"
+        """
+        runShellScript(script)
+        print("MESHX: System proxy enabled - all traffic will route through \(socksHost):\(socksPort)")
+    }
+
+    /// Disable system-wide SOCKS proxy
+    private func disableSystemProxy() {
+        print("MESHX: Disabling system-wide SOCKS proxy")
+        let script = """
+        networkservices=$(networksetup -listallnetworkservices | tail -n +2)
+        while IFS= read -r service; do
+            networksetup -setsocksfirewallproxystate "$service" off 2>/dev/null
+        done <<< "$networkservices"
+        """
+        runShellScript(script)
+        print("MESHX: System proxy disabled")
+    }
+
+    /// Run a shell script
+    private func runShellScript(_ script: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", script]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
+    }
+
     // MARK: - Helpers
 
     func formatBytes(_ bytes: UInt64) -> String {
@@ -622,6 +759,14 @@ class ConnectionManager: ObservableObject {
 }
 
 // MARK: - Models
+
+struct SavedIdentity: Identifiable, Hashable {
+    var id: String { nodeID }
+    let nodeID: String
+    let name: String
+    let seeds: [String]
+    let createdAt: Date
+}
 
 struct ExitNode: Identifiable, Hashable {
     let id = UUID()
@@ -644,16 +789,12 @@ struct ExitNode: Identifiable, Hashable {
 
 enum IdentityError: LocalizedError {
     case noIdentity
-    case invalidPassphrase
-    case weakPassphrase
     case bundleInvalid
     case bundleExpired
 
     var errorDescription: String? {
         switch self {
         case .noIdentity: return "No identity configured"
-        case .invalidPassphrase: return "Invalid passphrase"
-        case .weakPassphrase: return "Passphrase must be at least 16 characters"
         case .bundleInvalid: return "Invalid enrollment bundle"
         case .bundleExpired: return "Enrollment bundle has expired"
         }

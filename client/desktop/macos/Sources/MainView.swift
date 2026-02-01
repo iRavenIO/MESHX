@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MainView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
+    @Environment(\.openSettings) private var openSettings
     @State private var isHovering = false
 
     var body: some View {
@@ -61,9 +62,7 @@ struct MainView: View {
                     .cornerRadius(4)
             }
 
-            Button(action: {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-            }) {
+            Button(action: { openSettings() }) {
                 Image(systemName: "gear")
                     .font(.system(size: 16))
                     .foregroundColor(.white.opacity(0.7))
@@ -331,6 +330,7 @@ struct MainView: View {
             return avgA < avgB
         }
     }
+
 }
 
 // MARK: - Color Extension

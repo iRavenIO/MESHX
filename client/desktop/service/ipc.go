@@ -211,39 +211,19 @@ func (s *IPCServer) handleRequest(req *IPCRequest) *IPCResponse {
 
 	case "importBundle":
 		var params struct {
-			BundlePath       string `json:"bundlePath"`
-			BundlePassphrase string `json:"bundlePassphrase"`
-			LocalPassphrase  string `json:"localPassphrase"`
+			BundlePath string `json:"bundlePath"`
 		}
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			resp.Error = "invalid params"
 			return resp
 		}
-		nodeID, err := s.ImportBundle(params.BundlePath, params.BundlePassphrase, params.LocalPassphrase)
+		nodeID, err := s.ImportBundle(params.BundlePath)
 		if err != nil {
 			resp.Error = err.Error()
 			return resp
 		}
 		data, _ := json.Marshal(map[string]string{"nodeID": nodeID})
 		resp.Result = data
-
-	case "unlock":
-		var params struct {
-			Passphrase string `json:"passphrase"`
-		}
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			resp.Error = "invalid params"
-			return resp
-		}
-		if err := s.Unlock(params.Passphrase); err != nil {
-			resp.Error = err.Error()
-			return resp
-		}
-		resp.Result = json.RawMessage(`{"success":true}`)
-
-	case "lock":
-		s.Lock()
-		resp.Result = json.RawMessage(`{"success":true}`)
 
 	case "deleteIdentity":
 		if err := s.DeleteIdentity(); err != nil {
@@ -456,9 +436,10 @@ func (s *IPCServer) HasIdentity() (hasIdentity, isUnlocked bool, nodeID string) 
 	return
 }
 
-// ImportBundle imports an enrollment bundle.
-func (s *IPCServer) ImportBundle(bundlePath, bundlePassphrase, localPassphrase string) (string, error) {
-	err := s.identityMgr.ImportBundle(bundlePath, bundlePassphrase, localPassphrase)
+// ImportBundle imports an enrollment bundle (passphrase-free Version 2 format).
+func (s *IPCServer) ImportBundle(bundlePath string) (string, error) {
+	// Use ImportBundleSimple for passphrase-free import
+	err := s.identityMgr.ImportBundleSimple(bundlePath, "")
 	if err != nil {
 		return "", err
 	}
@@ -469,16 +450,6 @@ func (s *IPCServer) ImportBundle(bundlePath, bundlePassphrase, localPassphrase s
 	}
 
 	return ident.NodeID, nil
-}
-
-// Unlock unlocks the identity.
-func (s *IPCServer) Unlock(passphrase string) error {
-	return s.identityMgr.Unlock(passphrase)
-}
-
-// Lock locks the identity.
-func (s *IPCServer) Lock() {
-	s.identityMgr.Lock()
 }
 
 // DeleteIdentity deletes the identity.

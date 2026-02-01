@@ -5,9 +5,6 @@ struct OnboardingView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @State private var currentStep: OnboardingStep = .welcome
     @State private var bundlePath: String = ""
-    @State private var bundlePassphrase: String = ""
-    @State private var localPassphrase: String = ""
-    @State private var confirmPassphrase: String = ""
     @State private var isImporting: Bool = false
     @State private var errorMessage: String = ""
     @State private var showFilePicker: Bool = false
@@ -15,7 +12,7 @@ struct OnboardingView: View {
     enum OnboardingStep {
         case welcome
         case selectBundle
-        case enterPassphrases
+        case confirmImport
         case importing
         case complete
     }
@@ -32,8 +29,8 @@ struct OnboardingView: View {
                     welcomeStep
                 case .selectBundle:
                     selectBundleStep
-                case .enterPassphrases:
-                    enterPassphrasesStep
+                case .confirmImport:
+                    confirmImportStep
                 case .importing:
                     importingStep
                 case .complete:
@@ -59,7 +56,7 @@ struct OnboardingView: View {
             case .success(let files):
                 if let file = files.first {
                     bundlePath = file.path
-                    currentStep = .enterPassphrases
+                    currentStep = .confirmImport
                 }
             case .failure(let error):
                 errorMessage = error.localizedDescription
@@ -219,17 +216,17 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Enter Passphrases Step
-    private var enterPassphrasesStep: some View {
+    // MARK: - Confirm Import Step (No Passphrase Required)
+    private var confirmImportStep: some View {
         VStack(spacing: 24) {
             Spacer()
 
             VStack(spacing: 12) {
-                Image(systemName: "key.fill")
+                Image(systemName: "checkmark.shield.fill")
                     .font(.system(size: 48))
                     .foregroundColor(Color(hex: "00d4ff"))
 
-                Text("Set Up Security")
+                Text("Ready to Import")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(.white)
             }
@@ -259,50 +256,17 @@ struct OnboardingView: View {
                     .cornerRadius(8)
                 }
 
-                // Bundle passphrase
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Bundle Passphrase")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.5))
-                    SecureField("Enter passphrase from administrator", text: $bundlePassphrase)
-                        .textFieldStyle(.plain)
-                        .padding(12)
-                        .background(Color.white.opacity(0.05))
-                        .cornerRadius(8)
-                        .foregroundColor(.white)
+                // Info box
+                HStack(spacing: 12) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundColor(Color(hex: "00d4ff"))
+                    Text("Your identity will be stored securely on this device. No passphrase required.")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.6))
                 }
-
-                Divider()
-                    .background(Color.white.opacity(0.1))
-
-                // Local passphrase
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Create Local Passphrase")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.5))
-                    Text("This passphrase will protect your identity on this device. Minimum 16 characters.")
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(0.4))
-                    SecureField("Create a strong passphrase", text: $localPassphrase)
-                        .textFieldStyle(.plain)
-                        .padding(12)
-                        .background(Color.white.opacity(0.05))
-                        .cornerRadius(8)
-                        .foregroundColor(.white)
-                }
-
-                // Confirm passphrase
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Confirm Passphrase")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.5))
-                    SecureField("Confirm your passphrase", text: $confirmPassphrase)
-                        .textFieldStyle(.plain)
-                        .padding(12)
-                        .background(Color.white.opacity(0.05))
-                        .cornerRadius(8)
-                        .foregroundColor(.white)
-                }
+                .padding(12)
+                .background(Color(hex: "00d4ff").opacity(0.1))
+                .cornerRadius(8)
             }
             .padding(.horizontal, 40)
 
@@ -322,7 +286,7 @@ struct OnboardingView: View {
                 .foregroundColor(.white.opacity(0.6))
 
                 Button(action: importBundle) {
-                    Text("Import & Continue")
+                    Text("Import & Connect")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 24)
@@ -345,36 +309,23 @@ struct OnboardingView: View {
     }
 
     private var canImport: Bool {
-        !bundlePath.isEmpty &&
-        !bundlePassphrase.isEmpty &&
-        localPassphrase.count >= 16 &&
-        localPassphrase == confirmPassphrase
+        !bundlePath.isEmpty
     }
 
     private func importBundle() {
         errorMessage = ""
-
-        guard localPassphrase == confirmPassphrase else {
-            errorMessage = "Passphrases do not match"
-            return
-        }
-
         currentStep = .importing
 
         Task {
             do {
-                try await connectionManager.importBundle(
-                    bundlePath: bundlePath,
-                    bundlePassphrase: bundlePassphrase,
-                    localPassphrase: localPassphrase
-                )
+                try await connectionManager.importBundle(bundlePath: bundlePath)
                 await MainActor.run {
                     currentStep = .complete
                 }
             } catch {
                 await MainActor.run {
                     errorMessage = error.localizedDescription
-                    currentStep = .enterPassphrases
+                    currentStep = .confirmImport
                 }
             }
         }
