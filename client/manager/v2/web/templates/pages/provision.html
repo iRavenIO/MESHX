@@ -172,10 +172,26 @@
                 </div>
             </div>
 
-            <!-- Cloud-init -->
+            <!-- Cloud-init info box -->
+            <div class="p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
+                <div class="flex">
+                    <svg class="w-5 h-5 text-blue-600 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <div>
+                        <h4 class="text-sm font-medium text-blue-800 dark:text-blue-200">Automatic Docker Setup</h4>
+                        <p class="text-sm text-blue-700 dark:text-blue-300 mt-1">
+                            Docker and the MESHX image will be installed automatically via cloud-init. The service will be ready for enrollment after provisioning.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Custom Cloud-init (advanced) -->
             <div>
-                <label class="block text-sm font-medium mb-2">Cloud-init Script (Optional)</label>
-                <textarea x-model="config.cloud_init" rows="6" placeholder="#cloud-config&#10;&#10;packages:&#10;  - wireguard" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm"></textarea>
+                <label class="block text-sm font-medium mb-2">Additional Cloud-init Script (Optional)</label>
+                <textarea x-model="config.cloud_init" rows="4" placeholder="# Add custom commands here (will be merged with MESHX setup)&#10;# Example: install wireguard&#10;packages:&#10;  - wireguard" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm"></textarea>
+                <p class="text-xs text-slate-500 mt-1">Your custom cloud-init will be merged with the automatic Docker/MESHX setup.</p>
             </div>
         </div>
 
@@ -423,59 +439,41 @@ function provisionWizard() {
             this.error = '';
 
             try {
-                const spec = {
-                    name: this.config.node_name,
+                // Use the unified provision API which handles cloud-init generation
+                const req = {
+                    provider_account_id: this.selectedAccountId,
                     region: this.config.region,
                     size: this.config.size,
                     image: this.config.image,
+                    role: this.config.role,
                     ssh_key_ids: this.config.ssh_key ? [this.config.ssh_key] : [],
-                    user_data: this.config.cloud_init,
+                    user_data: this.config.cloud_init, // Custom user script (merged with auto-generated)
                     tags: ['meshx', this.config.role]
                 };
 
-                const resp = await fetch(`/api/providers/${this.selectedAccountId}/servers`, {
+                const resp = await fetch('/api/provision/cloud', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify(spec)
+                    body: JSON.stringify(req)
                 });
 
                 if (!resp.ok) {
-                    const errorText = await resp.text();
-                    throw new Error(errorText || 'Failed to create server');
+                    const data = await resp.json();
+                    throw new Error(data.error || 'Failed to provision server');
                 }
 
-                const server = await resp.json();
+                const result = await resp.json();
 
-                // Also register as a node in the local database
-                const nodeResp = await fetch('/api/nodes', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        name: this.config.node_name,
-                        role: this.config.role,
-                        platform: 'linux',
-                        region: this.config.region,
-                        provider: this.selectedProvider,
-                        provider_id: server.id,
-                        ip_address: server.ipv4 || '',
-                        group_id: this.config.group_id || null
-                    })
-                });
-
-                if (nodeResp.ok) {
-                    window.location.href = '/nodes';
+                if (result.success) {
+                    // Redirect to the new node's detail page
+                    window.location.href = '/nodes/' + result.node_id;
                 } else {
-                    // Server created but node registration failed
-                    alert('Server created (ID: ' + server.id + ') but node registration failed. You can add it manually.');
-                    window.location.href = '/servers';
+                    throw new Error(result.error || 'Provisioning failed');
                 }
             } catch (err) {
                 this.error = 'Deployment failed: ' + err.message;
-                alert(this.error);
             } finally {
                 this.deploying = false;
             }

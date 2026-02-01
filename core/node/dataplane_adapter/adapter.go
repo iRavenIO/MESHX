@@ -80,9 +80,10 @@ type QUICSessionIO struct {
 	chunksSent     uint64
 	chunksReceived uint64
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	closeOnce sync.Once
 
 	logger *zap.Logger
 }
@@ -261,10 +262,12 @@ func (sio *QUICSessionIO) sendChunkDirect(chunk *proto.Chunk) error {
 
 // Close closes the session I/O
 func (sio *QUICSessionIO) Close() error {
-	sio.cancel()          // Signal all workers to stop
-	sio.wg.Wait()         // Wait for all workers (send + handlers) to exit
-	close(sio.chunkQueue) // Close outbound queue
-	close(sio.handlerQueue) // Close inbound handler queue
+	sio.closeOnce.Do(func() {
+		sio.cancel()            // Signal all workers to stop
+		sio.wg.Wait()           // Wait for all workers (send + handlers) to exit
+		close(sio.chunkQueue)   // Close outbound queue
+		close(sio.handlerQueue) // Close inbound handler queue
+	})
 	return nil
 }
 

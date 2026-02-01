@@ -69,6 +69,11 @@ func (qt *QUICTransport) Accept(ctx context.Context) (quic.Connection, error) {
 
 // Dial connects to a remote address
 func (qt *QUICTransport) Dial(ctx context.Context, addr string) (quic.Connection, error) {
+	// Strip quic:// prefix if present
+	if len(addr) > 7 && addr[:7] == "quic://" {
+		addr = addr[7:]
+	}
+
 	udpAddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err

@@ -1,11 +1,9 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/auth"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/ssh"
@@ -272,188 +270,10 @@ func (s *Server) handleAPIInstallConfirmHost(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// InstallRunRequest is the request to run installation.
-type InstallRunRequest struct {
-	NodeID     string `json:"node_id"`
-	Operator   string `json:"operator"`
-	AckPhrase  string `json:"ack_phrase"`
-	SSHKeyPath string `json:"ssh_key_path"`
-	GitRef     string `json:"git_ref"`
-	UseHTTPS   bool   `json:"use_https"`
-}
-
-// InstallRunResponse is the response for install run.
-type InstallRunResponse struct {
-	Success   bool              `json:"success"`
-	Error     string            `json:"error,omitempty"`
-	Steps     []ssh.StepResult  `json:"steps,omitempty"`
-	GitCommit string            `json:"git_commit,omitempty"`
-	NodeStatus string           `json:"node_status,omitempty"`
-}
-
-// RequiredAckPhrase is the required acknowledgment phrase for installation.
-const RequiredAckPhrase = "I acknowledge this will run remote commands on a VM"
-
-// handleAPIInstallRun runs the installation.
-func (s *Server) handleAPIInstallRun(w http.ResponseWriter, r *http.Request) {
-	operator := auth.GetOperatorFromContext(r.Context())
-
-	var req InstallRunRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.jsonError(w, "Invalid request", http.StatusBadRequest)
-		return
-	}
-
-	resp := &InstallRunResponse{}
-
-	// Validate required fields
-	if req.Operator == "" {
-		resp.Error = "Operator name is required"
-		jsonResponse(w, http.StatusBadRequest, resp)
-		return
-	}
-
-	if req.AckPhrase != RequiredAckPhrase {
-		resp.Error = "Invalid acknowledgment phrase"
-		jsonResponse(w, http.StatusBadRequest, resp)
-		return
-	}
-
-	// Get node
-	node, err := s.nodes.Get(req.NodeID)
-	if err != nil || node == nil {
-		resp.Error = "Node not found"
-		jsonResponse(w, http.StatusNotFound, resp)
-		return
-	}
-
-	// Check eligibility
-	eligible, reason := s.checkInstallEligibility(node)
-	if !eligible {
-		resp.Error = reason
-		jsonResponse(w, http.StatusBadRequest, resp)
-		return
-	}
-
-	if s.sshClient == nil {
-		resp.Error = "SSH client not initialized"
-		jsonResponse(w, http.StatusInternalServerError, resp)
-		return
-	}
-
-	// Get SSH key path - priority: provider account > global settings > request
-	sshKeyPath := ""
-	sshUser := "root"
-
-	// First, try to get SSH settings from provider account (highest priority)
-	if node.Provider != "" {
-		providerAccounts, _ := s.providers.ListByProvider(store.ProviderType(node.Provider))
-		for _, pa := range providerAccounts {
-			if pa.SSHKeyPath != "" {
-				sshKeyPath = pa.SSHKeyPath
-				if pa.SSHUser != "" {
-					sshUser = pa.SSHUser
-				}
-				break
-			}
-		}
-	}
-
-	// Fall back to global SSH settings
-	if sshKeyPath == "" {
-		sshSettings, _ := s.settings.GetSSHSettings()
-		if sshSettings != nil && sshSettings.KeyPath != "" {
-			sshKeyPath = sshSettings.KeyPath
-			if sshSettings.DefaultUser != "" {
-				sshUser = sshSettings.DefaultUser
-			}
-		}
-	}
-
-	// Finally, use the request's SSH key path if nothing else is configured
-	if sshKeyPath == "" && req.SSHKeyPath != "" {
-		sshKeyPath = req.SSHKeyPath
-	}
-
-	s.sshClient.SetKeyPath(sshKeyPath)
-	_ = sshUser // Will be used when connecting
-
-	// Get git ref and token from settings
-	gitRef := req.GitRef
-	gitToken := ""
-	sshSettings, _ := s.settings.GetSSHSettings()
-	if sshSettings != nil {
-		if gitRef == "" && sshSettings.GitRef != "" {
-			gitRef = sshSettings.GitRef
-		}
-		gitToken = sshSettings.GitToken
-	}
-	if gitRef == "" {
-		gitRef = "main"
-	}
-
-	// Log install request
-	s.audit.LogSuccess(operator, "INSTALL_REQUESTED", "node", node.ID,
-		fmt.Sprintf("Install requested by %s for %s (%s). Git ref: %s",
-			req.Operator, node.Name, node.IPAddress, gitRef))
-
-	// Create installer
-	installer := ssh.NewInstaller(s.sshClient)
-
-	// Create install config
-	installCfg := ssh.InstallConfig{
-		NodeName:  node.Name,
-		NodeRole:  string(node.Role),
-		GitRef:    gitRef,
-		GitToken:  gitToken,
-		UseHTTPS:  req.UseHTTPS,
-		SkipTests: true,
-		Operator:  req.Operator,
-	}
-
-	// Run installation with context timeout (15 minutes)
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
-	defer cancel()
-
-	result, err := installer.Install(ctx, node.IPAddress, 22, "root", installCfg, func(step ssh.StepResult) {
-		// Log each step
-		outcome := "INSTALL_STEP_SUCCESS"
-		if !step.Success {
-			outcome = "INSTALL_STEP_FAILED"
-		}
-		s.audit.LogSuccess(operator, outcome, "node", node.ID,
-			fmt.Sprintf("Step %s: %s (%.2fs)", step.Step, step.Error, step.Elapsed.Seconds()))
-	})
-
-	resp.Steps = result.Steps
-	resp.GitCommit = result.GitCommit
-
-	if err != nil {
-		resp.Error = err.Error()
-		s.audit.LogFailure(operator, "INSTALL_FAILED", "node", node.ID,
-			fmt.Sprintf("Installation failed for %s", node.Name), err.Error())
-		jsonResponse(w, http.StatusOK, resp)
-		return
-	}
-
-	// Update node status to INSTALLED
-	if err := s.nodes.TransitionStatus(node.ID, store.NodeStatusInstalled); err != nil {
-		resp.Error = "Installation completed but failed to update node status: " + err.Error()
-		s.audit.LogFailure(operator, "INSTALL_STATUS_UPDATE_FAILED", "node", node.ID,
-			"Failed to update node status to installed", err.Error())
-		jsonResponse(w, http.StatusOK, resp)
-		return
-	}
-
-	resp.Success = true
-	resp.NodeStatus = string(store.NodeStatusInstalled)
-
-	s.audit.LogSuccess(operator, "INSTALL_SUCCESS", "node", node.ID,
-		fmt.Sprintf("Installation completed for %s. Git commit: %s. Status: installed",
-			node.Name, result.GitCommit))
-
-	jsonResponse(w, http.StatusOK, resp)
-}
+// NOTE: SSH-based installation (handleAPIInstallRun) has been removed.
+// Docker and MESHX are now installed automatically via cloud-init during VM provisioning.
+// The enrollment deployment step (/api/enrollment/deploy) handles artifact deployment
+// and service activation via SSH.
 
 // handleAPISSHSettingsGet returns the current SSH settings.
 func (s *Server) handleAPISSHSettingsGet(w http.ResponseWriter, r *http.Request) {

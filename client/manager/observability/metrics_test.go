@@ -66,9 +66,9 @@ func TestCollectSnapshot_ReflectsState(t *testing.T) {
 	counters, registry, logger := newTestDeps(t)
 
 	// Add a node and audit entry.
-	registry.AddNode(store.Node{
+	registry.AddNode(store.LegacyNode{
 		Name:     "test-node",
-		Role:     store.RoleRelay,
+		Role:     store.LegacyRoleRelay,
 		Platform: "linux",
 	})
 	logger.Write(audit.Entry{

@@ -35,17 +35,16 @@ func DefaultFirewallSpec(nodeName string) provider.FirewallSpec {
 		OutboundRules: []provider.FirewallRule{
 			{
 				Protocol:     "tcp",
-				Ports:        "0-65535",
+				Ports:        "1-65535",
 				Destinations: []string{"0.0.0.0/0"},
 			},
 			{
 				Protocol:     "udp",
-				Ports:        "0-65535",
+				Ports:        "1-65535",
 				Destinations: []string{"0.0.0.0/0"},
 			},
 			{
 				Protocol:     "icmp",
-				Ports:        "",
 				Destinations: []string{"0.0.0.0/0"},
 			},
 		},

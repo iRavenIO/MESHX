@@ -13,9 +13,10 @@ import (
 type ArtifactType string
 
 const (
-	ArtifactTypeEnrollment ArtifactType = "enrollment"
-	ArtifactTypeRevocation ArtifactType = "revocation"
-	ArtifactTypeRotation   ArtifactType = "rotation"
+	ArtifactTypeEnrollment   ArtifactType = "enrollment"
+	ArtifactTypeClientBundle ArtifactType = "client_bundle"
+	ArtifactTypeRevocation   ArtifactType = "revocation"
+	ArtifactTypeRotation     ArtifactType = "rotation"
 )
 
 // Artifact represents a cryptographic artifact (enrollment key, revocation cert, etc.).
@@ -152,6 +153,36 @@ func (s *ArtifactStore) GetLatestByNodeAndType(nodeID string, artifactType Artif
 		FROM artifacts WHERE node_id = ? AND type = ?
 		ORDER BY created_at DESC LIMIT 1
 	`, nodeID, artifactType).Scan(&artifact.ID, &artifact.NodeID, &artifact.Type, &artifact.Payload, &signature, &artifact.CreatedBy, &artifact.CreatedAt, &expiresAt, &consumedAt)
+
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get latest artifact: %w", err)
+	}
+
+	artifact.Signature = signature
+	if expiresAt.Valid {
+		artifact.ExpiresAt = &expiresAt.Time
+	}
+	if consumedAt.Valid {
+		artifact.ConsumedAt = &consumedAt.Time
+	}
+
+	return artifact, nil
+}
+
+// GetLatestForNode retrieves the most recent artifact for a node (any type).
+func (s *ArtifactStore) GetLatestForNode(nodeID string) (*Artifact, error) {
+	artifact := &Artifact{}
+	var expiresAt, consumedAt sql.NullTime
+	var signature []byte
+
+	err := s.db.QueryRow(`
+		SELECT id, node_id, type, payload, signature, created_by, created_at, expires_at, consumed_at
+		FROM artifacts WHERE node_id = ?
+		ORDER BY created_at DESC LIMIT 1
+	`, nodeID).Scan(&artifact.ID, &artifact.NodeID, &artifact.Type, &artifact.Payload, &signature, &artifact.CreatedBy, &artifact.CreatedAt, &expiresAt, &consumedAt)
 
 	if err == sql.ErrNoRows {
 		return nil, nil

@@ -274,13 +274,17 @@ func (c *Client) OpenFlow(ctx context.Context, exitNodeID []byte, dest string) (
 		ReplayWindow: dataplane.NewReplayWindow(recvCfg.ReplayWindowSize, 0),
 	}
 
+	// Create FlowReceiver for proper reassembly (Phase 5.8)
+	flowReceiver := dataplane.NewFlowReceiver(flowID, dataplane.DirectionDownlink, 0, recvCfg)
+
 	// Create FlowConn
 	flowConn := &FlowConn{
-		client:   c,
-		flow:     flow,
-		readBuf:  make([]byte, 0, 64*1024),
-		readCond: sync.NewCond(&sync.Mutex{}),
-		logger:   c.logger,
+		client:       c,
+		flow:         flow,
+		readBuf:      make([]byte, 0, 64*1024),
+		readCond:     sync.NewCond(&sync.Mutex{}),
+		flowReceiver: flowReceiver,
+		logger:       c.logger,
 	}
 
 	// Store flow
@@ -523,11 +527,25 @@ func (c *Client) handleIncomingChunk(from gossip.NodeID, chunk *proto.Chunk) {
 		zap.Uint64("seq", hopHeader.ChunkSeq),
 		zap.Int("payload_len", len(chunkPayload.Payload)))
 
-	// 6. Pass to flow.Receiver.OnChunk() for reassembly
-	// For Phase 5.5 MVP: simplified - assume in-order delivery
+	// 6. Pass to FlowReceiver.OnChunk() for proper reassembly (Phase 5.8)
+	// This handles out-of-order chunks and delivers them in correct order
+	delivered, _, err := flowConn.flowReceiver.OnChunk(
+		hopHeader.ChunkSeq,
+		chunkPayload.Payload,
+		false, // isRetransmit
+		false, // hasECN
+	)
+	if err != nil {
+		c.logger.Debug("Chunk processing error",
+			zap.String("flow_id", hex.EncodeToString(flowID[:8])),
+			zap.Error(err))
+		return
+	}
 
-	// 7. Deliver to FlowConn read buffer
-	flowConn.appendToReadBuffer(chunkPayload.Payload)
+	// 7. Deliver reassembled (in-order) chunks to FlowConn read buffer
+	for _, chunk := range delivered {
+		flowConn.appendToReadBuffer(chunk.Payload)
+	}
 }
 
 // Close closes the client and all flows

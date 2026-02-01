@@ -126,22 +126,21 @@ func TestGetInstallSteps(t *testing.T) {
 
 	steps := GetInstallSteps(cfg)
 
-	// Verify we have all expected steps
+	// Verify we have all expected steps for Docker-based installation
 	expectedSteps := []string{
 		"create_directories",
 		"set_permissions",
-		"install_dependencies",
-		"install_go",
-		"verify_go",
-		"clone_repo",
-		"get_commit",
-		"build_node",
+		"install_docker",
+		"verify_docker",
+		"pull_image",
+		"get_image_digest",
+		"stop_existing",
 		"create_config",
 		"create_service",
 		"reload_systemd",
 		"disable_service",
-		"verify_install",
 		"verify_config",
+		"verify_image",
 		"final_status",
 	}
 
@@ -155,11 +154,14 @@ func TestGetInstallSteps(t *testing.T) {
 		}
 	}
 
-	// Verify clone uses HTTPS
+	// Verify Docker image pull command
 	for _, step := range steps {
-		if step.Name == "clone_repo" {
-			if !contains(step.Command, "https://github.com") {
-				t.Error("expected HTTPS clone URL")
+		if step.Name == "pull_image" {
+			if !contains(step.Command, "docker pull") {
+				t.Error("expected docker pull command")
+			}
+			if !contains(step.Command, "meshx-relay") {
+				t.Error("expected meshx-relay image for relay role")
 			}
 		}
 	}

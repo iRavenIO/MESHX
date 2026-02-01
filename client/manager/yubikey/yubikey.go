@@ -21,11 +21,12 @@ package yubikey
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 )
@@ -38,6 +39,8 @@ var (
 	ErrSessionExpired  = errors.New("unlock session expired — re-authenticate required")
 	ErrNotUnlocked     = errors.New("panel not unlocked — YubiKey authentication required")
 	ErrSignFailed      = errors.New("signing failed — YubiKey error")
+	ErrPINRequired     = errors.New("PIN is required for YubiKey authentication")
+	ErrPINInvalid      = errors.New("invalid PIN — authentication denied")
 )
 
 const (
@@ -80,8 +83,10 @@ type DeviceInfo struct {
 	SerialNumber string
 	FirmwareVer  string
 	SigningKey   KeyState
-	PublicKey    ed25519.PublicKey // Populated if signing key is present
-	Fingerprint  string          // Hex-encoded SHA-256 of public key (first 16 bytes for display)
+	PublicKey    crypto.PublicKey // Populated if signing key is present (ECDSA or Ed25519)
+	Fingerprint  string          // Hex-encoded SHA-256 of PKIX-marshaled key (first 16 chars)
+	KeyAlgo      string          // "ECDSA P-256", "Ed25519", etc.
+	SlotName     string          // "9A", "9C", "9E", "9D"
 }
 
 // Session represents a short-lived unlock session.
@@ -101,6 +106,7 @@ type SignRequest struct {
 	ArtifactType string // "enrollment", "revoke", "rotate", "profile"
 	Payload      []byte // The data to be signed
 	Operator     string // Operator identity (required for sensitive actions)
+	PIN          string // YubiKey PIN (required for PIV operations)
 }
 
 // SignResult holds the output of a signing operation.
@@ -131,8 +137,8 @@ func (m *Manager) DetectDevice() (*DeviceInfo, error) {
 }
 
 // Unlock performs a challenge-response exchange to create an unlock session.
-// Requires YubiKey presence and successful challenge signature.
-func (m *Manager) Unlock(ctx context.Context) (*Session, error) {
+// Requires YubiKey presence, valid PIN, and successful challenge signature.
+func (m *Manager) Unlock(ctx context.Context, pin string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -145,20 +151,30 @@ func (m *Manager) Unlock(ctx context.Context) (*Session, error) {
 		return nil, ErrNoYubiKey
 	}
 
+	// Validate PIN is provided.
+	if pin == "" {
+		return nil, ErrPINRequired
+	}
+
 	// Generate random challenge.
 	challenge := make([]byte, ChallengeSize)
 	if _, err := rand.Read(challenge); err != nil {
 		return nil, fmt.Errorf("generate challenge: %w", err)
 	}
 
-	// Request challenge signature from YubiKey (requires touch).
+	// Request challenge signature from YubiKey (requires touch + PIN).
 	ctx, cancel := context.WithTimeout(ctx, TouchTimeout)
 	defer cancel()
 
-	_, err = m.signer.SignChallenge(ctx, challenge)
+	_, err = m.signer.SignChallenge(ctx, challenge, pin)
 	if err != nil {
+		// Log exact error for debugging
+		fmt.Fprintf(os.Stderr, "SignChallenge error: %v (type %T)\n", err, err)
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, ErrTouchTimeout
+		}
+		if errors.Is(err, ErrPINInvalid) {
+			return nil, ErrPINInvalid
 		}
 		return nil, ErrTouchDenied
 	}
@@ -191,6 +207,7 @@ func (m *Manager) IsUnlocked() bool {
 //   - YubiKey present with signing key
 //   - Fresh YubiKey touch (not cached from unlock)
 //   - Non-empty operator identity for sensitive actions
+//   - Valid PIN for PIV operations
 func (m *Manager) Sign(ctx context.Context, req SignRequest) (*SignResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -198,6 +215,11 @@ func (m *Manager) Sign(ctx context.Context, req SignRequest) (*SignResult, error
 	// Validate operator identity.
 	if req.Operator == "" {
 		return nil, fmt.Errorf("operator identity required for signing")
+	}
+
+	// Validate PIN is provided.
+	if req.PIN == "" {
+		return nil, ErrPINRequired
 	}
 
 	// Check device presence.
@@ -216,10 +238,13 @@ func (m *Manager) Sign(ctx context.Context, req SignRequest) (*SignResult, error
 	ctx, cancel := context.WithTimeout(ctx, TouchTimeout)
 	defer cancel()
 
-	sig, err := m.signer.SignPayload(ctx, req.Payload)
+	sig, err := m.signer.SignPayload(ctx, req.Payload, req.PIN)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, ErrTouchTimeout
+		}
+		if errors.Is(err, ErrPINInvalid) {
+			return nil, ErrPINInvalid
 		}
 		return nil, ErrSignFailed
 	}
@@ -247,9 +272,11 @@ type DeviceDetector interface {
 // TouchSigner abstracts YubiKey touch-required signing operations.
 type TouchSigner interface {
 	// SignChallenge signs a random challenge (for unlock session verification).
-	SignChallenge(ctx context.Context, challenge []byte) ([]byte, error)
+	// PIN is required for PIV operations.
+	SignChallenge(ctx context.Context, challenge []byte, pin string) ([]byte, error)
 	// SignPayload signs artifact payload (for authority artifact creation).
-	SignPayload(ctx context.Context, payload []byte) ([]byte, error)
+	// PIN is required for PIV operations.
+	SignPayload(ctx context.Context, payload []byte, pin string) ([]byte, error)
 }
 
 // --- Test stubs ---
@@ -275,7 +302,7 @@ type StubTouchSigner struct {
 	Delay time.Duration
 }
 
-func (s *StubTouchSigner) SignChallenge(ctx context.Context, challenge []byte) ([]byte, error) {
+func (s *StubTouchSigner) SignChallenge(ctx context.Context, challenge []byte, pin string) ([]byte, error) {
 	if s.Delay > 0 {
 		select {
 		case <-time.After(s.Delay):
@@ -287,12 +314,12 @@ func (s *StubTouchSigner) SignChallenge(ctx context.Context, challenge []byte) (
 		return nil, ErrTouchDenied
 	}
 	// Return a deterministic fake signature for testing.
-	sig := make([]byte, ed25519.SignatureSize)
+	sig := make([]byte, 64)
 	copy(sig, challenge[:32])
 	return sig, nil
 }
 
-func (s *StubTouchSigner) SignPayload(ctx context.Context, payload []byte) ([]byte, error) {
+func (s *StubTouchSigner) SignPayload(ctx context.Context, payload []byte, pin string) ([]byte, error) {
 	if s.Delay > 0 {
 		select {
 		case <-time.After(s.Delay):
@@ -303,7 +330,7 @@ func (s *StubTouchSigner) SignPayload(ctx context.Context, payload []byte) ([]by
 	if !s.Approved {
 		return nil, ErrTouchDenied
 	}
-	sig := make([]byte, ed25519.SignatureSize)
+	sig := make([]byte, 64)
 	copy(sig, payload[:min(len(payload), 32)])
 	return sig, nil
 }

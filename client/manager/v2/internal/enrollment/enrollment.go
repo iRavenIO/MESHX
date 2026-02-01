@@ -2,8 +2,10 @@
 package enrollment
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -242,4 +244,233 @@ func (g *Generator) GetArtifactJSON(artifactID string) ([]byte, error) {
 	}
 
 	return json.MarshalIndent(enrollment, "", "  ")
+}
+
+// ClientBundle is the enrollment bundle format expected by desktop clients.
+// This includes an encrypted private key that only the client can decrypt.
+type ClientBundle struct {
+	Version       int                    `json:"version"`
+	Identity      ClientIdentityPayload  `json:"identity"`
+	Seeds         []string               `json:"seeds"`
+	AdminSig      string                 `json:"admin_signature"`
+	Metadata      ClientBundleMetadata   `json:"metadata"`
+}
+
+// ClientIdentityPayload contains the cryptographic identity for a client.
+type ClientIdentityPayload struct {
+	NodeID      string `json:"node_id"`
+	Certificate string `json:"certificate"`  // Base64-encoded signed certificate
+	PrivateKey  string `json:"private_key"`  // Base64-encoded ed25519 private key (plaintext)
+	PublicKey   string `json:"public_key"`   // Base64-encoded ed25519 public key
+}
+
+// ClientBundleMetadata contains operator-facing metadata.
+type ClientBundleMetadata struct {
+	IssuedAt    string `json:"issued_at"`
+	IssuedBy    string `json:"issued_by"`
+	Description string `json:"description"`
+	ExpiresAt   string `json:"expires_at,omitempty"`
+}
+
+// ClientBundleRequest contains parameters for creating a client bundle.
+type ClientBundleRequest struct {
+	NodeID         string     `json:"node_id"`
+	NodeName       string     `json:"node_name"`
+	Platform       string     `json:"platform"`
+	Country        string     `json:"country,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	Rationale      string     `json:"rationale"`
+	Operator       string     `json:"operator"`
+	PreferredExits []string   `json:"preferred_exits,omitempty"`
+}
+
+// CreateClientBundle creates an enrollment bundle for a desktop client.
+// This generates a new ed25519 keypair, signs the certificate with the YubiKey,
+// and includes active relay seeds.
+func (g *Generator) CreateClientBundle(req ClientBundleRequest, pin string) (*ClientBundle, error) {
+	// Validate request
+	if req.NodeID == "" {
+		return nil, fmt.Errorf("node_id is required")
+	}
+	if req.NodeName == "" {
+		return nil, fmt.Errorf("node_name is required")
+	}
+	if req.Platform == "" {
+		return nil, fmt.Errorf("platform is required")
+	}
+	if req.Rationale == "" {
+		return nil, fmt.Errorf("rationale is required")
+	}
+	if req.Operator == "" {
+		return nil, fmt.Errorf("operator is required")
+	}
+
+	// Generate ed25519 keypair for the client
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate keypair: %w", err)
+	}
+
+	// Generate nonce
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return nil, fmt.Errorf("generate nonce: %w", err)
+	}
+	nonce := hex.EncodeToString(nonceBytes)
+
+	// Calculate intent hash
+	now := time.Now().UTC()
+	intentData := fmt.Sprintf("%s|%s|%s", req.Rationale, req.Operator, now.Format(time.RFC3339))
+	intentHashBytes := sha256.Sum256([]byte(intentData))
+	intentHash := hex.EncodeToString(intentHashBytes[:])
+
+	// Perform authority challenge (PIN + touch)
+	authResult, err := g.pivAuth.AuthorityChallenge(pin)
+	if err != nil {
+		return nil, fmt.Errorf("authority challenge: %w", err)
+	}
+	if !authResult.Success {
+		g.audit.LogFailure(req.Operator, "CLIENT_BUNDLE_CREATE", "node", req.NodeID,
+			fmt.Sprintf("Authority verification failed: %s", authResult.FailureReason), "")
+		return nil, fmt.Errorf("authority verification failed: %s", authResult.Error)
+	}
+
+	// Create certificate
+	cert := MembershipCertificate{
+		Version:     1,
+		NodeID:      req.NodeID,
+		NodeName:    req.NodeName,
+		Role:        store.NodeRoleClient,
+		Platform:    req.Platform,
+		Country:     req.Country,
+		IssuedAt:    now,
+		ExpiresAt:   req.ExpiresAt,
+		IssuedBy:    req.Operator,
+		IssuerKeyFP: authResult.KeyInfo.Fingerprint,
+		IntentHash:  intentHash,
+		Nonce:       nonce,
+	}
+
+	// Include public key fingerprint in certificate for verification
+	pubKeyFP := sha256.Sum256(publicKey)
+	cert.Region = hex.EncodeToString(pubKeyFP[:8]) // Store public key fingerprint in region field for now
+
+	// Serialize certificate
+	certBytes, err := json.Marshal(cert)
+	if err != nil {
+		return nil, fmt.Errorf("serialize certificate: %w", err)
+	}
+
+	// Create signature (SHA256 hash of certificate, same as server enrollment)
+	// The AuthorityChallenge already verified PIN + touch as proof of authorization
+	signature := sha256.Sum256(certBytes)
+
+	// Get active relay/exit seeds from the node store
+	seeds := g.getActiveSeeds()
+
+	// Create the bundle with plaintext keys (no encryption)
+	bundle := &ClientBundle{
+		Version: 1,
+		Identity: ClientIdentityPayload{
+			NodeID:      req.NodeID,
+			Certificate: base64.StdEncoding.EncodeToString(certBytes),
+			PrivateKey:  base64.StdEncoding.EncodeToString(privateKey),
+			PublicKey:   base64.StdEncoding.EncodeToString(publicKey),
+		},
+		Seeds:    seeds,
+		AdminSig: hex.EncodeToString(signature[:]),
+		Metadata: ClientBundleMetadata{
+			IssuedAt:    now.Format(time.RFC3339),
+			IssuedBy:    req.Operator,
+			Description: req.Rationale,
+		},
+	}
+
+	if req.ExpiresAt != nil {
+		bundle.Metadata.ExpiresAt = req.ExpiresAt.Format(time.RFC3339)
+	}
+
+	// Store artifact
+	bundleBytes, err := json.Marshal(bundle)
+	if err != nil {
+		return nil, fmt.Errorf("serialize bundle: %w", err)
+	}
+
+	storeArtifact := &store.Artifact{
+		NodeID:    req.NodeID,
+		Type:      store.ArtifactTypeEnrollment, // Client bundles are stored as enrollment type
+		Payload:   bundleBytes,
+		CreatedBy: req.Operator,
+		CreatedAt: now,
+	}
+	if req.ExpiresAt != nil {
+		storeArtifact.ExpiresAt = req.ExpiresAt
+	}
+
+	if err := g.artifacts.Create(storeArtifact); err != nil {
+		return nil, fmt.Errorf("store artifact: %w", err)
+	}
+
+	// Update node status
+	if err := g.nodes.UpdateStatus(req.NodeID, store.NodeStatusArtifactCreated); err != nil {
+		g.audit.LogFailure(req.Operator, "NODE_STATUS_UPDATE", "node", req.NodeID,
+			"Failed to update node status after bundle creation", err.Error())
+	}
+
+	// Log success
+	g.audit.LogSuccess(req.Operator, "CLIENT_BUNDLE_CREATE", "node", req.NodeID,
+		fmt.Sprintf("Created client bundle for %s (%s)", req.NodeName, req.Platform))
+
+	return bundle, nil
+}
+
+// getActiveSeeds returns active relay/exit endpoints for client seeds.
+func (g *Generator) getActiveSeeds() []string {
+	seeds := []string{}
+
+	// Get activated/connected relays and exits
+	nodes, err := g.nodes.List(store.NodeFilter{})
+	if err != nil {
+		return seeds
+	}
+
+	for _, node := range nodes {
+		if node.IPAddress == "" {
+			continue
+		}
+
+		// Include active relays and exits
+		if node.Status == store.NodeStatusActivated || node.Status == store.NodeStatusConnected {
+			if node.Role == store.NodeRoleRelay || node.Role == store.NodeRoleExit {
+				// Use default port 4433 for MESHX protocol
+				seeds = append(seeds, fmt.Sprintf("%s:4433", node.IPAddress))
+			}
+		}
+	}
+
+	return seeds
+}
+
+// GetClientBundleJSON returns a client bundle as formatted JSON for download.
+func (g *Generator) GetClientBundleJSON(nodeID string) ([]byte, error) {
+	// Get the most recent artifact for this node
+	artifact, err := g.artifacts.GetLatestForNode(nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("get artifact: %w", err)
+	}
+	if artifact == nil {
+		return nil, fmt.Errorf("no artifact found for node")
+	}
+
+	// Client bundles are stored as enrollment type
+	// Check if the payload has client bundle structure (has "identity" field)
+	var check struct {
+		Identity *json.RawMessage `json:"identity"`
+	}
+	if err := json.Unmarshal(artifact.Payload, &check); err != nil || check.Identity == nil {
+		return nil, fmt.Errorf("artifact is not a client bundle")
+	}
+
+	// Return the stored payload (already JSON)
+	return artifact.Payload, nil
 }

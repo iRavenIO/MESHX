@@ -182,9 +182,9 @@ func TestCreateDroplet_Success(t *testing.T) {
 				ID:       42,
 				Name:     "meshx-relay-01",
 				Status:   "new",
-				Region:   "fra1",
+				Region:   doRegion{Slug: "fra1"},
 				SizeSlug: "s-2vcpu-4gb",
-				ImageID:  100,
+				Image:    doImage{ID: 100},
 				Tags:     []string{"meshx-managed", "relay"},
 				Networks: doNetwork{V4: []struct {
 					IPAddress string `json:"ip_address"`
@@ -229,7 +229,7 @@ func TestCreateDroplet_EnsuresMeshxTag(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(202)
 		json.NewEncoder(w).Encode(doDropletResp{
-			Droplet: doDroplet{ID: 1, Name: req.Name, Tags: req.Tags},
+			Droplet: doDroplet{ID: 1, Name: req.Name, Tags: req.Tags, Image: doImage{ID: 1}},
 		})
 	})
 
@@ -270,9 +270,9 @@ func TestGetDroplet_Success(t *testing.T) {
 				ID:       99,
 				Name:     "meshx-exit-01",
 				Status:   "active",
-				Region:   "fra1",
+				Region:   doRegion{Slug: "fra1"},
 				SizeSlug: "s-4vcpu-8gb",
-				ImageID:  200,
+				Image:    doImage{ID: 200},
 				Tags:     []string{"meshx-managed", "exit"},
 			},
 		})
@@ -497,5 +497,112 @@ func TestValidatePermissions_Forbidden(t *testing.T) {
 	}
 	if !errors.Is(err, provider.ErrForbidden) {
 		t.Errorf("expected ErrForbidden, got: %v", err)
+	}
+}
+
+// ─── ListDroplets ─────────────────────────────────────────────────────────
+
+func TestListDroplets_Success(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/droplets" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(doDropletsResp{
+			Droplets: []doDropletFull{
+				{
+					ID:     123,
+					Name:   "test-droplet",
+					Status: "active",
+					Region: doRegFull{Slug: "nyc1", Name: "New York 1"},
+					Size:   struct{ Slug string `json:"slug"` }{Slug: "s-1vcpu-1gb"},
+					Image: struct {
+						ID           int    `json:"id"`
+						Name         string `json:"name"`
+						Distribution string `json:"distribution"`
+					}{ID: 456, Name: "Ubuntu 22.04", Distribution: "Ubuntu"},
+					Networks: doNetwork{
+						V4: []struct {
+							IPAddress string `json:"ip_address"`
+							Type      string `json:"type"`
+						}{
+							{IPAddress: "1.2.3.4", Type: "public"},
+						},
+					},
+					Tags: []string{"meshx-managed"},
+				},
+			},
+		})
+	})
+
+	a := testAdapter(t, handler)
+	droplets, err := a.ListDroplets(context.Background(), "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(droplets) != 1 {
+		t.Fatalf("got %d droplets, want 1", len(droplets))
+	}
+	if droplets[0].ID != 123 {
+		t.Errorf("got ID %d, want 123", droplets[0].ID)
+	}
+	if droplets[0].Name != "test-droplet" {
+		t.Errorf("got name %q, want %q", droplets[0].Name, "test-droplet")
+	}
+	if droplets[0].Status != "active" {
+		t.Errorf("got status %q, want %q", droplets[0].Status, "active")
+	}
+	if droplets[0].Region != "nyc1" {
+		t.Errorf("got region %q, want %q", droplets[0].Region, "nyc1")
+	}
+	if len(droplets[0].NetworksV4) != 1 || droplets[0].NetworksV4[0].IPAddress != "1.2.3.4" {
+		t.Errorf("unexpected networks: %v", droplets[0].NetworksV4)
+	}
+}
+
+func TestListDroplets_WithTag(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/droplets" {
+			http.NotFound(w, r)
+			return
+		}
+		// Verify the tag_name query parameter is set
+		if r.URL.Query().Get("tag_name") != "meshx-managed" {
+			t.Errorf("expected tag_name=meshx-managed, got %q", r.URL.Query().Get("tag_name"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(doDropletsResp{
+			Droplets: []doDropletFull{},
+		})
+	})
+
+	a := testAdapter(t, handler)
+	_, err := a.ListDroplets(context.Background(), "meshx-managed")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestListMeshxDroplets(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/droplets" {
+			http.NotFound(w, r)
+			return
+		}
+		// Verify the tag_name query parameter is set to meshx-managed
+		if r.URL.Query().Get("tag_name") != "meshx-managed" {
+			t.Errorf("expected tag_name=meshx-managed, got %q", r.URL.Query().Get("tag_name"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(doDropletsResp{
+			Droplets: []doDropletFull{},
+		})
+	})
+
+	a := testAdapter(t, handler)
+	_, err := a.ListMeshxDroplets(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

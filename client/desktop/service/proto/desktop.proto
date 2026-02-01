@@ -1,0 +1,176 @@
+// MESHX Desktop Client IPC Protocol
+//
+// This protocol defines the gRPC interface between the native UI (SwiftUI/WinUI)
+// and the Go background service.
+
+syntax = "proto3";
+
+package meshx.desktop;
+
+option go_package = "github.com/iRavenIO/MESHX/client/desktop/service/proto";
+
+// DesktopService provides the IPC interface for the desktop client.
+service DesktopService {
+  // Identity management
+  rpc HasIdentity(Empty) returns (HasIdentityResponse);
+  rpc ImportBundle(ImportBundleRequest) returns (ImportBundleResponse);
+  rpc Unlock(UnlockRequest) returns (UnlockResponse);
+  rpc Lock(Empty) returns (Empty);
+  rpc DeleteIdentity(Empty) returns (Empty);
+
+  // Connection management
+  rpc Connect(ConnectRequest) returns (ConnectResponse);
+  rpc Disconnect(Empty) returns (DisconnectResponse);
+  rpc GetStatus(Empty) returns (ConnectionStatus);
+  rpc StreamStatus(Empty) returns (stream ConnectionStatus);
+
+  // Exit selection
+  rpc ListExits(Empty) returns (ListExitsResponse);
+  rpc ListExitsByCountry(Empty) returns (ListExitsByCountryResponse);
+  rpc SetExitPreference(ExitPreference) returns (Empty);
+  rpc GetExitPreference(Empty) returns (ExitPreference);
+
+  // Kill-switch
+  rpc EnableKillSwitch(Empty) returns (Empty);
+  rpc DisableKillSwitch(Empty) returns (Empty);
+
+  // Service control
+  rpc GetVersion(Empty) returns (VersionResponse);
+  rpc Shutdown(Empty) returns (Empty);
+}
+
+// Empty is used for RPCs with no parameters or return value.
+message Empty {}
+
+// VersionResponse contains service version information.
+message VersionResponse {
+  string version = 1;
+  string build_date = 2;
+  string git_commit = 3;
+}
+
+// HasIdentityResponse indicates whether an identity is configured.
+message HasIdentityResponse {
+  bool has_identity = 1;
+  bool is_unlocked = 2;
+  string node_id = 3;
+}
+
+// ImportBundleRequest contains the enrollment bundle import parameters.
+message ImportBundleRequest {
+  string bundle_path = 1;
+  string bundle_passphrase = 2;
+  string local_passphrase = 3;
+}
+
+// ImportBundleResponse contains the result of bundle import.
+message ImportBundleResponse {
+  bool success = 1;
+  string error = 2;
+  string node_id = 3;
+}
+
+// UnlockRequest contains the keystore unlock parameters.
+message UnlockRequest {
+  string passphrase = 1;
+}
+
+// UnlockResponse contains the result of unlock.
+message UnlockResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+// ConnectRequest contains connection parameters.
+message ConnectRequest {
+  // Optional: specific exit node ID (empty = use preferences)
+  bytes exit_node_id = 1;
+
+  // Optional: specific entry relay (empty = use seeds)
+  string entry_relay = 2;
+}
+
+// ConnectResponse contains the result of connect.
+message ConnectResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+// DisconnectResponse contains the result of disconnect.
+message DisconnectResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+// ConnectionState represents the connection state.
+enum ConnectionState {
+  DISCONNECTED = 0;
+  CONNECTING = 1;
+  CONNECTED = 2;
+  DISCONNECTING = 3;
+  ERROR = 4;
+}
+
+// ConnectionStatus contains current connection status.
+message ConnectionStatus {
+  ConnectionState state = 1;
+  string exit_country = 2;
+  string exit_region = 3;
+  string exit_ip = 4;
+  bytes exit_node_id = 5;
+  string entry_relay = 6;
+  int32 latency_ms = 7;
+  uint64 bytes_up = 8;
+  uint64 bytes_down = 9;
+  int64 connected_at_unix = 10;
+  string error = 11;
+  bool kill_switch_enabled = 12;
+}
+
+// ExitCandidate represents an available exit node.
+message ExitCandidate {
+  bytes node_id = 1;
+  repeated string endpoints = 2;
+  string country = 3;
+  string region = 4;
+  string asn = 5;
+  double score = 6;
+  int32 latency_ms = 7;
+  double reliability = 8;
+  double load = 9;
+}
+
+// ListExitsResponse contains all available exit nodes.
+message ListExitsResponse {
+  repeated ExitCandidate exits = 1;
+}
+
+// CountryExits groups exits by country.
+message CountryExits {
+  string country = 1;
+  string country_name = 2;
+  repeated ExitCandidate exits = 3;
+}
+
+// ListExitsByCountryResponse contains exits grouped by country.
+message ListExitsByCountryResponse {
+  repeated CountryExits countries = 1;
+}
+
+// ExitMode determines how exits are selected.
+enum ExitMode {
+  AUTO = 0;
+  COUNTRY = 1;
+  REGION = 2;
+  SPECIFIC = 3;
+}
+
+// ExitPreference contains exit selection preferences.
+message ExitPreference {
+  ExitMode mode = 1;
+  string preferred_country = 2;
+  string preferred_region = 3;
+  bytes preferred_node_id = 4;
+  repeated string avoided_countries = 5;
+  repeated string avoided_regions = 6;
+}

@@ -68,14 +68,14 @@ func dumpCmd() *cobra.Command {
 		Use:   "dump",
 		Short: "Dump complete node state",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
 			// Connect to node (placeholder - would use gRPC/Unix socket)
 			fmt.Printf("Connecting to node at %s...\n", nodeAddr)
 
 			// Fetch state dump
-			// In real implementation: client.DumpState(ctx)
+			// TODO: In real implementation: client.DumpState(ctx)
 			dump := getExampleStateDump()
 
 			if outputJSON {

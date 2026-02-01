@@ -566,6 +566,18 @@ func (n *Node) handleConnection(connRaw interface{}) {
 	n.logger.Info("Session established",
 		zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
 
+	// Register peer in neighbor table for gossip keep-alive (Phase 5.6 Sprint 3)
+	peer := membership.NewPeer(remoteNodeID, nil) // No public key available at this point
+	peer.UpdateState(membership.PeerHealthy)
+	if err := n.neighborTable.AddPeer(peer); err != nil {
+		n.logger.Debug("Failed to add peer to neighbor table",
+			zap.String("remote", hex.EncodeToString(remoteNodeID[:8])),
+			zap.Error(err))
+	} else {
+		n.logger.Debug("Added peer to neighbor table",
+			zap.String("remote", hex.EncodeToString(remoteNodeID[:8])))
+	}
+
 	// For relay nodes: register this session as a potential next-hop for forwarding
 	// Phase 5.5 MVP: Use remote node ID as the next-hop token (simplified routing)
 	if n.config.Role == NodeRoleRelay && n.relayForwarder != nil {

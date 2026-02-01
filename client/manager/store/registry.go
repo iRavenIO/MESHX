@@ -37,21 +37,21 @@ const (
 	StatusRevoked           EnrollmentStatus = "revoked"
 )
 
-// NodeRole defines valid MESHX node roles.
-type NodeRole string
+// LegacyNodeRole defines valid MESHX node roles (legacy JSON registry).
+type LegacyNodeRole string
 
 const (
-	RoleClient   NodeRole = "client"
-	RoleRelay    NodeRole = "relay"
-	RoleExit     NodeRole = "exit"
-	RoleObserver NodeRole = "observer"
-	RoleAdmin    NodeRole = "admin"
+	LegacyRoleClient   LegacyNodeRole = "client"
+	LegacyRoleRelay    LegacyNodeRole = "relay"
+	LegacyRoleExit     LegacyNodeRole = "exit"
+	LegacyRoleObserver LegacyNodeRole = "observer"
+	LegacyRoleAdmin    LegacyNodeRole = "admin"
 )
 
-// Node represents a single entry in the operator's node inventory.
-type Node struct {
+// LegacyNode represents a single entry in the operator's node inventory (legacy JSON registry).
+type LegacyNode struct {
 	Name             string           `json:"name"`
-	Role             NodeRole         `json:"role"`
+	Role             LegacyNodeRole   `json:"role"`
 	Platform         string           `json:"platform"`           // e.g., "linux", "darwin", "windows"
 	Region           string           `json:"region,omitempty"`   // Coarse region (country-level only)
 	Endpoints        []string         `json:"endpoints,omitempty"` // Network endpoints (for distribution helpers)
@@ -73,7 +73,7 @@ var (
 type Registry struct {
 	mu      sync.RWMutex
 	dataDir string
-	nodes   map[string]*Node // keyed by name
+	nodes   map[string]*LegacyNode // keyed by name
 }
 
 // NewRegistry loads or initializes the node registry from disk.
@@ -84,7 +84,7 @@ func NewRegistry(dataDir string) (*Registry, error) {
 
 	r := &Registry{
 		dataDir: dataDir,
-		nodes:   make(map[string]*Node),
+		nodes:   make(map[string]*LegacyNode),
 	}
 
 	// Load existing registry if present.
@@ -96,7 +96,7 @@ func NewRegistry(dataDir string) (*Registry, error) {
 }
 
 // AddNode adds a new node to the registry.
-func (r *Registry) AddNode(node Node) error {
+func (r *Registry) AddNode(node LegacyNode) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -120,7 +120,7 @@ func (r *Registry) AddNode(node Node) error {
 }
 
 // GetNode retrieves a node by name.
-func (r *Registry) GetNode(name string) (*Node, error) {
+func (r *Registry) GetNode(name string) (*LegacyNode, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -184,11 +184,11 @@ func (r *Registry) RemoveNode(name string) error {
 }
 
 // ListNodes returns all nodes sorted by name.
-func (r *Registry) ListNodes() ([]Node, error) {
+func (r *Registry) ListNodes() ([]LegacyNode, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	nodes := make([]Node, 0, len(r.nodes))
+	nodes := make([]LegacyNode, 0, len(r.nodes))
 	for _, n := range r.nodes {
 		nodes = append(nodes, *n)
 	}
@@ -213,7 +213,7 @@ func (r *Registry) NodeCount() int {
 // NodeUpdate contains optional fields for updating a node.
 // Nil/zero values mean "do not change".
 type NodeUpdate struct {
-	Role             NodeRole
+	Role             LegacyNodeRole
 	Platform         string
 	Region           *string // Pointer so empty string is distinguishable from "not set"
 	Endpoints        []string
@@ -223,7 +223,7 @@ type NodeUpdate struct {
 
 // --- Validation ---
 
-func validateNode(node Node) error {
+func validateNode(node LegacyNode) error {
 	if node.Name == "" {
 		return ErrInvalidName
 	}
@@ -236,9 +236,9 @@ func validateNode(node Node) error {
 	return nil
 }
 
-func isValidRole(role NodeRole) bool {
+func isValidRole(role LegacyNodeRole) bool {
 	switch role {
-	case RoleClient, RoleRelay, RoleExit, RoleObserver, RoleAdmin:
+	case LegacyRoleClient, LegacyRoleRelay, LegacyRoleExit, LegacyRoleObserver, LegacyRoleAdmin:
 		return true
 	default:
 		return false
@@ -249,7 +249,7 @@ func isValidRole(role NodeRole) bool {
 
 type registryFile struct {
 	Version int              `json:"version"`
-	Nodes   map[string]*Node `json:"nodes"`
+	Nodes   map[string]*LegacyNode `json:"nodes"`
 }
 
 func (r *Registry) save() error {
@@ -303,7 +303,7 @@ func (r *Registry) load() error {
 }
 
 // sortNodes sorts a slice of nodes by name (simple insertion sort — registry is small).
-func sortNodes(nodes []Node) {
+func sortNodes(nodes []LegacyNode) {
 	for i := 1; i < len(nodes); i++ {
 		key := nodes[i]
 		j := i - 1

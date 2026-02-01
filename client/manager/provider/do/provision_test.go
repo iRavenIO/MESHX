@@ -41,8 +41,9 @@ func TestProvision_Success(t *testing.T) {
 					ID:       77,
 					Name:     "meshx-relay-test",
 					Status:   "new",
-					Region:   "fra1",
+					Region:   doRegion{Slug: "fra1"},
 					SizeSlug: "s-2vcpu-4gb",
+					Image:    doImage{ID: 100},
 					Tags:     []string{"meshx-managed", "relay"},
 					Networks: doNetwork{V4: []struct {
 						IPAddress string `json:"ip_address"`
@@ -129,7 +130,8 @@ func TestProvision_NoFirewall(t *testing.T) {
 					ID:     88,
 					Name:   "no-fw-node",
 					Status: "new",
-					Region: "nyc1",
+					Region: doRegion{Slug: "nyc1"},
+					Image:  doImage{ID: 100},
 				},
 			})
 			return
@@ -205,7 +207,8 @@ func TestProvisionWithDefaults(t *testing.T) {
 					ID:     99,
 					Name:   "default-prov-node",
 					Status: "new",
-					Region: "fra1",
+					Region: doRegion{Slug: "fra1"},
+					Image:  doImage{ID: 100},
 					Networks: doNetwork{V4: []struct {
 						IPAddress string `json:"ip_address"`
 						Type      string `json:"type"`

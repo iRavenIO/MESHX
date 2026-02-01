@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -56,6 +58,10 @@ type FlowContext struct {
 	ClientNodeID gossip.NodeID // Node ID to send responses to (relay or client)
 	PendingAck   *proto.FlowSetupAck // Pending FlowSetupAck to send
 	LastSeen     time.Time     // Last activity timestamp (Phase 5.6 Sprint 2)
+
+	// TCP forwarding (Phase 5.7)
+	DestConn     net.Conn    // Connection to destination server
+	DestEndpoint string      // Destination host:port
 
 	cancel context.CancelFunc
 }
@@ -136,22 +142,86 @@ func (eh *ExitHandler) ProcessFlowSetup(setup *proto.FlowSetup, from gossip.Node
 	// Set flow as established
 	flow.SetEstablished()
 
-	_, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+
+	// Parse destination endpoint
+	destEndpoint := string(setup.DestEndpoint)
 
 	flowCtx := &FlowContext{
 		Flow:         flow,
 		SessionIO:    sessionIO,
 		ClientNodeID: from, // Store the node ID to send responses to (relay in 3-node topology)
 		LastSeen:     time.Now(), // Phase 5.6 Sprint 2
+		DestEndpoint: destEndpoint,
 		cancel:       cancel,
 	}
 
+	// Store flow BEFORE dialing to avoid race with chunk processing
 	eh.flows.Store(flowID, flowCtx)
 
-	// For Phase 5.3, implement simple echo service
-	eh.flowHandlers.Store(flowID, func(payload []byte) {
-		eh.handleEchoPayload(flowCtx, payload)
-	})
+	// Connect to destination and set up TCP forwarding
+	if destEndpoint != "" && destEndpoint != "echo:0" {
+		// Register placeholder handler that buffers data until connection is ready
+		pendingData := make(chan []byte, 100) // Buffer pending data
+		var destConnReady atomic.Bool
+
+		eh.flowHandlers.Store(flowID, func(payload []byte) {
+			if destConnReady.Load() && flowCtx.DestConn != nil {
+				eh.handleTCPPayload(flowCtx, payload)
+			} else {
+				// Buffer data until connection is ready
+				select {
+				case pendingData <- payload:
+				default:
+					eh.logger.Warn("Pending data buffer full, dropping",
+						zap.String("flow_id", hex.EncodeToString(flowID[:8])))
+				}
+			}
+		})
+
+		// Dial destination asynchronously
+		go func() {
+			dialer := &net.Dialer{Timeout: 10 * time.Second}
+			destConn, err := dialer.DialContext(ctx, "tcp", destEndpoint)
+			if err != nil {
+				eh.logger.Warn("Failed to connect to destination",
+					zap.String("dest", destEndpoint),
+					zap.Error(err))
+				close(pendingData)
+				return
+			}
+
+			flowCtx.DestConn = destConn
+			destConnReady.Store(true)
+
+			eh.logger.Info("Connected to destination",
+				zap.String("flow_id", hex.EncodeToString(flowID[:8])),
+				zap.String("dest", destEndpoint))
+
+			// Flush pending data
+			for {
+				select {
+				case data, ok := <-pendingData:
+					if !ok {
+						return // Channel closed
+					}
+					eh.handleTCPPayload(flowCtx, data)
+				default:
+					// No more pending data
+					goto done
+				}
+			}
+		done:
+
+			// Start goroutine to read from destination and send to client
+			go eh.readFromDestination(ctx, flowCtx)
+		}()
+	} else {
+		// Echo mode for testing
+		eh.flowHandlers.Store(flowID, func(payload []byte) {
+			eh.handleEchoPayload(flowCtx, payload)
+		})
+	}
 
 	// Create FlowSetupAck to send back to client
 	// (In full implementation, this would include E2E key exchange)
@@ -400,6 +470,167 @@ func (eh *ExitHandler) handleEchoPayload(flowCtx *FlowContext, payload []byte) {
 		zap.Int("size", len(payload)))
 }
 
+// handleTCPPayload forwards payload to the destination TCP connection
+func (eh *ExitHandler) handleTCPPayload(flowCtx *FlowContext, payload []byte) {
+	if flowCtx.DestConn == nil {
+		eh.logger.Warn("No destination connection for flow",
+			zap.String("flow_id", hex.EncodeToString(flowCtx.Flow.FlowID[:8])))
+		return
+	}
+
+	// Set write deadline
+	flowCtx.DestConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+
+	// Write to destination
+	n, err := flowCtx.DestConn.Write(payload)
+	if err != nil {
+		eh.logger.Debug("Failed to write to destination",
+			zap.String("flow_id", hex.EncodeToString(flowCtx.Flow.FlowID[:8])),
+			zap.Error(err))
+		return
+	}
+
+	eh.logger.Debug("Forwarded to destination",
+		zap.String("flow_id", hex.EncodeToString(flowCtx.Flow.FlowID[:8])),
+		zap.Int("bytes", n))
+}
+
+// readFromDestination reads from destination and sends to client
+func (eh *ExitHandler) readFromDestination(ctx context.Context, flowCtx *FlowContext) {
+	defer func() {
+		if flowCtx.DestConn != nil {
+			flowCtx.DestConn.Close()
+		}
+	}()
+
+	buf := make([]byte, 16*1024) // 16KB buffer
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+
+		// Set read deadline
+		flowCtx.DestConn.SetReadDeadline(time.Now().Add(60 * time.Second))
+
+		n, err := flowCtx.DestConn.Read(buf)
+		if err != nil {
+			if err == io.EOF {
+				eh.logger.Debug("Destination connection closed",
+					zap.String("flow_id", hex.EncodeToString(flowCtx.Flow.FlowID[:8])))
+			} else if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+				// Timeout - check if context is done
+				select {
+				case <-ctx.Done():
+					return
+				default:
+					continue
+				}
+			} else {
+				eh.logger.Debug("Error reading from destination",
+					zap.String("flow_id", hex.EncodeToString(flowCtx.Flow.FlowID[:8])),
+					zap.Error(err))
+			}
+			return
+		}
+
+		if n == 0 {
+			continue
+		}
+
+		// Update last seen
+		flowCtx.LastSeen = time.Now()
+
+		// Send data back to client
+		eh.sendToClient(flowCtx, buf[:n])
+	}
+}
+
+// sendToClient sends data from destination back to client
+func (eh *ExitHandler) sendToClient(flowCtx *FlowContext, data []byte) {
+	// 1. Get next sequence number for downlink
+	seq := flowCtx.Flow.Sender.NextSeq
+	flowCtx.Flow.Sender.NextSeq++
+
+	// 2. Create ChunkPayload proto
+	chunkPayload := &proto.ChunkPayload{
+		Seq:     seq,
+		Offset:  0,
+		Payload: data,
+		Flags:   0,
+	}
+
+	payloadBytes, err := protobuf.Marshal(chunkPayload)
+	if err != nil {
+		eh.logger.Error("Failed to marshal chunk payload", zap.Error(err))
+		return
+	}
+
+	// 3. Encrypt E2E payload with downlink chain key
+	var chainKey [32]byte
+	copy(chainKey[:], flowCtx.Flow.FlowID[:])
+
+	e2eCrypto, err := dataplane.NewChunkCrypto(flowCtx.Flow.FlowID, dataplane.DirectionDownlink, chainKey)
+	if err != nil {
+		eh.logger.Error("Failed to create E2E crypto", zap.Error(err))
+		return
+	}
+
+	e2eCiphertext, err := e2eCrypto.Encrypt(seq, payloadBytes, nil)
+	if err != nil {
+		eh.logger.Error("Failed to encrypt E2E payload", zap.Error(err))
+		return
+	}
+
+	// 4. Build hop header for return path
+	hopHeader := &proto.HopHeader{
+		LocalFlowId:  flowCtx.Flow.FlowID[:],
+		PathId:       0,
+		ChunkSeq:     seq,
+		Ttl:          10,
+		Flags:        0,
+		NextHopToken: flowCtx.ClientNodeID[:16],
+		E2ELen:       uint32(len(e2eCiphertext)),
+	}
+
+	hopHeaderBytes, err := protobuf.Marshal(hopHeader)
+	if err != nil {
+		eh.logger.Error("Failed to marshal hop header", zap.Error(err))
+		return
+	}
+
+	// 5. Encrypt hop header
+	hopCrypto, err := dataplane.NewHopCrypto(eh.hopKey)
+	if err != nil {
+		eh.logger.Error("Failed to create hop crypto", zap.Error(err))
+		return
+	}
+
+	hopHeaderCiphertext, err := hopCrypto.EncryptHopHeader(hopHeaderBytes)
+	if err != nil {
+		eh.logger.Error("Failed to encrypt hop header", zap.Error(err))
+		return
+	}
+
+	// 6. Create and send chunk
+	chunk := &proto.Chunk{
+		HopHeaderCiphertext: hopHeaderCiphertext,
+		E2ECiphertext:       e2eCiphertext,
+	}
+
+	if err := flowCtx.SessionIO.SendChunk(nil, chunk); err != nil {
+		eh.logger.Debug("Failed to send chunk to client", zap.Error(err))
+		return
+	}
+
+	eh.logger.Debug("Sent response to client",
+		zap.String("flow_id", hex.EncodeToString(flowCtx.Flow.FlowID[:8])),
+		zap.Uint64("seq", seq),
+		zap.Int("size", len(data)))
+}
+
 // CloseFlow closes a flow and releases resources
 func (eh *ExitHandler) CloseFlow(flowID dataplane.FlowID) {
 	flowCtxVal, ok := eh.flows.Load(flowID)
@@ -418,6 +649,12 @@ func (eh *ExitHandler) CloseFlow(flowID dataplane.FlowID) {
 	}
 
 	flowCtx.cancel()
+
+	// Close destination connection if any (Phase 5.7)
+	if flowCtx.DestConn != nil {
+		flowCtx.DestConn.Close()
+	}
+
 	eh.flows.Delete(flowID)
 	eh.flowHandlers.Delete(flowID)
 

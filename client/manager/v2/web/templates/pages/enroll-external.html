@@ -129,6 +129,7 @@
                        class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-primary-500 focus:border-primary-500">
                 <p class="text-xs text-slate-500 mt-1">Optional. Hints for exit node selection.</p>
             </div>
+
         </div>
 
         <!-- Step 3: Confirm -->
@@ -195,17 +196,31 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                     </svg>
                 </div>
-                <h3 class="text-xl font-bold mb-2">Enrollment Artifact Created</h3>
-                <p class="text-slate-500 dark:text-slate-400 mb-6">
+                <h3 class="text-xl font-bold mb-2" x-text="result && result.is_client ? 'Client Bundle Created' : 'Enrollment Artifact Created'"></h3>
+                <p class="text-slate-500 dark:text-slate-400 mb-4">
                     Node <span class="font-mono" x-text="result.node_name"></span> has been registered.
                 </p>
+                <!-- Client-specific instructions -->
+                <div x-show="result && result.is_client" class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6 text-left max-w-md mx-auto">
+                    <h4 class="font-medium text-blue-800 dark:text-blue-200 mb-2">Share with User</h4>
+                    <p class="text-sm text-blue-700 dark:text-blue-300 mb-3">Send the bundle file to the user to set up the VPN.</p>
+                    <div class="text-xs text-blue-600 dark:text-blue-400">
+                        <strong>User instructions:</strong>
+                        <ol class="list-decimal list-inside mt-1 space-y-0.5">
+                            <li>Open MESHX app</li>
+                            <li>Click "Get Started"</li>
+                            <li>Select the bundle file</li>
+                            <li>Click "Import"</li>
+                        </ol>
+                    </div>
+                </div>
                 <div class="flex justify-center space-x-4">
-                    <a :href="'/api/enrollment/' + result.node_id + '/download'"
+                    <a :href="result && result.is_client ? '/api/enrollment/client/' + result.node_id + '/download' : '/api/enrollment/' + result.node_id + '/download'"
                        class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white font-medium rounded-lg">
                         <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
                         </svg>
-                        Download Artifact
+                        <span x-text="result && result.is_client ? 'Download Client Bundle' : 'Download Artifact'"></span>
                     </a>
                     <a href="/nodes" class="inline-flex items-center px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-medium rounded-lg">
                         View Nodes
@@ -264,7 +279,6 @@ function enrollExternalWizard() {
             if (this.currentStep === 0) {
                 return this.form.role && this.form.platform;
             }
-            // Step 1 no longer requires rationale
             return true;
         },
 
@@ -285,7 +299,10 @@ function enrollExternalWizard() {
             try {
                 const resp = await fetch('/api/naming/preview', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
                     body: JSON.stringify({
                         external: true,
                         role: this.form.role,
@@ -307,7 +324,10 @@ function enrollExternalWizard() {
                 // First create the node
                 const nodeResp = await fetch('/api/nodes', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
                     body: JSON.stringify({
                         name: this.previewName,
                         role: this.form.role,
@@ -320,18 +340,42 @@ function enrollExternalWizard() {
                     throw new Error(nodeData.error || 'Failed to create node');
                 }
 
-                // Then create the artifact
-                const artifactResp = await fetch('/api/enrollment/create', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        node_id: nodeData.id,
-                        pin: this.form.pin,
-                        rationale: this.form.rationale,
-                        expires_in_days: parseInt(this.form.expiresInDays),
-                        preferred_exit_regions: this.form.preferredExitRegions.split(',').map(s => s.trim()).filter(s => s)
-                    })
-                });
+                // Use different endpoint for clients vs servers
+                let artifactResp;
+                if (this.form.role === 'client') {
+                    // Client bundle endpoint
+                    artifactResp = await fetch('/api/enrollment/client-bundle', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            node_id: nodeData.id,
+                            pin: this.form.pin,
+                            rationale: this.form.rationale,
+                            expires_in_days: parseInt(this.form.expiresInDays),
+                            preferred_exits: this.form.preferredExitRegions.split(',').map(s => s.trim()).filter(s => s)
+                        })
+                    });
+                } else {
+                    // Server enrollment endpoint
+                    artifactResp = await fetch('/api/enrollment/create', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            node_id: nodeData.id,
+                            pin: this.form.pin,
+                            rationale: this.form.rationale,
+                            expires_in_days: parseInt(this.form.expiresInDays),
+                            preferred_exit_regions: this.form.preferredExitRegions.split(',').map(s => s.trim()).filter(s => s)
+                        })
+                    });
+                }
+
                 const artifactData = await artifactResp.json();
                 if (!artifactResp.ok) {
                     throw new Error(artifactData.error || 'Failed to create artifact');
@@ -339,7 +383,8 @@ function enrollExternalWizard() {
 
                 this.result = {
                     node_id: nodeData.id,
-                    node_name: nodeData.name
+                    node_name: nodeData.name,
+                    is_client: this.form.role === 'client'
                 };
                 this.success = true;
             } catch (e) {

@@ -158,6 +158,141 @@ func TestInMemoryStore_GetMissing(t *testing.T) {
 	}
 }
 
+// --- Multi-Account Token Provider Tests ---
+
+func TestMultiAccountTokenProvider_SetAndGet(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+	ctx := context.Background()
+
+	// Set token for account-1
+	if err := tp.SetAccountToken(ctx, "account-1", "token-for-account-1"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+
+	// Get token for account-1
+	tok, err := tp.GetAccountToken(ctx, "account-1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if tok != "token-for-account-1" {
+		t.Errorf("got %q, want %q", tok, "token-for-account-1")
+	}
+}
+
+func TestMultiAccountTokenProvider_MultipleAccounts(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+	ctx := context.Background()
+
+	// Set tokens for different accounts
+	_ = tp.SetAccountToken(ctx, "account-1", "token-1")
+	_ = tp.SetAccountToken(ctx, "account-2", "token-2")
+	_ = tp.SetAccountToken(ctx, "account-3", "token-3")
+
+	// Verify each account has its own token
+	tok1, _ := tp.GetAccountToken(ctx, "account-1")
+	tok2, _ := tp.GetAccountToken(ctx, "account-2")
+	tok3, _ := tp.GetAccountToken(ctx, "account-3")
+
+	if tok1 != "token-1" {
+		t.Errorf("account-1 got %q, want %q", tok1, "token-1")
+	}
+	if tok2 != "token-2" {
+		t.Errorf("account-2 got %q, want %q", tok2, "token-2")
+	}
+	if tok3 != "token-3" {
+		t.Errorf("account-3 got %q, want %q", tok3, "token-3")
+	}
+}
+
+func TestMultiAccountTokenProvider_GetMissing(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+
+	_, err := tp.GetAccountToken(context.Background(), "nonexistent-account")
+	if err != provider.ErrTokenMissing {
+		t.Errorf("got %v, want %v", err, provider.ErrTokenMissing)
+	}
+}
+
+func TestMultiAccountTokenProvider_SetEmptyToken(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+
+	err := tp.SetAccountToken(context.Background(), "account-1", "")
+	if err == nil {
+		t.Fatal("expected error for empty token, got nil")
+	}
+}
+
+func TestMultiAccountTokenProvider_SetEmptyAccountID(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+
+	err := tp.SetAccountToken(context.Background(), "", "some-token")
+	if err == nil {
+		t.Fatal("expected error for empty account ID, got nil")
+	}
+}
+
+func TestMultiAccountTokenProvider_ClearToken(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+	ctx := context.Background()
+
+	_ = tp.SetAccountToken(ctx, "account-1", "token-to-clear")
+	_ = tp.SetAccountToken(ctx, "account-2", "token-to-keep")
+
+	// Clear account-1
+	if err := tp.ClearAccountToken(ctx, "account-1"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+
+	// account-1 should be missing
+	_, err := tp.GetAccountToken(ctx, "account-1")
+	if err != provider.ErrTokenMissing {
+		t.Errorf("after clear, got %v, want ErrTokenMissing", err)
+	}
+
+	// account-2 should still exist
+	tok, err := tp.GetAccountToken(ctx, "account-2")
+	if err != nil {
+		t.Fatalf("account-2 should still exist: %v", err)
+	}
+	if tok != "token-to-keep" {
+		t.Errorf("account-2 got %q, want %q", tok, "token-to-keep")
+	}
+}
+
+func TestMultiAccountTokenProvider_GetTokenFunc(t *testing.T) {
+	store := NewInMemoryStore()
+	tp := NewMultiAccountTokenProvider(store)
+	ctx := context.Background()
+
+	_ = tp.SetAccountToken(ctx, "account-x", "token-x-value")
+
+	// Get a token function for account-x
+	tokenFunc := tp.GetTokenFunc("account-x")
+
+	// The function should return the correct token
+	tok, err := tokenFunc(ctx)
+	if err != nil {
+		t.Fatalf("tokenFunc: %v", err)
+	}
+	if tok != "token-x-value" {
+		t.Errorf("tokenFunc got %q, want %q", tok, "token-x-value")
+	}
+}
+
+func TestAccountTokenKey(t *testing.T) {
+	key := AccountTokenKey("my-account")
+	expected := "meshx:provider:do:account:my-account:token"
+	if key != expected {
+		t.Errorf("got %q, want %q", key, expected)
+	}
+}
+
 // helper
 func contains(s, substr string) bool {
 	return len(s) > 0 && len(substr) > 0 && (len(s) >= len(substr)) && stringContains(s, substr)

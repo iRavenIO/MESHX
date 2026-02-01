@@ -117,3 +117,59 @@ func (s *InMemoryStore) DeleteSecret(_ context.Context, key string) error {
 	delete(s.data, key)
 	return nil
 }
+
+// AccountTokenKey returns the storage key for a specific provider account.
+func AccountTokenKey(accountID string) string {
+	return "meshx:provider:do:account:" + accountID + ":token"
+}
+
+// MultiAccountTokenProvider manages tokens for multiple provider accounts.
+type MultiAccountTokenProvider struct {
+	store SecureStore
+}
+
+// NewMultiAccountTokenProvider returns a MultiAccountTokenProvider backed by the given store.
+func NewMultiAccountTokenProvider(store SecureStore) *MultiAccountTokenProvider {
+	return &MultiAccountTokenProvider{store: store}
+}
+
+// GetAccountToken retrieves the token for a specific provider account.
+// Returns provider.ErrTokenMissing if no token is configured.
+func (tp *MultiAccountTokenProvider) GetAccountToken(ctx context.Context, accountID string) (string, error) {
+	key := AccountTokenKey(accountID)
+	val, err := tp.store.GetSecret(ctx, key)
+	if err != nil {
+		return "", fmt.Errorf("token retrieval failed for account %s: %w", accountID, err)
+	}
+	if val == "" {
+		return "", provider.ErrTokenMissing
+	}
+	return val, nil
+}
+
+// SetAccountToken stores the token for a specific provider account.
+// Returns an error if value is empty.
+func (tp *MultiAccountTokenProvider) SetAccountToken(ctx context.Context, accountID, value string) error {
+	if accountID == "" {
+		return errors.New("account ID must not be empty")
+	}
+	if value == "" {
+		return errors.New("token value must not be empty")
+	}
+	key := AccountTokenKey(accountID)
+	return tp.store.SetSecret(ctx, key, value)
+}
+
+// ClearAccountToken removes the token for a specific provider account.
+func (tp *MultiAccountTokenProvider) ClearAccountToken(ctx context.Context, accountID string) error {
+	key := AccountTokenKey(accountID)
+	return tp.store.DeleteSecret(ctx, key)
+}
+
+// GetTokenFunc returns a token retrieval function for a specific account.
+// This allows creating an Adapter bound to a specific account.
+func (tp *MultiAccountTokenProvider) GetTokenFunc(accountID string) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		return tp.GetAccountToken(ctx, accountID)
+	}
+}

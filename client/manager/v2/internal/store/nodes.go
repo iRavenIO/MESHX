@@ -63,9 +63,9 @@ const (
 // ValidTransitions defines the allowed status transitions.
 var ValidTransitions = map[NodeStatus][]NodeStatus{
 	NodeStatusNotEnrolled:        {NodeStatusProvisioned, NodeStatusInstalled, NodeStatusArtifactCreated},
-	NodeStatusProvisioned:        {NodeStatusInstalled, NodeStatusRevoked},
+	NodeStatusProvisioned:        {NodeStatusInstalled, NodeStatusArtifactCreated, NodeStatusActivated, NodeStatusRevoked}, // ArtifactCreated/Activated for cloud-init flow
 	NodeStatusInstalled:          {NodeStatusArtifactCreated, NodeStatusRevoked},
-	NodeStatusArtifactCreated:    {NodeStatusDistributed, NodeStatusRevoked},
+	NodeStatusArtifactCreated:    {NodeStatusDistributed, NodeStatusActivated, NodeStatusRevoked}, // Activated for cloud-init flow
 	NodeStatusDistributed:        {NodeStatusIngested, NodeStatusRevoked},
 	NodeStatusIngested:           {NodeStatusStaged, NodeStatusActivated, NodeStatusRevoked},
 	NodeStatusStaged:             {NodeStatusActivated, NodeStatusRevoked},

@@ -7,7 +7,7 @@
 //     1. Node must exist in the registry.
 //     2. Node must have enrollment_status == "artifact_created".
 //     3. Signed artifact must be present (non-empty signature).
-//     4. Operator identity + acknowledgement required.
+//     4. Operator identity required.
 //   - Activation produces an audit entry regardless of outcome.
 //   - The Orchestrator never contacts remote nodes or triggers propagation.
 //     It only marks local registry state and records the audit trail.
@@ -29,13 +29,12 @@ import (
 
 // Sentinel errors for activation failures.
 var (
-	ErrNodeNotFound       = errors.New("node not found in registry")
-	ErrInvalidStatus      = errors.New("node is not in artifact_created status — cannot activate")
-	ErrNoArtifact         = errors.New("no signed artifact available for this node")
-	ErrMissingOperator    = errors.New("operator identity required for activation")
-	ErrMissingAck         = errors.New("explicit acknowledgement required — must send \"I acknowledge\"")
-	ErrAlreadyActivated   = errors.New("node is already activated")
-	ErrRevoked            = errors.New("node has been revoked — activation blocked")
+	ErrNodeNotFound     = errors.New("node not found in registry")
+	ErrInvalidStatus    = errors.New("node is not in artifact_created status — cannot activate")
+	ErrNoArtifact       = errors.New("no signed artifact available for this node")
+	ErrMissingOperator  = errors.New("operator identity required for activation")
+	ErrAlreadyActivated = errors.New("node is already activated")
+	ErrRevoked          = errors.New("node has been revoked — activation blocked")
 )
 
 // ChecklistItem represents one pre-flight check result.
@@ -58,7 +57,7 @@ type ActivationRequest struct {
 	NodeName        string // Target node in the registry.
 	ArtifactSig     []byte // Signed artifact (from workflow apply).
 	Operator        string // Identity of the operator.
-	Acknowledgement string // Must equal "I acknowledge".
+	Acknowledgement string // Deprecated: kept for API compatibility but not enforced.
 }
 
 // ActivationResult describes the outcome of an activation command.
@@ -170,7 +169,6 @@ func (o *Orchestrator) PreflightCheck(nodeName string) (*ChecklistResult, error)
 //  2. Node must be in artifact_created status.
 //  3. ArtifactSig must be non-empty.
 //  4. Operator must be non-empty.
-//  5. Acknowledgement must equal "I acknowledge".
 //
 // On success, updates registry status to "activated" and returns
 // a CLI instruction for the operator to complete the activation externally.
@@ -212,12 +210,6 @@ func (o *Orchestrator) Activate(req ActivationRequest) (*ActivationResult, error
 	if req.Operator == "" {
 		o.logger.WriteDenied("anonymous", "activation", fmt.Sprintf("missing operator for node %q", req.NodeName))
 		return nil, ErrMissingOperator
-	}
-
-	// Gate 5: Acknowledgement.
-	if req.Acknowledgement != "I acknowledge" {
-		o.logger.WriteDenied(req.Operator, "activation", fmt.Sprintf("missing acknowledgement for node %q", req.NodeName))
-		return nil, ErrMissingAck
 	}
 
 	// All gates passed — update registry.

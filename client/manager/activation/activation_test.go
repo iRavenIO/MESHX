@@ -28,18 +28,18 @@ func newOrchestrator(t *testing.T) (*Orchestrator, *store.Registry, *audit.Logge
 
 func addNode(t *testing.T, registry *store.Registry, name string, status store.EnrollmentStatus) {
 	t.Helper()
-	err := registry.AddNode(store.Node{
+	err := registry.AddNode(store.LegacyNode{
 		Name:             name,
-		Role:             store.RoleRelay,
+		Role:             store.LegacyRoleRelay,
 		Platform:         "linux",
 		EnrollmentStatus: status,
 	})
 	if err != nil {
 		// If status isn't set, AddNode defaults to not_enrolled; update after.
 		if status != store.StatusNotEnrolled && status != "" {
-			err2 := registry.AddNode(store.Node{
+			err2 := registry.AddNode(store.LegacyNode{
 				Name:     name,
-				Role:     store.RoleRelay,
+				Role:     store.LegacyRoleRelay,
 				Platform: "linux",
 			})
 			if err2 != nil {
@@ -240,22 +240,6 @@ func TestActivate_MissingOperator(t *testing.T) {
 	})
 	if err != ErrMissingOperator {
 		t.Errorf("expected ErrMissingOperator, got: %v", err)
-	}
-}
-
-// TestActivate_MissingAck verifies gate 5 rejects missing acknowledgement.
-func TestActivate_MissingAck(t *testing.T) {
-	orch, reg, _ := newOrchestrator(t)
-	addNode(t, reg, "relay-05", store.StatusArtifactCreated)
-
-	_, err := orch.Activate(ActivationRequest{
-		NodeName:        "relay-05",
-		ArtifactSig:     []byte("sig"),
-		Operator:        "operator-bob",
-		Acknowledgement: "", // Missing.
-	})
-	if err != ErrMissingAck {
-		t.Errorf("expected ErrMissingAck, got: %v", err)
 	}
 }
 

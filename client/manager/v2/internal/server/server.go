@@ -234,7 +234,9 @@ func (s *Server) setupRoutes() {
 	s.router.Post("/nodes", s.authMW.RequireSession(s.handleNodeCreate))
 	s.router.Get("/nodes/*/edit", s.authMW.RequireSession(s.handleNodeEditPage))
 	s.router.Post("/nodes/*/edit", s.authMW.RequireSession(s.handleNodeUpdate))
-	s.router.Get("/nodes/*/install", s.authMW.RequireSession(s.handleNodeInstallPage))
+	// Note: /nodes/*/install route removed - cloud-init handles installation during provisioning
+	// Legacy install requests redirect to enrollment page
+	s.router.Get("/nodes/*/install", s.authMW.RequireSession(s.handleNodeInstallRedirect))
 	s.router.Get("/nodes/*/enroll", s.authMW.RequireSession(s.handleNodeEnrollPage))
 	s.router.Get("/nodes/*", s.authMW.RequireSession(s.handleNodeDetail))
 	s.router.Post("/nodes/*/delete", s.authMW.RequireSession(s.handleNodeDelete))
@@ -302,6 +304,10 @@ func (s *Server) setupRoutes() {
 	api.Get("/enrollment/*/download", s.authMW.RequireAuth(s.handleAPIEnrollmentDownload))
 	api.Get("/nodes/*/artifacts", s.authMW.RequireAuth(s.handleAPINodeArtifacts))
 
+	// Client Bundle API (for desktop clients)
+	api.Post("/enrollment/client-bundle", s.authMW.RequireAuth(s.handleAPIClientBundleCreate))
+	api.Get("/enrollment/client/*/download", s.authMW.RequireAuth(s.handleAPIClientBundleDownload))
+
 	// Provision API (complete flow)
 	api.Post("/provision/cloud", s.authMW.RequireAuth(s.handleAPIProvisionCloud))
 
@@ -311,9 +317,9 @@ func (s *Server) setupRoutes() {
 	api.Post("/nodes/*/revoke", s.authMW.RequireAuth(s.handleAPINodeRevoke))
 	api.Post("/nodes/*/status", s.authMW.RequireAuth(s.handleAPINodeStatusUpdate))
 
-	// Install API (SSH-based installation)
+	// SSH connectivity API (used for enrollment deployment, not installation)
+	// Note: /api/install/run removed - cloud-init handles Docker installation during provisioning
 	api.Post("/install/preflight", s.authMW.RequireAuth(s.handleAPIInstallPreflight))
-	api.Post("/install/run", s.authMW.RequireAuth(s.handleAPIInstallRun))
 	api.Post("/install/confirm-host", s.authMW.RequireAuth(s.handleAPIInstallConfirmHost))
 
 	// SSH Settings API
@@ -841,34 +847,16 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 	respondAction(w, r, true, "Node '"+node.Name+"' updated successfully", "/nodes/"+nodeID, nil)
 }
 
-// handleNodeInstallPage shows the MESHX installation instructions.
-func (s *Server) handleNodeInstallPage(w http.ResponseWriter, r *http.Request) {
-	operator := auth.GetOperatorFromContext(r.Context())
-
+// handleNodeInstallRedirect redirects legacy install page requests to the enrollment page.
+// Installation is now handled automatically via cloud-init during provisioning.
+func (s *Server) handleNodeInstallRedirect(w http.ResponseWriter, r *http.Request) {
 	// Extract node ID from path: /nodes/{id}/install
 	path := strings.TrimPrefix(r.URL.Path, "/nodes/")
 	path = strings.TrimSuffix(path, "/install")
 	nodeID := path
 
-	node, err := s.nodes.Get(nodeID)
-	if err != nil || node == nil {
-		renderErrorPage(w, http.StatusNotFound, "Node Not Found", "The requested node could not be found.", "", "/nodes")
-		return
-	}
-
-	// Generate installation script based on platform
-	installScript := generateInstallScript(node)
-
-	s.renderPageWithFlash(w, r, "pages/node-install", web.PageData{
-		Title:     "Install MESHX - " + node.Name,
-		Operator:  operator,
-		ActiveNav: "nodes",
-		Theme:     "dark",
-		Data: map[string]interface{}{
-			"Node":          node,
-			"InstallScript": installScript,
-		},
-	})
+	// Redirect to enrollment page (cloud-init handles installation)
+	http.Redirect(w, r, "/nodes/"+nodeID+"/enroll", http.StatusSeeOther)
 }
 
 // handleNodeEnrollPage shows the enrollment artifact creation page.
@@ -899,28 +887,6 @@ func (s *Server) handleNodeEnrollPage(w http.ResponseWriter, r *http.Request) {
 			"Artifacts": artifacts,
 		},
 	})
-}
-
-// generateInstallScript returns the installation script for a node.
-func generateInstallScript(node *store.Node) string {
-	// Basic installation script for Linux servers
-	return `#!/bin/bash
-# MESHX Installation Script for ` + node.Name + `
-# Run this on the target server
-
-set -e
-
-echo "Installing MESHX on ` + node.Name + `..."
-
-# Download and install MESHX
-curl -fsSL https://get.meshx.io | bash
-
-# Verify installation
-meshx version
-
-echo "MESHX installed successfully!"
-echo "Next step: Create an enrollment artifact in the manager UI."
-`
 }
 
 // handleGroupsPage shows the groups list.
@@ -2248,41 +2214,183 @@ func (s *Server) handleAPIEnrollmentDeploy(w http.ResponseWriter, r *http.Reques
 
 	s.sshClient.SetKeyPath(sshKeyPath)
 
+	// Auto-accept host key for cloud-provisioned nodes (we just created this VM)
+	// This is safe because we provisioned the node ourselves via the cloud provider API
+	if node.ProviderID != "" && node.ProviderAccountID != "" {
+		hostKeyResult, err := s.sshClient.CheckHostKey(node.IPAddress, 22)
+		if err != nil {
+			s.audit.LogFailure(operator, "DEPLOY_HOST_KEY_CHECK", "node", node.ID, "Failed to check host key", err.Error())
+			s.jsonError(w, "Failed to check host key: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		if hostKeyResult.Mismatch {
+			s.audit.LogFailure(operator, "DEPLOY_HOST_KEY_MISMATCH", "node", node.ID,
+				"Host key mismatch - possible security issue", hostKeyResult.Fingerprint)
+			s.jsonError(w, "Host key mismatch - possible security issue. Please investigate.", http.StatusConflict)
+			return
+		}
+
+		if !hostKeyResult.Known {
+			// Auto-accept for cloud-provisioned nodes
+			s.audit.LogSuccess(operator, "DEPLOY_HOST_KEY_AUTO_ACCEPT", "node", node.ID,
+				fmt.Sprintf("Auto-accepting host key for cloud-provisioned node: %s", hostKeyResult.Fingerprint))
+			if err := s.sshClient.ConfirmHostKey(node.IPAddress, hostKeyResult.Fingerprint, hostKeyResult.KeyType); err != nil {
+				s.audit.LogFailure(operator, "DEPLOY_HOST_KEY_CONFIRM", "node", node.ID, "Failed to confirm host key", err.Error())
+				s.jsonError(w, "Failed to confirm host key: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+	}
+
 	// Create a deploy script that writes the artifact and starts the service
+	// The script waits for cloud-init to complete and handles missing files gracefully
 	deployScript := fmt.Sprintf(`
+set -e
+
+echo "=== MESHX Deployment Script ==="
+
+# Wait for cloud-init to complete (max 2 minutes)
+echo "Waiting for cloud-init to complete..."
+for i in $(seq 1 24); do
+    if [ -f /var/lib/cloud/instance/boot-finished ]; then
+        echo "Cloud-init completed."
+        break
+    fi
+    if [ $i -eq 24 ]; then
+        echo "Warning: Cloud-init did not complete within timeout, proceeding anyway..."
+    fi
+    sleep 5
+done
+
+# Check if Docker is installed
+if ! command -v docker &> /dev/null; then
+    echo "ERROR: Docker is not installed. Cloud-init may have failed."
+    exit 1
+fi
+
+# Check if MESHX directories exist
+if [ ! -d /etc/meshx ]; then
+    echo "Creating /etc/meshx directory..."
+    sudo mkdir -p /etc/meshx
+fi
+# Ensure correct permissions for container to write identity key
+sudo chmod 777 /etc/meshx
+
 # Write enrollment artifact
+echo "Writing enrollment artifact..."
 sudo tee /etc/meshx/enrollment.json > /dev/null << 'ARTIFACT_EOF'
 %s
 ARTIFACT_EOF
 
-# Update config to mark as enrolled
-sudo sed -i 's/waiting_for_activation: true/waiting_for_activation: false/' /etc/meshx/config.yaml
-sudo sed -i 's/enabled: false/enabled: true/' /etc/meshx/config.yaml
+# Check if config exists, create minimal one if not
+if [ ! -f /etc/meshx/config.yaml ]; then
+    echo "Config file not found, creating minimal config..."
+    sudo tee /etc/meshx/config.yaml > /dev/null << 'CONFIG_EOF'
+node:
+  name: "%s"
+  role: "%s"
+waiting_for_activation: false
+enabled: true
+CONFIG_EOF
+else
+    echo "Updating existing config..."
+    sudo sed -i 's/waiting_for_activation: true/waiting_for_activation: false/' /etc/meshx/config.yaml || true
+    sudo sed -i 's/enabled: false/enabled: true/' /etc/meshx/config.yaml || true
+fi
 
-# Start the service
+# Check if systemd service exists
+if [ ! -f /etc/systemd/system/meshx.service ]; then
+    echo "Service file not found, creating it..."
+    sudo tee /etc/systemd/system/meshx.service > /dev/null << 'SERVICE_EOF'
+[Unit]
+Description=MESHX Node
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=10
+ExecStartPre=-/usr/bin/docker stop meshx
+ExecStartPre=-/usr/bin/docker rm meshx
+ExecStart=/usr/bin/docker run --rm --name meshx \
+    --network host \
+    --cap-add NET_ADMIN \
+    -v /etc/meshx:/etc/meshx \
+    -v /var/lib/meshx:/var/lib/meshx \
+    -v /var/log/meshx:/var/log/meshx \
+    koushamad/meshx-%s:latest
+ExecStop=/usr/bin/docker stop meshx
+
+[Install]
+WantedBy=multi-user.target
+SERVICE_EOF
+    sudo systemctl daemon-reload
+fi
+
+# Enable and start the service
+echo "Enabling and starting MESHX service..."
 sudo systemctl enable meshx.service
 sudo systemctl start meshx.service
 
-# Verify service is running
-sleep 2
-sudo systemctl is-active meshx.service
-`, string(artifactJSON))
+# Wait a moment for service to start
+sleep 3
 
-	deployCtx, deployCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+# Check service status
+echo "Checking service status..."
+if sudo systemctl is-active --quiet meshx.service; then
+    echo "SUCCESS: MESHX service is running"
+else
+    echo "Service status:"
+    sudo systemctl status meshx.service --no-pager || true
+    echo "WARNING: Service may not be running yet, but deployment completed"
+fi
+
+echo "=== Deployment Complete ==="
+`, string(artifactJSON), node.Name, string(node.Role), string(node.Role))
+
+	deployCtx, deployCancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer deployCancel()
 
 	deploySteps := []ssh.ExecStep{
 		{
 			Name:    "deploy_artifact",
 			Command: deployScript,
-			Timeout: 60 * time.Second,
+			Timeout: 6 * time.Minute, // Allow time for cloud-init wait
 		},
 	}
 
-	_, err = s.sshClient.ExecuteSteps(deployCtx, node.IPAddress, 22, sshUser, deploySteps, nil)
+	var lastOutput string
+	var lastError string
+	stepResults, err := s.sshClient.ExecuteSteps(deployCtx, node.IPAddress, 22, sshUser, deploySteps, func(sr ssh.StepResult) {
+		// Log progress
+		log.Printf("[DEPLOY] Step %s: success=%v, output=%s, error=%s", sr.Step, sr.Success, sr.Output, sr.Error)
+		lastOutput = sr.Output
+		lastError = sr.Error
+	})
 	if err != nil {
-		s.audit.LogFailure(operator, "DEPLOY_FAILED", "node", node.ID, "Failed to deploy artifact to node", err.Error())
-		s.jsonError(w, "Failed to deploy artifact: "+err.Error(), http.StatusInternalServerError)
+		// Include command output in error for debugging
+		errorDetail := err.Error()
+		if len(stepResults) > 0 {
+			lastResult := stepResults[len(stepResults)-1]
+			if lastResult.Output != "" {
+				errorDetail += "\n\nCommand output:\n" + lastResult.Output
+			}
+			if lastResult.Error != "" {
+				errorDetail += "\n\nCommand error:\n" + lastResult.Error
+			}
+		} else if lastOutput != "" || lastError != "" {
+			if lastOutput != "" {
+				errorDetail += "\n\nCommand output:\n" + lastOutput
+			}
+			if lastError != "" {
+				errorDetail += "\n\nCommand error:\n" + lastError
+			}
+		}
+		s.audit.LogFailure(operator, "DEPLOY_FAILED", "node", node.ID, "Failed to deploy artifact to node", errorDetail)
+		s.jsonError(w, "Failed to deploy artifact: "+errorDetail, http.StatusInternalServerError)
 		return
 	}
 
@@ -2367,6 +2475,102 @@ func (s *Server) handleAPINodeArtifacts(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(result)
 }
 
+// handleAPIClientBundleCreate creates an enrollment bundle for a desktop client.
+func (s *Server) handleAPIClientBundleCreate(w http.ResponseWriter, r *http.Request) {
+	operator := auth.GetOperatorFromContext(r.Context())
+
+	var req struct {
+		NodeID         string   `json:"node_id"`
+		PIN            string   `json:"pin"`
+		Rationale      string   `json:"rationale"`
+		ExpiresInDays  int      `json:"expires_in_days"`
+		PreferredExits []string `json:"preferred_exits"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.jsonError(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+
+	if req.NodeID == "" || req.PIN == "" {
+		s.jsonError(w, "node_id and pin are required", http.StatusBadRequest)
+		return
+	}
+
+	// Get node
+	node, err := s.nodes.Get(req.NodeID)
+	if err != nil || node == nil {
+		s.jsonError(w, "Node not found", http.StatusNotFound)
+		return
+	}
+
+	// Verify this is a client node
+	if node.Role != store.NodeRoleClient {
+		s.jsonError(w, "Node is not a client - use regular enrollment for servers", http.StatusBadRequest)
+		return
+	}
+
+	// Build bundle request
+	bundleReq := enrollment.ClientBundleRequest{
+		NodeID:         node.ID,
+		NodeName:       node.Name,
+		Platform:       node.Platform,
+		Country:        node.Country,
+		Rationale:      req.Rationale,
+		Operator:       operator,
+		PreferredExits: req.PreferredExits,
+	}
+
+	if req.ExpiresInDays > 0 {
+		expiresAt := time.Now().AddDate(0, 0, req.ExpiresInDays)
+		bundleReq.ExpiresAt = &expiresAt
+	}
+
+	// Use default rationale if empty
+	if bundleReq.Rationale == "" {
+		bundleReq.Rationale = fmt.Sprintf("Client enrollment for %s", node.Name)
+	}
+
+	// Create the bundle
+	bundle, err := s.enrollmentGenerator.CreateClientBundle(bundleReq, req.PIN)
+	if err != nil {
+		s.jsonError(w, "Failed to create bundle: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":   true,
+		"node_id":   node.ID,
+		"node_name": node.Name,
+		"seeds":     bundle.Seeds,
+		"message":   "Client bundle created successfully. Download and import into the desktop client.",
+	})
+}
+
+// handleAPIClientBundleDownload downloads a client bundle.
+func (s *Server) handleAPIClientBundleDownload(w http.ResponseWriter, r *http.Request) {
+	// Extract node ID from path: /api/enrollment/client/{id}/download
+	path := strings.TrimPrefix(r.URL.Path, "/api/enrollment/client/")
+	path = strings.TrimSuffix(path, "/download")
+	nodeID := path
+
+	if nodeID == "" {
+		s.jsonError(w, "Node ID is required", http.StatusBadRequest)
+		return
+	}
+
+	jsonBytes, err := s.enrollmentGenerator.GetClientBundleJSON(nodeID)
+	if err != nil {
+		s.jsonError(w, "Bundle not found: "+err.Error(), http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"meshx-client-%s.json\"", nodeID[:8]))
+	w.Write(jsonBytes)
+}
+
 // handleAPIProvisionCloud handles the complete cloud provisioning flow.
 func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request) {
 	operator := auth.GetOperatorFromContext(r.Context())
@@ -2437,6 +2641,21 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Generate cloud-init script for Docker-based deployment
+	cloudInitCfg := provider.CloudInitConfig{
+		NodeName: nodeName,
+		NodeRole: req.Role,
+		Region:   req.Region,
+	}
+
+	// If user provided custom cloud-init, merge it with our base script
+	var userData string
+	if req.UserData != "" {
+		userData = provider.GenerateCloudInitWithCustomScript(cloudInitCfg, req.UserData)
+	} else {
+		userData = provider.GenerateCloudInit(cloudInitCfg)
+	}
+
 	// Build server spec
 	spec := provider.ServerSpec{
 		Name:      nodeName,
@@ -2445,7 +2664,7 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		Image:     req.Image,
 		SSHKeyIDs: req.SSHKeyIDs,
 		Tags:      append(req.Tags, "meshx", req.Role),
-		UserData:  req.UserData,
+		UserData:  userData,
 		IPv6:      true,
 	}
 
@@ -2507,7 +2726,7 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		"ipv4":      activeServer.IPv4,
 		"ipv6":      activeServer.IPv6,
 		"status":    node.Status,
-		"message":   "Server provisioned. Create enrollment artifact to complete setup.",
+		"message":   "Server provisioned with Docker and MESHX image via cloud-init. Ready for enrollment.",
 	})
 }
 

@@ -333,9 +333,29 @@ func (n *Node) handleFlowSetup(sess *transport.Session, remoteNodeID gossip.Node
 		// Look up session to exit node
 		sessRaw, ok := n.sessions.Load(exitNodeID)
 		if !ok {
-			n.logger.Debug("No session to exit node for FlowSetup forwarding",
-				zap.String("exit_node", hex.EncodeToString(exitNodeID[:8])))
-			return
+			// Phase 5.8: Auto-select any available exit node if specified one not found
+			n.logger.Debug("Specified exit not found, auto-selecting available exit",
+				zap.String("requested_exit", hex.EncodeToString(exitNodeID[:8])))
+
+			// Find any connected exit node
+			var foundExit bool
+			n.sessions.Range(func(key, value interface{}) bool {
+				sess := value.(*transport.Session)
+				if sess.GetRole() == "exit" {
+					sessRaw = sess
+					exitNodeID = key.(gossip.NodeID)
+					foundExit = true
+					n.logger.Info("Auto-selected exit node",
+						zap.String("exit", hex.EncodeToString(exitNodeID[:8])))
+					return false // stop iteration
+				}
+				return true // continue
+			})
+
+			if !foundExit {
+				n.logger.Warn("No exit nodes available for FlowSetup forwarding")
+				return
+			}
 		}
 
 		exitSession := sessRaw.(*transport.Session)

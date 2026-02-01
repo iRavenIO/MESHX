@@ -32,8 +32,8 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("create db directory: %w", err)
 	}
 
-	// Open database with WAL mode and foreign keys
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=ON&_busy_timeout=5000", path)
+	// Open database with WAL mode, foreign keys, and synchronous FULL for data safety
+	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=ON&_busy_timeout=5000&_synchronous=FULL", path)
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -63,6 +63,25 @@ func Open(path string) (*DB, error) {
 // Path returns the database file path.
 func (d *DB) Path() string {
 	return d.path
+}
+
+// Close performs a WAL checkpoint to ensure all data is persisted to the main
+// database file, then closes the database connection. This prevents data loss
+// that can occur when WAL changes haven't been merged before shutdown.
+func (d *DB) Close() error {
+	if d.DB == nil {
+		return nil
+	}
+
+	// Checkpoint the WAL to merge all changes into the main database file.
+	// PRAGMA wal_checkpoint(TRUNCATE) waits for all readers to finish,
+	// checkpoints all frames, and truncates the WAL file to zero bytes.
+	if _, err := d.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		// Log but don't fail - still try to close the database
+		fmt.Fprintf(os.Stderr, "warning: WAL checkpoint failed: %v\n", err)
+	}
+
+	return d.DB.Close()
 }
 
 // migrate runs all pending database migrations.

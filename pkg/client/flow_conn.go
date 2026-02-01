@@ -22,6 +22,9 @@ type FlowConn struct {
 	readCond *sync.Cond
 	readMu   sync.Mutex
 
+	// Flow receiver for reassembly (Phase 5.8: proper out-of-order handling)
+	flowReceiver *dataplane.FlowReceiver
+
 	// Write state
 	writeMu sync.Mutex
 
@@ -55,11 +58,18 @@ func (fc *FlowConn) Write(p []byte) (int, error) {
 	fc.writeMu.Lock()
 	defer fc.writeMu.Unlock()
 
+	fc.logger.Debug("FlowConn.Write called",
+		zap.Int("data_len", len(p)),
+		zap.Bool("closed", fc.closed),
+		zap.Bool("established", fc.flow.IsEstablished()))
+
 	if fc.closed {
+		fc.logger.Debug("FlowConn.Write: flow is closed")
 		return 0, fmt.Errorf("flow closed")
 	}
 
 	if !fc.flow.IsEstablished() {
+		fc.logger.Debug("FlowConn.Write: flow not established")
 		return 0, fmt.Errorf("flow not established")
 	}
 
@@ -111,9 +121,14 @@ func (fc *FlowConn) Write(p []byte) (int, error) {
 		}
 
 		// Send via session IO (which wraps normalizer if enabled)
+		fc.logger.Debug("FlowConn.Write: sending chunk via sessionIO",
+			zap.Uint64("seq", seq),
+			zap.Int("chunk_size", chunkSize))
 		if err := fc.client.sessionIO.SendChunk(nil, protoChunk); err != nil {
+			fc.logger.Error("FlowConn.Write: SendChunk failed", zap.Error(err))
 			return totalWritten, fmt.Errorf("failed to send chunk: %w", err)
 		}
+		fc.logger.Debug("FlowConn.Write: chunk sent successfully", zap.Uint64("seq", seq))
 
 		totalWritten += chunkSize
 		offset += uint64(chunkSize)

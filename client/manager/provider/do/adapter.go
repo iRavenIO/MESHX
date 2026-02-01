@@ -89,9 +89,10 @@ type doDroplet struct {
 	ID       int        `json:"id"`
 	Name     string     `json:"name"`
 	Status   string     `json:"status"`
-	Region   string     `json:"region"`
+	Region   doRegion   `json:"region"`
+	Size     doSize     `json:"size"`
 	SizeSlug string     `json:"size_slug"`
-	ImageID  int        `json:"image"`
+	Image    doImage    `json:"image"`
 	Networks doNetwork  `json:"networks"`
 	Tags     []string   `json:"tags"`
 }
@@ -111,7 +112,7 @@ type doDropletCreateReq struct {
 
 type doFirewallRule struct {
 	Protocol     string   `json:"protocol"`
-	Ports        string   `json:"ports"`
+	Ports        string   `json:"ports,omitempty"`
 	Sources      *doFWSrc `json:"sources,omitempty"`
 	Destinations *doFWSrc `json:"destinations,omitempty"`
 }
@@ -203,7 +204,7 @@ func (a *Adapter) doRequest(ctx context.Context, method, path string, body inter
 
 // ListRegions returns all available regions from DigitalOcean.
 func (a *Adapter) ListRegions(ctx context.Context) ([]provider.Region, error) {
-	data, err := a.doRequest(ctx, "GET", "/regions", nil)
+	data, err := a.doRequest(ctx, "GET", "/regions?per_page=100", nil)
 	if err != nil {
 		return nil, fmt.Errorf("list regions: %w", err)
 	}
@@ -213,6 +214,10 @@ func (a *Adapter) ListRegions(ctx context.Context) ([]provider.Region, error) {
 	}
 	out := make([]provider.Region, 0, len(resp.Regions))
 	for _, r := range resp.Regions {
+		// Only include available regions
+		if !r.Avail {
+			continue
+		}
 		out = append(out, provider.Region{
 			Slug:      r.Slug,
 			Name:      r.Name,
@@ -224,7 +229,7 @@ func (a *Adapter) ListRegions(ctx context.Context) ([]provider.Region, error) {
 
 // ListSizes returns all available VM sizes.
 func (a *Adapter) ListSizes(ctx context.Context) ([]provider.Size, error) {
-	data, err := a.doRequest(ctx, "GET", "/sizes", nil)
+	data, err := a.doRequest(ctx, "GET", "/sizes?per_page=200", nil)
 	if err != nil {
 		return nil, fmt.Errorf("list sizes: %w", err)
 	}
@@ -234,6 +239,10 @@ func (a *Adapter) ListSizes(ctx context.Context) ([]provider.Size, error) {
 	}
 	out := make([]provider.Size, 0, len(resp.Sizes))
 	for _, s := range resp.Sizes {
+		// Only include available sizes
+		if !s.Avail {
+			continue
+		}
 		out = append(out, provider.Size{
 			Slug:        s.Slug,
 			VCPUs:       s.Vcpus,
@@ -246,9 +255,12 @@ func (a *Adapter) ListSizes(ctx context.Context) ([]provider.Size, error) {
 	return out, nil
 }
 
-// ListImages returns distribution images.
+// ListImages returns distribution images (Ubuntu, Debian, CentOS, etc).
+// Filters to only show available distribution images, not user snapshots.
 func (a *Adapter) ListImages(ctx context.Context) ([]provider.Image, error) {
-	data, err := a.doRequest(ctx, "GET", "/images", nil)
+	// Use type=distribution to only get OS images, not user snapshots
+	// Use per_page=200 to get more results (default is 20)
+	data, err := a.doRequest(ctx, "GET", "/images?type=distribution&per_page=200", nil)
 	if err != nil {
 		return nil, fmt.Errorf("list images: %w", err)
 	}
@@ -258,6 +270,10 @@ func (a *Adapter) ListImages(ctx context.Context) ([]provider.Image, error) {
 	}
 	out := make([]provider.Image, 0, len(resp.Images))
 	for _, img := range resp.Images {
+		// Only include available images
+		if img.Status != "available" {
+			continue
+		}
 		out = append(out, provider.Image{
 			ID:           img.ID,
 			Name:         img.Name,
@@ -356,13 +372,18 @@ func doDropletToProvider(d doDroplet) provider.Droplet {
 			Type:      n.Type,
 		})
 	}
+	// Handle size_slug - use Size.Slug as fallback if SizeSlug is empty
+	sizeSlug := d.SizeSlug
+	if sizeSlug == "" {
+		sizeSlug = d.Size.Slug
+	}
 	return provider.Droplet{
 		ID:         d.ID,
 		Name:       d.Name,
 		Status:     d.Status,
-		Region:     d.Region,
-		SizeSlug:   d.SizeSlug,
-		ImageID:    d.ImageID,
+		Region:     d.Region.Slug,
+		SizeSlug:   sizeSlug,
+		ImageID:    d.Image.ID,
 		NetworksV4: nets,
 		Tags:       d.Tags,
 	}
@@ -441,5 +462,80 @@ func (a *Adapter) ValidatePermissions(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// ─── Droplet List ─────────────────────────────────────────────────────────
+
+// doDropletsResp is the response for listing droplets.
+type doDropletsResp struct {
+	Droplets []doDropletFull `json:"droplets"`
+}
+
+// doDropletFull has the full droplet structure from the list API.
+type doDropletFull struct {
+	ID        int       `json:"id"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	CreatedAt string    `json:"created_at"`
+	Region    doRegFull `json:"region"`
+	Size      struct {
+		Slug string `json:"slug"`
+	} `json:"size"`
+	Image struct {
+		ID           int    `json:"id"`
+		Name         string `json:"name"`
+		Distribution string `json:"distribution"`
+	} `json:"image"`
+	Networks doNetwork `json:"networks"`
+	Tags     []string  `json:"tags"`
+}
+
+// doRegFull is the region object in a droplet response.
+type doRegFull struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+// ListDroplets returns all droplets (optionally filtered by tag).
+func (a *Adapter) ListDroplets(ctx context.Context, tag string) ([]provider.Droplet, error) {
+	path := "/droplets?per_page=200"
+	if tag != "" {
+		path += "&tag_name=" + tag
+	}
+
+	data, err := a.doRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list droplets: %w", err)
+	}
+	var resp doDropletsResp
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode droplets: %w", err)
+	}
+	out := make([]provider.Droplet, 0, len(resp.Droplets))
+	for _, d := range resp.Droplets {
+		nets := make([]provider.NetworkV4, 0, len(d.Networks.V4))
+		for _, n := range d.Networks.V4 {
+			nets = append(nets, provider.NetworkV4{
+				IPAddress: n.IPAddress,
+				Type:      n.Type,
+			})
+		}
+		out = append(out, provider.Droplet{
+			ID:         d.ID,
+			Name:       d.Name,
+			Status:     d.Status,
+			Region:     d.Region.Slug,
+			SizeSlug:   d.Size.Slug,
+			ImageID:    d.Image.ID,
+			NetworksV4: nets,
+			Tags:       d.Tags,
+		})
+	}
+	return out, nil
+}
+
+// ListMeshxDroplets returns only droplets tagged with "meshx-managed".
+func (a *Adapter) ListMeshxDroplets(ctx context.Context) ([]provider.Droplet, error) {
+	return a.ListDroplets(ctx, "meshx-managed")
 }
 

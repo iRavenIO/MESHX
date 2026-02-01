@@ -14,9 +14,9 @@ func TestRegistry_AddAndGet(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	node := Node{
+	node := LegacyNode{
 		Name:     "relay-01",
-		Role:     RoleRelay,
+		Role:     LegacyRoleRelay,
 		Platform: "linux",
 		Region:   "US",
 	}
@@ -32,7 +32,7 @@ func TestRegistry_AddAndGet(t *testing.T) {
 	if got.Name != "relay-01" {
 		t.Errorf("name = %q, want 'relay-01'", got.Name)
 	}
-	if got.Role != RoleRelay {
+	if got.Role != LegacyRoleRelay {
 		t.Errorf("role = %q, want 'relay'", got.Role)
 	}
 	if got.EnrollmentStatus != StatusNotEnrolled {
@@ -51,7 +51,7 @@ func TestRegistry_DuplicateName(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	node := Node{Name: "dup-node", Role: RoleClient, Platform: "linux"}
+	node := LegacyNode{Name: "dup-node", Role: LegacyRoleClient, Platform: "linux"}
 	reg.AddNode(node)
 
 	err = reg.AddNode(node)
@@ -68,7 +68,7 @@ func TestRegistry_InvalidRole(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	node := Node{Name: "bad-role", Role: "supernode", Platform: "linux"}
+	node := LegacyNode{Name: "bad-role", Role: "supernode", Platform: "linux"}
 	err = reg.AddNode(node)
 	if err != ErrInvalidRole {
 		t.Errorf("expected ErrInvalidRole, got: %v", err)
@@ -83,7 +83,7 @@ func TestRegistry_EmptyName(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	node := Node{Name: "", Role: RoleClient, Platform: "linux"}
+	node := LegacyNode{Name: "", Role: LegacyRoleClient, Platform: "linux"}
 	err = reg.AddNode(node)
 	if err != ErrInvalidName {
 		t.Errorf("expected ErrInvalidName, got: %v", err)
@@ -98,7 +98,7 @@ func TestRegistry_MissingPlatform(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	node := Node{Name: "no-platform", Role: RoleClient, Platform: ""}
+	node := LegacyNode{Name: "no-platform", Role: LegacyRoleClient, Platform: ""}
 	err = reg.AddNode(node)
 	if err == nil {
 		t.Fatal("expected error for missing platform")
@@ -113,7 +113,7 @@ func TestRegistry_Update(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	reg.AddNode(Node{Name: "update-me", Role: RoleClient, Platform: "linux"})
+	reg.AddNode(LegacyNode{Name: "update-me", Role: LegacyRoleClient, Platform: "linux"})
 
 	notes := "updated notes"
 	err = reg.UpdateNode("update-me", NodeUpdate{
@@ -155,7 +155,7 @@ func TestRegistry_Remove(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	reg.AddNode(Node{Name: "removable", Role: RoleExit, Platform: "darwin"})
+	reg.AddNode(LegacyNode{Name: "removable", Role: LegacyRoleExit, Platform: "darwin"})
 	if reg.NodeCount() != 1 {
 		t.Fatalf("expected 1 node before remove")
 	}
@@ -197,7 +197,7 @@ func TestRegistry_ListSorted(t *testing.T) {
 
 	names := []string{"charlie", "alpha", "bravo"}
 	for _, name := range names {
-		reg.AddNode(Node{Name: name, Role: RoleClient, Platform: "linux"})
+		reg.AddNode(LegacyNode{Name: name, Role: LegacyRoleClient, Platform: "linux"})
 	}
 
 	nodes, err := reg.ListNodes()
@@ -221,8 +221,8 @@ func TestRegistry_Persistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
-	reg1.AddNode(Node{Name: "persist-01", Role: RoleRelay, Platform: "linux"})
-	reg1.AddNode(Node{Name: "persist-02", Role: RoleExit, Platform: "darwin"})
+	reg1.AddNode(LegacyNode{Name: "persist-01", Role: LegacyRoleRelay, Platform: "linux"})
+	reg1.AddNode(LegacyNode{Name: "persist-02", Role: LegacyRoleExit, Platform: "darwin"})
 
 	// "Restart" — create new registry from same dir.
 	reg2, err := NewRegistry(dir)
@@ -238,7 +238,7 @@ func TestRegistry_Persistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetNode after restart: %v", err)
 	}
-	if node.Role != RoleRelay {
+	if node.Role != LegacyRoleRelay {
 		t.Errorf("role after restart = %q, want 'relay'", node.Role)
 	}
 }
@@ -251,7 +251,7 @@ func TestRegistry_AtomicWrite(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	reg.AddNode(Node{Name: "atomic-test", Role: RoleClient, Platform: "linux"})
+	reg.AddNode(LegacyNode{Name: "atomic-test", Role: LegacyRoleClient, Platform: "linux"})
 
 	// The .tmp file should NOT exist after a successful save.
 	tmpPath := filepath.Join(dir, RegistryFileName+".tmp")
@@ -274,7 +274,7 @@ func TestRegistry_FilePermissions(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	reg.AddNode(Node{Name: "perms-test", Role: RoleClient, Platform: "linux"})
+	reg.AddNode(LegacyNode{Name: "perms-test", Role: LegacyRoleClient, Platform: "linux"})
 
 	info, err := os.Stat(filepath.Join(dir, RegistryFileName))
 	if err != nil {
@@ -293,10 +293,10 @@ func TestRegistry_AllRoles(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	roles := []NodeRole{RoleClient, RoleRelay, RoleExit, RoleObserver, RoleAdmin}
+	roles := []LegacyNodeRole{LegacyRoleClient, LegacyRoleRelay, LegacyRoleExit, LegacyRoleObserver, LegacyRoleAdmin}
 	for i, role := range roles {
 		name := "role-test-" + string(rune('A'+i))
-		err := reg.AddNode(Node{Name: name, Role: role, Platform: "linux"})
+		err := reg.AddNode(LegacyNode{Name: name, Role: role, Platform: "linux"})
 		if err != nil {
 			t.Errorf("AddNode with role %s failed: %v", role, err)
 		}

@@ -2,19 +2,23 @@ package yubikey
 
 import (
 	"context"
+	"crypto/ed25519"
 	"testing"
 	"time"
 )
 
 func makePresent() *StubDeviceDetector {
+	pub, _, _ := ed25519.GenerateKey(nil)
 	return &StubDeviceDetector{
 		Info: &DeviceInfo{
 			Present:      true,
 			SerialNumber: "TEST-0001",
 			FirmwareVer:  "5.4.0",
 			SigningKey:   KeyStatePresent,
-			PublicKey:    make([]byte, 32), // dummy
+			PublicKey:    pub,
 			Fingerprint:  "aabbccdd",
+			KeyAlgo:      "Ed25519",
+			SlotName:     "9A",
 		},
 	}
 }
@@ -61,7 +65,7 @@ func TestDetect_Absent(t *testing.T) {
 func TestUnlock_Success(t *testing.T) {
 	mgr := NewManager(makePresent(), &StubTouchSigner{Approved: true})
 
-	session, err := mgr.Unlock(context.Background())
+	session, err := mgr.Unlock(context.Background(), "123456")
 	if err != nil {
 		t.Fatalf("Unlock: %v", err)
 	}
@@ -80,7 +84,7 @@ func TestUnlock_Success(t *testing.T) {
 func TestUnlock_NoYubiKey(t *testing.T) {
 	mgr := NewManager(makeAbsent(), &StubTouchSigner{Approved: true})
 
-	_, err := mgr.Unlock(context.Background())
+	_, err := mgr.Unlock(context.Background(), "123456")
 	if err == nil {
 		t.Fatal("expected error for absent YubiKey")
 	}
@@ -96,7 +100,7 @@ func TestUnlock_NoYubiKey(t *testing.T) {
 func TestUnlock_TouchDenied(t *testing.T) {
 	mgr := NewManager(makePresent(), &StubTouchSigner{Approved: false})
 
-	_, err := mgr.Unlock(context.Background())
+	_, err := mgr.Unlock(context.Background(), "123456")
 	if err == nil {
 		t.Fatal("expected error for denied touch")
 	}
@@ -115,7 +119,7 @@ func TestUnlock_TouchTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	_, err := mgr.Unlock(ctx)
+	_, err := mgr.Unlock(ctx, "123456")
 	if err == nil {
 		t.Fatal("expected error for timeout")
 	}
@@ -132,6 +136,7 @@ func TestSign_RequiresOperatorIdentity(t *testing.T) {
 		ArtifactType: "enrollment",
 		Payload:      []byte("test payload"),
 		Operator:     "", // Missing
+		PIN:          "123456",
 	})
 	if err == nil {
 		t.Fatal("expected error for missing operator identity")
@@ -146,6 +151,7 @@ func TestSign_Success(t *testing.T) {
 		ArtifactType: "enrollment",
 		Payload:      []byte("artifact data to sign"),
 		Operator:     "operator-alice",
+		PIN:          "123456",
 	})
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
@@ -166,6 +172,7 @@ func TestSign_NoYubiKey(t *testing.T) {
 		ArtifactType: "revoke",
 		Payload:      []byte("revocation data"),
 		Operator:     "operator-bob",
+		PIN:          "123456",
 	})
 	if err == nil {
 		t.Fatal("expected error for absent YubiKey")
@@ -183,6 +190,7 @@ func TestSign_TouchDenied(t *testing.T) {
 		ArtifactType: "rotate",
 		Payload:      []byte("rotation data"),
 		Operator:     "operator-charlie",
+		PIN:          "123456",
 	})
 	if err == nil {
 		t.Fatal("expected error for denied touch")
@@ -206,6 +214,7 @@ func TestSign_TouchTimeout(t *testing.T) {
 		ArtifactType: "enrollment",
 		Payload:      []byte("timed out payload"),
 		Operator:     "operator-dave",
+		PIN:          "123456",
 	})
 	if err == nil {
 		t.Fatal("expected error for touch timeout")
@@ -221,7 +230,7 @@ func TestSign_IndependentOfUnlock(t *testing.T) {
 	mgr := NewManager(makePresent(), signer)
 
 	// Unlock session.
-	_, err := mgr.Unlock(context.Background())
+	_, err := mgr.Unlock(context.Background(), "123456")
 	if err != nil {
 		t.Fatalf("Unlock: %v", err)
 	}
@@ -236,6 +245,7 @@ func TestSign_IndependentOfUnlock(t *testing.T) {
 		ArtifactType: "enrollment",
 		Payload:      []byte("data"),
 		Operator:     "operator-eve",
+		PIN:          "123456",
 	})
 	if err == nil {
 		t.Fatal("expected sign to fail when touch denied, regardless of unlock session")
@@ -246,7 +256,7 @@ func TestSign_IndependentOfUnlock(t *testing.T) {
 func TestLogout_InvalidatesSession(t *testing.T) {
 	mgr := NewManager(makePresent(), &StubTouchSigner{Approved: true})
 
-	mgr.Unlock(context.Background())
+	mgr.Unlock(context.Background(), "123456")
 	if !mgr.IsUnlocked() {
 		t.Fatal("should be unlocked before logout")
 	}

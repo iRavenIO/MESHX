@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/metrics"
 	"go.uber.org/zap"
 )
