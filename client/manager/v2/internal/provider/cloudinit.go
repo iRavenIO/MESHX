@@ -6,57 +6,100 @@ import (
 	"strings"
 )
 
+// DefaultS3BaseURL is the default S3 URL for binary downloads.
+const DefaultS3BaseURL = "https://bhotnanemjajekruvgpl.supabase.co/storage/v1/object/public/MeshX"
+
 // CloudInitConfig contains the configuration for generating a cloud-init script.
 type CloudInitConfig struct {
-	NodeName string // Name of the node (e.g., "exit-nyc3-01")
-	NodeRole string // Role: "exit" or "relay"
-	Region   string // Cloud provider region
+	NodeName      string // Name of the node (e.g., "meshx-do-prod-nyc3-exit-1")
+	NodeRole      string // Role: "exit" or "relay"
+	Region        string // Cloud provider region
+	BinaryVersion string // Binary version: "dev", "latest", "v1.0.0"
+	S3BaseURL     string // S3 base URL for binary downloads
+	HealthAddr    string // Health endpoint address (default: "127.0.0.1:8080")
+	MetricsAddr   string // Metrics endpoint address (default: "127.0.0.1:9090")
+}
+
+// setDefaults fills in default values for optional fields.
+func (c *CloudInitConfig) setDefaults() {
+	if c.BinaryVersion == "" {
+		c.BinaryVersion = "latest"
+	}
+	if c.S3BaseURL == "" {
+		c.S3BaseURL = DefaultS3BaseURL
+	}
+	if c.HealthAddr == "" {
+		c.HealthAddr = "127.0.0.1:8080"
+	}
+	if c.MetricsAddr == "" {
+		c.MetricsAddr = "127.0.0.1:9090"
+	}
 }
 
 // GenerateCloudInit generates a cloud-init script that:
-// 1. Installs Docker
-// 2. Pulls the MESHX Docker image
+// 1. Downloads the MESHX binary from S3
+// 2. Verifies SHA256 checksum from manifest.json
 // 3. Creates config directory and files
-// 4. Creates systemd service (disabled, waiting for activation)
+// 4. Creates native systemd service (disabled, waiting for enrollment)
 func GenerateCloudInit(cfg CloudInitConfig) string {
-	dockerImage := fmt.Sprintf("koushamad/meshx-%s:latest", cfg.NodeRole)
+	cfg.setDefaults()
 
-	// Build the cloud-init YAML
+	binaryName := fmt.Sprintf("meshx-%s-linux-amd64", cfg.NodeRole)
+	roleTitle := strings.ToUpper(cfg.NodeRole[:1]) + cfg.NodeRole[1:]
+
 	return fmt.Sprintf(`#cloud-config
 # MESHX Node Cloud-Init Configuration
 # Generated for: %s (%s node)
+# Binary Version: %s
 
 package_update: true
 package_upgrade: false
 
 packages:
-  - apt-transport-https
-  - ca-certificates
   - curl
-  - gnupg
-  - lsb-release
+  - jq
+  - ca-certificates
 
 runcmd:
-  # Install Docker using official convenience script
-  - curl -fsSL https://get.docker.com | sh
-
-  # Enable and start Docker
-  - systemctl enable docker
-  - systemctl start docker
-
-  # Wait for Docker to be ready
-  - sleep 5
-
-  # Pull MESHX image
-  - docker pull %s
-
-  # Create MESHX directories with correct permissions
+  # Create MESHX directories
   - mkdir -p /etc/meshx
   - mkdir -p /var/lib/meshx
   - mkdir -p /var/log/meshx
-  - chmod 777 /etc/meshx  # Allow container to write identity key
 
-  # Create initial config (waiting for activation)
+  # Download manifest and verify binary
+  - |
+    set -e
+    BINARY="%s"
+    VERSION="%s"
+    S3_BASE="%s"
+
+    echo "Downloading manifest for version: $VERSION"
+    curl -fsSL "$S3_BASE/$VERSION/manifest.json" -o /tmp/manifest.json
+
+    # Extract expected SHA256
+    EXPECTED_SHA=$(jq -r ".binaries[\"$BINARY\"].sha256" /tmp/manifest.json)
+    if [ -z "$EXPECTED_SHA" ] || [ "$EXPECTED_SHA" = "null" ]; then
+      echo "ERROR: Binary $BINARY not found in manifest"
+      exit 1
+    fi
+
+    echo "Downloading binary: $BINARY"
+    curl -fsSL "$S3_BASE/$VERSION/$BINARY" -o /usr/local/bin/meshx-%s
+
+    # Verify checksum
+    ACTUAL_SHA=$(sha256sum /usr/local/bin/meshx-%s | cut -d' ' -f1)
+    if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+      echo "ERROR: SHA256 mismatch!"
+      echo "Expected: $EXPECTED_SHA"
+      echo "Actual:   $ACTUAL_SHA"
+      rm -f /usr/local/bin/meshx-%s
+      exit 1
+    fi
+
+    echo "Binary verified successfully"
+    chmod 755 /usr/local/bin/meshx-%s
+
+  # Create initial config (waiting for enrollment)
   - |
     cat > /etc/meshx/config.yaml << 'CONFIG_EOF'
     # MESHX Node Configuration
@@ -67,36 +110,46 @@ runcmd:
       role: %s
       region: %s
 
+    # Health and metrics endpoints (localhost only for SSH tunneling)
+    health:
+      addr: %s
+
+    metrics:
+      addr: %s
+
     # Node is disabled until enrollment artifact is deployed
     waiting_for_activation: true
     enabled: false
     CONFIG_EOF
 
-  # Create systemd service file
+  # Create native systemd service (NOT Docker)
   - |
     cat > /etc/systemd/system/meshx.service << 'SERVICE_EOF'
     [Unit]
     Description=MESHX %s Node
     Documentation=https://github.com/iRavenIO/MESHX
-    After=network-online.target docker.service
+    After=network-online.target
     Wants=network-online.target
-    Requires=docker.service
 
     [Service]
     Type=simple
+    User=root
+    ExecStart=/usr/local/bin/meshx-%s \
+      --config /etc/meshx/config.yaml \
+      --health %s \
+      --metrics %s
     Restart=always
     RestartSec=10
-    ExecStartPre=-/usr/bin/docker stop meshx
-    ExecStartPre=-/usr/bin/docker rm meshx
-    ExecStart=/usr/bin/docker run --rm --name meshx \
-      --network host \
-      --cap-add NET_ADMIN \
-      --device /dev/net/tun \
-      -v /etc/meshx:/etc/meshx \
-      -v /var/lib/meshx:/var/lib/meshx \
-      -v /var/log/meshx:/var/log/meshx \
-      %s
-    ExecStop=/usr/bin/docker stop meshx
+
+    # Hardening
+    NoNewPrivileges=false
+    ProtectSystem=full
+    ProtectHome=true
+
+    # Logging
+    StandardOutput=journal
+    StandardError=journal
+    SyslogIdentifier=meshx
 
     [Install]
     WantedBy=multi-user.target
@@ -106,11 +159,18 @@ runcmd:
   - systemctl daemon-reload
 
   # DO NOT enable or start the service - it will be activated after enrollment
-  - echo "MESHX cloud-init complete. Node is waiting for enrollment."
+  - echo "MESHX cloud-init complete. Node is waiting for enrollment artifact."
+
+  # Create marker file to indicate cloud-init is complete
+  - touch /var/lib/meshx/.cloud-init-complete
 
 final_message: "MESHX node provisioned successfully. Cloud-init completed in $UPTIME seconds."
-`, cfg.NodeName, cfg.NodeRole, dockerImage, cfg.NodeName, cfg.NodeRole, cfg.Region,
-		strings.Title(cfg.NodeRole), dockerImage)
+`, cfg.NodeName, cfg.NodeRole, cfg.BinaryVersion,
+		binaryName, cfg.BinaryVersion, cfg.S3BaseURL,
+		cfg.NodeRole, cfg.NodeRole, cfg.NodeRole, cfg.NodeRole,
+		cfg.NodeName, cfg.NodeRole, cfg.Region,
+		cfg.HealthAddr, cfg.MetricsAddr,
+		roleTitle, cfg.NodeRole, cfg.HealthAddr, cfg.MetricsAddr)
 }
 
 // GenerateCloudInitWithCustomScript combines the MESHX cloud-init with a custom user script.

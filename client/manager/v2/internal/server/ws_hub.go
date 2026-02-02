@@ -215,6 +215,15 @@ func (h *WSHub) BroadcastNodeUpdate(nodeID, status, errorMsg string) {
 	h.broadcast <- data
 }
 
+// Broadcast sends raw data to all clients.
+func (h *WSHub) Broadcast(data []byte) {
+	select {
+	case h.broadcast <- data:
+	default:
+		// Channel full, skip
+	}
+}
+
 // HandleWebSocket handles WebSocket upgrade and connection management.
 func (h *WSHub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn, err := h.upgrader.Upgrade(w, r, nil)

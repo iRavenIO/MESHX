@@ -23,10 +23,11 @@ func TestProvisionCloudInitGeneration(t *testing.T) {
 			region:   "nyc3",
 			nodeName: "exit-nyc3-01",
 			wantIn: []string{
-				"koushamad/meshx-exit:latest",
-				"name: exit-nyc3-01",
-				"role: exit",
-				"waiting_for_activation: true",
+				"meshx-exit-linux-amd64",       // Native binary
+				"name: exit-nyc3-01",           // Config node name
+				"role: exit",                   // Config role
+				"waiting_for_activation: true", // Waiting for activation
+				"/usr/local/bin/meshx-exit",    // Binary path
 			},
 		},
 		{
@@ -35,9 +36,10 @@ func TestProvisionCloudInitGeneration(t *testing.T) {
 			region:   "ams3",
 			nodeName: "relay-ams3-01",
 			wantIn: []string{
-				"koushamad/meshx-relay:latest",
-				"name: relay-ams3-01",
-				"role: relay",
+				"meshx-relay-linux-amd64",      // Native binary
+				"name: relay-ams3-01",          // Config node name
+				"role: relay",                  // Config role
+				"/usr/local/bin/meshx-relay",   // Binary path
 			},
 		},
 	}
@@ -57,6 +59,11 @@ func TestProvisionCloudInitGeneration(t *testing.T) {
 					t.Errorf("cloud-init missing %q", want)
 				}
 			}
+
+			// Ensure Docker is NOT used (native binary deployment)
+			if strings.Contains(cloudInit, "docker") {
+				t.Error("cloud-init should not contain docker (using native binaries)")
+			}
 		})
 	}
 }
@@ -73,19 +80,18 @@ func TestDeployScriptGeneration(t *testing.T) {
 
 	artifactJSON := `{"test": "artifact"}`
 
-	// This is the deploy script template from server.go
+	// This is the deploy script template for native binary deployment
 	deployScript := generateTestDeployScript(artifactJSON, node.Name, string(node.Role))
 
 	requiredParts := []string{
 		"=== MESHX Deployment Script ===",
 		"Waiting for cloud-init to complete",
-		"/var/lib/cloud/instance/boot-finished",
-		"command -v docker",
-		"/etc/meshx/enrollment.json",
-		"ARTIFACT_EOF",
-		"/etc/meshx/config.yaml",
-		"systemctl enable meshx.service",
-		"systemctl start meshx.service",
+		".cloud-init-complete",                // New completion marker
+		"/etc/meshx/enrollment.json",          // Artifact location
+		"ARTIFACT_EOF",                        // Artifact heredoc
+		"/etc/meshx/config.yaml",              // Config file
+		"systemctl enable meshx",              // Enable service (no .service suffix needed)
+		"systemctl start meshx",               // Start service
 		"=== Deployment Complete ===",
 	}
 
@@ -120,9 +126,9 @@ func TestDeployScriptFallbacks(t *testing.T) {
 		t.Error("deploy script should have fallback for missing service")
 	}
 
-	// Check service file has correct image
-	if !strings.Contains(deployScript, "koushamad/meshx-exit:latest") {
-		t.Error("deploy script service fallback should use correct image for exit role")
+	// Check service file has correct binary path
+	if !strings.Contains(deployScript, "/usr/local/bin/meshx-exit") {
+		t.Error("deploy script service fallback should use correct binary path for exit role")
 	}
 }
 
@@ -130,13 +136,31 @@ func TestDeployScriptFallbacks(t *testing.T) {
 func TestDeployScriptRelayRole(t *testing.T) {
 	deployScript := generateTestDeployScript(`{}`, "relay-node", "relay")
 
-	if !strings.Contains(deployScript, "koushamad/meshx-relay:latest") {
-		t.Error("deploy script should use relay image for relay role")
+	if !strings.Contains(deployScript, "/usr/local/bin/meshx-relay") {
+		t.Error("deploy script should use relay binary path for relay role")
+	}
+}
+
+// TestDeployScriptNoDocker tests that deploy script doesn't use Docker
+func TestDeployScriptNoDocker(t *testing.T) {
+	deployScript := generateTestDeployScript(`{}`, "test-node", "exit")
+
+	dockerIndicators := []string{
+		"docker run",
+		"docker stop",
+		"docker.service",
+		"koushamad/meshx",
+	}
+
+	for _, indicator := range dockerIndicators {
+		if strings.Contains(deployScript, indicator) {
+			t.Errorf("deploy script should not contain Docker reference: %q", indicator)
+		}
 	}
 }
 
 // generateTestDeployScript generates the deploy script for testing
-// This mirrors the logic in handleAPIEnrollmentDeploy
+// This mirrors the logic in handleAPIEnrollmentDeploy for native binary deployment
 func generateTestDeployScript(artifactJSON, nodeName, nodeRole string) string {
 	return `
 set -e
@@ -146,7 +170,7 @@ echo "=== MESHX Deployment Script ==="
 # Wait for cloud-init to complete (max 2 minutes)
 echo "Waiting for cloud-init to complete..."
 for i in $(seq 1 24); do
-    if [ -f /var/lib/cloud/instance/boot-finished ]; then
+    if [ -f /var/lib/meshx/.cloud-init-complete ]; then
         echo "Cloud-init completed."
         break
     fi
@@ -156,9 +180,9 @@ for i in $(seq 1 24); do
     sleep 5
 done
 
-# Check if Docker is installed
-if ! command -v docker &> /dev/null; then
-    echo "ERROR: Docker is not installed. Cloud-init may have failed."
+# Check if MESHX binary is installed
+if [ ! -f /usr/local/bin/meshx-` + nodeRole + ` ]; then
+    echo "ERROR: MESHX binary is not installed. Cloud-init may have failed."
     exit 1
 fi
 
@@ -181,6 +205,13 @@ if [ ! -f /etc/meshx/config.yaml ]; then
 node:
   name: "` + nodeName + `"
   role: "` + nodeRole + `"
+
+health:
+  addr: 127.0.0.1:8080
+
+metrics:
+  addr: 127.0.0.1:9090
+
 waiting_for_activation: false
 enabled: true
 CONFIG_EOF
@@ -196,24 +227,28 @@ if [ ! -f /etc/systemd/system/meshx.service ]; then
     sudo tee /etc/systemd/system/meshx.service > /dev/null << 'SERVICE_EOF'
 [Unit]
 Description=MESHX Node
-After=network-online.target docker.service
+After=network-online.target
 Wants=network-online.target
-Requires=docker.service
 
 [Service]
 Type=simple
+User=root
+ExecStart=/usr/local/bin/meshx-` + nodeRole + ` \
+    --config /etc/meshx/config.yaml \
+    --health 127.0.0.1:8080 \
+    --metrics 127.0.0.1:9090
 Restart=always
 RestartSec=10
-ExecStartPre=-/usr/bin/docker stop meshx
-ExecStartPre=-/usr/bin/docker rm meshx
-ExecStart=/usr/bin/docker run --rm --name meshx \
-    --network host \
-    --cap-add NET_ADMIN \
-    -v /etc/meshx:/etc/meshx:ro \
-    -v /var/lib/meshx:/var/lib/meshx \
-    -v /var/log/meshx:/var/log/meshx \
-    koushamad/meshx-` + nodeRole + `:latest
-ExecStop=/usr/bin/docker stop meshx
+
+# Hardening
+NoNewPrivileges=false
+ProtectSystem=full
+ProtectHome=true
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=meshx
 
 [Install]
 WantedBy=multi-user.target
@@ -223,19 +258,19 @@ fi
 
 # Enable and start the service
 echo "Enabling and starting MESHX service..."
-sudo systemctl enable meshx.service
-sudo systemctl start meshx.service
+sudo systemctl enable meshx
+sudo systemctl start meshx
 
 # Wait a moment for service to start
 sleep 3
 
 # Check service status
 echo "Checking service status..."
-if sudo systemctl is-active --quiet meshx.service; then
+if sudo systemctl is-active --quiet meshx; then
     echo "SUCCESS: MESHX service is running"
 else
     echo "Service status:"
-    sudo systemctl status meshx.service --no-pager || true
+    sudo systemctl status meshx --no-pager || true
     echo "WARNING: Service may not be running yet, but deployment completed"
 fi
 

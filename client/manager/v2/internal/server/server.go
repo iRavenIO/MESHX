@@ -82,6 +82,9 @@ type Server struct {
 	networkObs *network.ObservabilityService
 	wsHub      *WSHub
 	stopCh     chan struct{}
+
+	// Activation manager for auto-activation flow
+	activationManager *ActivationManager
 }
 
 // New creates a new Server instance.
@@ -222,6 +225,9 @@ func New(cfg config.Config) (*Server, error) {
 		WriteTimeout:      5 * time.Minute, // Extended for long operations like VM provisioning
 		IdleTimeout:       60 * time.Second,
 	}
+
+	// Initialize activation manager for auto-activation flow
+	s.activationManager = NewActivationManager(s)
 
 	s.setupRoutes()
 
@@ -397,10 +403,15 @@ func (s *Server) setupRoutes() {
 
 	// Binary artifacts API
 	api.Get("/binaries", s.authMW.RequireAuth(s.handleAPIBinariesList))
+	api.Get("/binaries/versions", s.authMW.RequireAuth(s.handleAPIBinariesVersions))
 	api.Get("/binaries/manifest", s.authMW.RequireAuth(s.handleAPIBinariesManifest))
 	api.Post("/binaries/download", s.authMW.RequireAuth(s.handleAPIBinariesDownload))
 	api.Get("/binaries/for-node", s.authMW.RequireAuth(s.handleAPIBinariesForNode))
 	api.Get("/binaries/install-script", s.handleAPIBinariesInstallScript) // No auth - public endpoint
+
+	// Auto-activation API
+	api.Post("/activation/start", s.authMW.RequireAuth(s.handleAPIActivationStart))
+	api.Get("/activation/progress/*", s.authMW.RequireAuth(s.handleAPIActivationProgress))
 }
 
 // Run starts the HTTP server and blocks until it's shut down.
@@ -2788,6 +2799,7 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		SSHKeyIDs         []string `json:"ssh_key_ids,omitempty"`
 		Tags              []string `json:"tags,omitempty"`
 		UserData          string   `json:"user_data,omitempty"`
+		BinaryVersion     string   `json:"binary_version,omitempty"` // "dev", "latest", "v1.0.0"
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -2845,11 +2857,12 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Generate cloud-init script for Docker-based deployment
+	// Generate cloud-init script for native binary deployment
 	cloudInitCfg := provider.CloudInitConfig{
-		NodeName: nodeName,
-		NodeRole: req.Role,
-		Region:   req.Region,
+		NodeName:      nodeName,
+		NodeRole:      req.Role,
+		Region:        req.Region,
+		BinaryVersion: req.BinaryVersion, // defaults to "latest" if empty
 	}
 
 	// If user provided custom cloud-init, merge it with our base script

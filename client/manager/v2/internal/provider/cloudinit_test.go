@@ -7,10 +7,10 @@ import (
 
 func TestGenerateCloudInit(t *testing.T) {
 	tests := []struct {
-		name     string
-		cfg      CloudInitConfig
-		wantIn   []string // strings that should be in output
-		wantOut  []string // strings that should NOT be in output
+		name    string
+		cfg     CloudInitConfig
+		wantIn  []string // strings that should be in output
+		wantOut []string // strings that should NOT be in output
 	}{
 		{
 			name: "exit node",
@@ -21,23 +21,26 @@ func TestGenerateCloudInit(t *testing.T) {
 			},
 			wantIn: []string{
 				"#cloud-config",
-				"koushamad/meshx-exit:latest",
-				"name: exit-nyc3-01",
-				"role: exit",
-				"region: nyc3",
-				"waiting_for_activation: true",
-				"enabled: false",
-				"get.docker.com", // Docker install script
-				"systemctl enable docker",
-				"systemctl start docker",
-				"docker pull",
-				"/etc/meshx/config.yaml",
-				"/etc/systemd/system/meshx.service",
-				"systemctl daemon-reload",
-				"WantedBy=multi-user.target",
+				"meshx-exit-linux-amd64",              // Native binary name
+				"name: exit-nyc3-01",                   // Config node name
+				"role: exit",                          // Config role
+				"region: nyc3",                        // Config region
+				"waiting_for_activation: true",        // Waiting for enrollment
+				"enabled: false",                      // Disabled until activated
+				"/usr/local/bin/meshx-exit",           // Binary install path
+				"/etc/meshx/config.yaml",              // Config file
+				"/etc/systemd/system/meshx.service",   // Systemd service
+				"systemctl daemon-reload",             // Systemd reload
+				"WantedBy=multi-user.target",          // Systemd install target
+				"sha256sum",                           // Checksum verification
+				"manifest.json",                       // Manifest download
+				"supabase.co/storage",                 // S3 URL
+				".cloud-init-complete",                // Completion marker
 			},
 			wantOut: []string{
-				"meshx-relay",
+				"meshx-relay-linux",                   // Should not have relay binary
+				"docker",                              // No Docker
+				"get.docker.com",                      // No Docker install
 			},
 		},
 		{
@@ -49,15 +52,29 @@ func TestGenerateCloudInit(t *testing.T) {
 			},
 			wantIn: []string{
 				"#cloud-config",
-				"koushamad/meshx-relay:latest",
-				"name: relay-ams3-02",
-				"role: relay",
-				"region: ams3",
-				"waiting_for_activation: true",
-				"enabled: false",
+				"meshx-relay-linux-amd64",             // Native binary name
+				"name: relay-ams3-02",                 // Config node name
+				"role: relay",                         // Config role
+				"region: ams3",                        // Config region
+				"waiting_for_activation: true",        // Waiting for enrollment
+				"enabled: false",                      // Disabled until activated
+				"/usr/local/bin/meshx-relay",          // Binary install path
 			},
 			wantOut: []string{
-				"meshx-exit",
+				"meshx-exit-linux",                    // Should not have exit binary
+				"docker",                              // No Docker
+			},
+		},
+		{
+			name: "custom version",
+			cfg: CloudInitConfig{
+				NodeName:      "relay-test-01",
+				NodeRole:      "relay",
+				Region:        "test",
+				BinaryVersion: "v1.2.3",
+			},
+			wantIn: []string{
+				"v1.2.3",                              // Custom version
 			},
 		},
 	}
@@ -140,13 +157,13 @@ func TestGenerateCloudInitWithCustomScript(t *testing.T) {
 	})
 }
 
-func TestCloudInitDockerImage(t *testing.T) {
+func TestCloudInitBinaryDownload(t *testing.T) {
 	tests := []struct {
-		role      string
-		wantImage string
+		role       string
+		wantBinary string
 	}{
-		{"exit", "koushamad/meshx-exit:latest"},
-		{"relay", "koushamad/meshx-relay:latest"},
+		{"exit", "meshx-exit-linux-amd64"},
+		{"relay", "meshx-relay-linux-amd64"},
 	}
 
 	for _, tt := range tests {
@@ -158,8 +175,8 @@ func TestCloudInitDockerImage(t *testing.T) {
 			}
 			got := GenerateCloudInit(cfg)
 
-			if !strings.Contains(got, tt.wantImage) {
-				t.Errorf("Expected image %q not found in cloud-init", tt.wantImage)
+			if !strings.Contains(got, tt.wantBinary) {
+				t.Errorf("Expected binary %q not found in cloud-init", tt.wantBinary)
 			}
 		})
 	}
@@ -173,26 +190,35 @@ func TestCloudInitServiceConfig(t *testing.T) {
 	}
 	got := GenerateCloudInit(cfg)
 
-	// Check systemd service has required components
+	// Check systemd service has required components for native binary
 	requiredServiceParts := []string{
 		"[Unit]",
 		"[Service]",
 		"[Install]",
-		"After=network-online.target docker.service",
-		"Requires=docker.service",
+		"After=network-online.target",
+		"Wants=network-online.target",
 		"Type=simple",
 		"Restart=always",
-		"ExecStart=/usr/bin/docker run",
-		"ExecStop=/usr/bin/docker stop",
-		"--network host",
-		"--cap-add NET_ADMIN",
-		"-v /etc/meshx:/etc/meshx",
+		"ExecStart=/usr/local/bin/meshx-exit",
+		"--config /etc/meshx/config.yaml",
+		"--health 127.0.0.1:8080",
+		"--metrics 127.0.0.1:9090",
+		"StandardOutput=journal",
+		"SyslogIdentifier=meshx",
 	}
 
 	for _, part := range requiredServiceParts {
 		if !strings.Contains(got, part) {
 			t.Errorf("Service config missing required part: %q", part)
 		}
+	}
+
+	// Ensure Docker is NOT used
+	if strings.Contains(got, "docker.service") {
+		t.Error("Service should not depend on docker.service")
+	}
+	if strings.Contains(got, "/usr/bin/docker") {
+		t.Error("Service should not use docker command")
 	}
 }
 
@@ -212,6 +238,10 @@ func TestCloudInitConfigYAML(t *testing.T) {
 		"region: lon1",
 		"waiting_for_activation: true",
 		"enabled: false",
+		"health:",
+		"addr: 127.0.0.1:8080",
+		"metrics:",
+		"addr: 127.0.0.1:9090",
 	}
 
 	for _, part := range requiredConfigParts {
@@ -229,17 +259,94 @@ func TestCloudInitPackages(t *testing.T) {
 	}
 	got := GenerateCloudInit(cfg)
 
-	// Check required packages
+	// Check required packages for native binary deployment
 	requiredPackages := []string{
-		"apt-transport-https",
-		"ca-certificates",
 		"curl",
-		"gnupg",
+		"jq",
+		"ca-certificates",
 	}
 
 	for _, pkg := range requiredPackages {
 		if !strings.Contains(got, pkg) {
 			t.Errorf("Cloud-init missing required package: %q", pkg)
 		}
+	}
+
+	// Docker-related packages should NOT be present
+	unwantedPackages := []string{
+		"apt-transport-https",  // Only needed for Docker repo
+		"gnupg",                // Only needed for Docker GPG key
+	}
+
+	for _, pkg := range unwantedPackages {
+		if strings.Contains(got, pkg) {
+			t.Errorf("Cloud-init should not contain Docker-related package: %q", pkg)
+		}
+	}
+}
+
+func TestCloudInitChecksumVerification(t *testing.T) {
+	cfg := CloudInitConfig{
+		NodeName:      "test",
+		NodeRole:      "exit",
+		Region:        "test",
+		BinaryVersion: "latest",
+	}
+	got := GenerateCloudInit(cfg)
+
+	// Check for SHA256 checksum verification
+	checksumParts := []string{
+		"manifest.json",
+		"sha256sum",
+		"EXPECTED_SHA",
+		"ACTUAL_SHA",
+		"SHA256 mismatch",
+	}
+
+	for _, part := range checksumParts {
+		if !strings.Contains(got, part) {
+			t.Errorf("Cloud-init missing checksum verification part: %q", part)
+		}
+	}
+}
+
+func TestCloudInitDefaults(t *testing.T) {
+	cfg := CloudInitConfig{
+		NodeName: "test",
+		NodeRole: "exit",
+		Region:   "test",
+		// Leave other fields empty to test defaults
+	}
+	got := GenerateCloudInit(cfg)
+
+	// Check default values are applied
+	defaults := []string{
+		"latest",                   // Default binary version
+		"supabase.co/storage",      // Default S3 URL
+		"127.0.0.1:8080",           // Default health addr
+		"127.0.0.1:9090",           // Default metrics addr
+	}
+
+	for _, d := range defaults {
+		if !strings.Contains(got, d) {
+			t.Errorf("Cloud-init missing default value: %q", d)
+		}
+	}
+}
+
+func TestCloudInitCompletionMarker(t *testing.T) {
+	cfg := CloudInitConfig{
+		NodeName: "test",
+		NodeRole: "exit",
+		Region:   "test",
+	}
+	got := GenerateCloudInit(cfg)
+
+	// Check for completion marker
+	if !strings.Contains(got, ".cloud-init-complete") {
+		t.Error("Cloud-init should create completion marker file")
+	}
+	if !strings.Contains(got, "/var/lib/meshx/.cloud-init-complete") {
+		t.Error("Cloud-init should create marker in /var/lib/meshx/")
 	}
 }

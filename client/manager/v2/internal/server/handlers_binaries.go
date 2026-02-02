@@ -254,6 +254,114 @@ func (s *BinaryStore) GetBinaryForNode(ctx context.Context, version, component, 
 	return nil, fmt.Errorf("binary not found: %s", targetName)
 }
 
+// ListVersions returns available binary versions from S3.
+// It checks for known version prefixes and validates each by checking for manifest.json.
+func (s *BinaryStore) ListVersions(ctx context.Context) ([]string, error) {
+	// Known version directories to check
+	// In a production system, you'd use S3 ListObjects API
+	knownVersions := []string{"dev", "latest"}
+
+	// Also check for semver versions (v1.0.0, v1.0.1, etc.)
+	// For now, we'll check a range of potential versions
+	for major := 1; major <= 2; major++ {
+		for minor := 0; minor <= 10; minor++ {
+			for patch := 0; patch <= 10; patch++ {
+				knownVersions = append(knownVersions, fmt.Sprintf("v%d.%d.%d", major, minor, patch))
+			}
+		}
+	}
+
+	var validVersions []string
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// Check each version for a valid manifest
+	for _, version := range knownVersions {
+		url := fmt.Sprintf("%s/%s/manifest.json", s.baseURL, version)
+		req, err := http.NewRequestWithContext(ctx, "HEAD", url, nil)
+		if err != nil {
+			continue
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusOK {
+			validVersions = append(validVersions, version)
+		}
+	}
+
+	// Sort: dev first, then latest, then semver in reverse order
+	sortVersions(validVersions)
+
+	return validVersions, nil
+}
+
+// sortVersions sorts versions with dev first, latest second, then semver descending.
+func sortVersions(versions []string) {
+	// Simple sort - put dev and latest first, then reverse sort others
+	devIdx := -1
+	latestIdx := -1
+	var semvers []string
+
+	for _, v := range versions {
+		if v == "dev" {
+			devIdx = 0
+		} else if v == "latest" {
+			latestIdx = 0
+		} else {
+			semvers = append(semvers, v)
+		}
+	}
+
+	// Sort semvers in reverse (newest first)
+	for i := 0; i < len(semvers)-1; i++ {
+		for j := i + 1; j < len(semvers); j++ {
+			if semvers[j] > semvers[i] {
+				semvers[i], semvers[j] = semvers[j], semvers[i]
+			}
+		}
+	}
+
+	// Rebuild versions slice
+	result := make([]string, 0, len(versions))
+	if devIdx >= 0 {
+		result = append(result, "dev")
+	}
+	if latestIdx >= 0 {
+		result = append(result, "latest")
+	}
+	result = append(result, semvers...)
+
+	copy(versions, result)
+}
+
+// handleAPIBinariesVersions returns the list of available binary versions.
+// GET /api/binaries/versions
+func (s *Server) handleAPIBinariesVersions(w http.ResponseWriter, r *http.Request) {
+	if s.binaryStore == nil {
+		apiError(w, http.StatusServiceUnavailable, "Binary store not configured")
+		return
+	}
+
+	versions, err := s.binaryStore.ListVersions(r.Context())
+	if err != nil {
+		apiError(w, http.StatusBadGateway, "Failed to fetch versions: "+err.Error())
+		return
+	}
+
+	// If no versions found, return defaults
+	if len(versions) == 0 {
+		versions = []string{"dev", "latest"}
+	}
+
+	apiSuccess(w, map[string][]string{
+		"versions": versions,
+	})
+}
+
 // handleAPIBinariesList returns the list of available binaries.
 // GET /api/binaries?version=latest
 func (s *Server) handleAPIBinariesList(w http.ResponseWriter, r *http.Request) {
