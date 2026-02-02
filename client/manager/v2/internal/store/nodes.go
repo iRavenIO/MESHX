@@ -2,8 +2,11 @@ package store
 
 import (
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -181,12 +184,71 @@ type Node struct {
 	GroupID           string     `json:"group_id,omitempty"`
 	Status            NodeStatus `json:"status"`
 	IPAddress         string     `json:"ip_address,omitempty"`
-	PublicKey         string     `json:"public_key,omitempty"`
+	Port              int        `json:"port,omitempty"`       // Default 4433
+	PublicKey         string     `json:"public_key,omitempty"` // 64-char hex node ID
+	AutoSeed          bool       `json:"auto_seed"`            // If true, include in client enrollment seeds
 	ReplacedBy        string     `json:"replaced_by,omitempty"` // ID of replacement node
 	Replaces          string     `json:"replaces,omitempty"`    // ID of node this replaces
 	LastSeenAt        *time.Time `json:"last_seen_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// NormalizePublicKey normalizes a public key to 64-character lowercase hexadecimal.
+// Accepts: 64-char hex, Base64 (32 bytes), or UUID format.
+// Returns empty string for empty input (public key is optional).
+// Returns error for invalid formats.
+func NormalizePublicKey(input string) (string, error) {
+	if input == "" {
+		return "", nil
+	}
+
+	input = strings.TrimSpace(input)
+
+	// Case 1: Already 64-char hex
+	if len(input) == 64 && isHexString(input) {
+		return strings.ToLower(input), nil
+	}
+
+	// Case 2: Base64 encoded (32 bytes = 43-44 chars)
+	if len(input) >= 40 && len(input) <= 48 {
+		// Try to decode as Base64
+		decoded, err := base64.StdEncoding.DecodeString(input)
+		if err != nil {
+			// Try with padding
+			padded := input
+			for len(padded)%4 != 0 {
+				padded += "="
+			}
+			decoded, err = base64.StdEncoding.DecodeString(padded)
+		}
+		if err == nil && len(decoded) == 32 {
+			return hex.EncodeToString(decoded), nil
+		}
+	}
+
+	// Case 3: UUID format (with dashes)
+	if len(input) == 36 && input[8] == '-' && input[13] == '-' && input[18] == '-' && input[23] == '-' {
+		// Remove dashes to get 32 hex chars, then pad to 64
+		hexPart := strings.ReplaceAll(input, "-", "")
+		if len(hexPart) == 32 && isHexString(hexPart) {
+			// Note: UUID to 256-bit conversion pads with zeros
+			// This is lossy but allows the ID to be used
+			return strings.ToLower(hexPart) + strings.Repeat("0", 32), nil
+		}
+	}
+
+	return "", fmt.Errorf("invalid public key format: expected 64-char hex, Base64 (32 bytes), or UUID")
+}
+
+// isHexString checks if a string contains only hexadecimal characters.
+func isHexString(s string) bool {
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // NodeStore provides CRUD operations for nodes.
@@ -205,10 +267,19 @@ func (s *NodeStore) Create(node *Node) error {
 		node.ID = uuid.New().String()
 	}
 
+	// Normalize public key to 64-char hex format
+	if node.PublicKey != "" {
+		normalizedKey, err := NormalizePublicKey(node.PublicKey)
+		if err != nil {
+			return fmt.Errorf("invalid public key: %w", err)
+		}
+		node.PublicKey = normalizedKey
+	}
+
 	_, err := s.db.Exec(`
-		INSERT INTO nodes (id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, replaced_by, replaces)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, node.ID, node.Name, node.Role, node.Platform, node.Region, node.Country, node.Provider, node.ProviderID, nullString(node.ProviderAccountID), nullString(node.GroupID), node.Status, node.IPAddress, node.PublicKey, nullString(node.ReplacedBy), nullString(node.Replaces))
+		INSERT INTO nodes (id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, auto_seed, replaced_by, replaces)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, node.ID, node.Name, node.Role, node.Platform, node.Region, node.Country, node.Provider, node.ProviderID, nullString(node.ProviderAccountID), nullString(node.GroupID), node.Status, node.IPAddress, node.PublicKey, node.AutoSeed, nullString(node.ReplacedBy), nullString(node.Replaces))
 
 	if err != nil {
 		return fmt.Errorf("create node: %w", err)
@@ -222,12 +293,13 @@ func (s *NodeStore) Get(id string) (*Node, error) {
 	node := &Node{}
 	var groupID, region, country, provider, providerID, providerAccountID, ipAddress, publicKey, replacedBy, replaces sql.NullString
 	var lastSeenAt sql.NullTime
+	var autoSeed sql.NullBool
 
 	err := s.db.QueryRow(`
-		SELECT id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, replaced_by, replaces, last_seen_at, created_at, updated_at
+		SELECT id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, auto_seed, replaced_by, replaces, last_seen_at, created_at, updated_at
 		FROM nodes WHERE id = ?
 	`, id).Scan(
-		&node.ID, &node.Name, &node.Role, &node.Platform, &region, &country, &provider, &providerID, &providerAccountID, &groupID, &node.Status, &ipAddress, &publicKey, &replacedBy, &replaces, &lastSeenAt, &node.CreatedAt, &node.UpdatedAt,
+		&node.ID, &node.Name, &node.Role, &node.Platform, &region, &country, &provider, &providerID, &providerAccountID, &groupID, &node.Status, &ipAddress, &publicKey, &autoSeed, &replacedBy, &replaces, &lastSeenAt, &node.CreatedAt, &node.UpdatedAt,
 	)
 
 	if err == sql.ErrNoRows {
@@ -245,6 +317,7 @@ func (s *NodeStore) Get(id string) (*Node, error) {
 	node.ProviderAccountID = providerAccountID.String
 	node.IPAddress = ipAddress.String
 	node.PublicKey = publicKey.String
+	node.AutoSeed = autoSeed.Bool
 	node.ReplacedBy = replacedBy.String
 	node.Replaces = replaces.String
 	if lastSeenAt.Valid {
@@ -259,12 +332,13 @@ func (s *NodeStore) GetByName(name string) (*Node, error) {
 	node := &Node{}
 	var groupID, region, country, provider, providerID, providerAccountID, ipAddress, publicKey, replacedBy, replaces sql.NullString
 	var lastSeenAt sql.NullTime
+	var autoSeed sql.NullBool
 
 	err := s.db.QueryRow(`
-		SELECT id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, replaced_by, replaces, last_seen_at, created_at, updated_at
+		SELECT id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, auto_seed, replaced_by, replaces, last_seen_at, created_at, updated_at
 		FROM nodes WHERE name = ?
 	`, name).Scan(
-		&node.ID, &node.Name, &node.Role, &node.Platform, &region, &country, &provider, &providerID, &providerAccountID, &groupID, &node.Status, &ipAddress, &publicKey, &replacedBy, &replaces, &lastSeenAt, &node.CreatedAt, &node.UpdatedAt,
+		&node.ID, &node.Name, &node.Role, &node.Platform, &region, &country, &provider, &providerID, &providerAccountID, &groupID, &node.Status, &ipAddress, &publicKey, &autoSeed, &replacedBy, &replaces, &lastSeenAt, &node.CreatedAt, &node.UpdatedAt,
 	)
 
 	if err == sql.ErrNoRows {
@@ -282,6 +356,7 @@ func (s *NodeStore) GetByName(name string) (*Node, error) {
 	node.ProviderAccountID = providerAccountID.String
 	node.IPAddress = ipAddress.String
 	node.PublicKey = publicKey.String
+	node.AutoSeed = autoSeed.Bool
 	node.ReplacedBy = replacedBy.String
 	node.Replaces = replaces.String
 	if lastSeenAt.Valid {
@@ -294,7 +369,7 @@ func (s *NodeStore) GetByName(name string) (*Node, error) {
 // List retrieves all nodes with optional filtering.
 func (s *NodeStore) List(filter NodeFilter) ([]Node, error) {
 	query := `
-		SELECT id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, replaced_by, replaces, last_seen_at, created_at, updated_at
+		SELECT id, name, role, platform, region, country, provider, provider_id, provider_account_id, group_id, status, ip_address, public_key, auto_seed, replaced_by, replaces, last_seen_at, created_at, updated_at
 		FROM nodes WHERE 1=1
 	`
 	var args []interface{}
@@ -344,9 +419,10 @@ func (s *NodeStore) List(filter NodeFilter) ([]Node, error) {
 		var node Node
 		var groupID, region, country, provider, providerID, providerAccountID, ipAddress, publicKey, replacedBy, replaces sql.NullString
 		var lastSeenAt sql.NullTime
+		var autoSeed sql.NullBool
 
 		if err := rows.Scan(
-			&node.ID, &node.Name, &node.Role, &node.Platform, &region, &country, &provider, &providerID, &providerAccountID, &groupID, &node.Status, &ipAddress, &publicKey, &replacedBy, &replaces, &lastSeenAt, &node.CreatedAt, &node.UpdatedAt,
+			&node.ID, &node.Name, &node.Role, &node.Platform, &region, &country, &provider, &providerID, &providerAccountID, &groupID, &node.Status, &ipAddress, &publicKey, &autoSeed, &replacedBy, &replaces, &lastSeenAt, &node.CreatedAt, &node.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan node: %w", err)
 		}
@@ -359,6 +435,7 @@ func (s *NodeStore) List(filter NodeFilter) ([]Node, error) {
 		node.ProviderAccountID = providerAccountID.String
 		node.IPAddress = ipAddress.String
 		node.PublicKey = publicKey.String
+		node.AutoSeed = autoSeed.Bool
 		node.ReplacedBy = replacedBy.String
 		node.Replaces = replaces.String
 		if lastSeenAt.Valid {
@@ -373,14 +450,23 @@ func (s *NodeStore) List(filter NodeFilter) ([]Node, error) {
 
 // Update updates a node.
 func (s *NodeStore) Update(node *Node) error {
+	// Normalize public key to 64-char hex format if provided
+	if node.PublicKey != "" {
+		normalizedKey, err := NormalizePublicKey(node.PublicKey)
+		if err != nil {
+			return fmt.Errorf("invalid public key: %w", err)
+		}
+		node.PublicKey = normalizedKey
+	}
+
 	result, err := s.db.Exec(`
 		UPDATE nodes SET
 			name = ?, role = ?, platform = ?, region = ?, country = ?, provider = ?, provider_id = ?,
-			provider_account_id = ?, group_id = ?, status = ?, ip_address = ?, public_key = ?,
+			provider_account_id = ?, group_id = ?, status = ?, ip_address = ?, public_key = ?, auto_seed = ?,
 			replaced_by = ?, replaces = ?, last_seen_at = ?
 		WHERE id = ?
 	`, node.Name, node.Role, node.Platform, node.Region, node.Country, node.Provider, node.ProviderID,
-		nullString(node.ProviderAccountID), nullString(node.GroupID), node.Status, node.IPAddress, node.PublicKey,
+		nullString(node.ProviderAccountID), nullString(node.GroupID), node.Status, node.IPAddress, node.PublicKey, node.AutoSeed,
 		nullString(node.ReplacedBy), nullString(node.Replaces), node.LastSeenAt, node.ID)
 
 	if err != nil {

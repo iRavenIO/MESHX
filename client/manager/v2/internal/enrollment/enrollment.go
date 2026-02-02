@@ -75,10 +75,11 @@ type ArtifactMetadata struct {
 
 // Generator creates enrollment artifacts using YubiKey signing.
 type Generator struct {
-	artifacts *store.ArtifactStore
-	nodes     *store.NodeStore
-	audit     *store.AuditStore
-	pivAuth   *yubikey.PIVAuth
+	artifacts     *store.ArtifactStore
+	nodes         *store.NodeStore
+	audit         *store.AuditStore
+	pivAuth       *yubikey.PIVAuth
+	adminKeyStore *store.AdminKeyStore
 }
 
 // NewGenerator creates a new enrollment artifact generator.
@@ -89,6 +90,11 @@ func NewGenerator(artifacts *store.ArtifactStore, nodes *store.NodeStore, audit 
 		audit:     audit,
 		pivAuth:   pivAuth,
 	}
+}
+
+// SetAdminKeyStore sets the admin key store for retrieving admin public keys.
+func (g *Generator) SetAdminKeyStore(keyStore *store.AdminKeyStore) {
+	g.adminKeyStore = keyStore
 }
 
 // CreateEnrollmentArtifact creates a signed enrollment artifact for a node.
@@ -251,7 +257,8 @@ func (g *Generator) GetArtifactJSON(artifactID string) ([]byte, error) {
 type ClientBundle struct {
 	Version       int                    `json:"version"`
 	Identity      ClientIdentityPayload  `json:"identity"`
-	Seeds         []string               `json:"seeds"`
+	Seeds         []string               `json:"seeds"`           // Format: nodeid@ip:port?region=X&role=Y
+	AdminPubKey   string                 `json:"admin_public_key"` // Base64-encoded admin public key
 	AdminSig      string                 `json:"admin_signature"`
 	Metadata      ClientBundleMetadata   `json:"metadata"`
 }
@@ -368,6 +375,9 @@ func (g *Generator) CreateClientBundle(req ClientBundleRequest, pin string) (*Cl
 	// Get active relay/exit seeds from the node store
 	seeds := g.getActiveSeeds()
 
+	// Get admin public key for verification
+	adminPubKey := g.getAdminPublicKey()
+
 	// Create the bundle with plaintext keys (no encryption)
 	bundle := &ClientBundle{
 		Version: 1,
@@ -377,8 +387,9 @@ func (g *Generator) CreateClientBundle(req ClientBundleRequest, pin string) (*Cl
 			PrivateKey:  base64.StdEncoding.EncodeToString(privateKey),
 			PublicKey:   base64.StdEncoding.EncodeToString(publicKey),
 		},
-		Seeds:    seeds,
-		AdminSig: hex.EncodeToString(signature[:]),
+		Seeds:       seeds,
+		AdminPubKey: adminPubKey,
+		AdminSig:    hex.EncodeToString(signature[:]),
 		Metadata: ClientBundleMetadata{
 			IssuedAt:    now.Format(time.RFC3339),
 			IssuedBy:    req.Operator,
@@ -424,31 +435,98 @@ func (g *Generator) CreateClientBundle(req ClientBundleRequest, pin string) (*Cl
 	return bundle, nil
 }
 
-// getActiveSeeds returns active relay/exit endpoints for client seeds.
+// getActiveSeeds returns relay/exit endpoints for client seeds.
+// Uses the AutoSeed flag on nodes to determine inclusion.
+// Format: nodeid@ip:port?region=X&role=Y
+// Node IDs are normalized to 64-character lowercase hex format.
 func (g *Generator) getActiveSeeds() []string {
 	seeds := []string{}
 
-	// Get activated/connected relays and exits
+	// Get all nodes
 	nodes, err := g.nodes.List(store.NodeFilter{})
 	if err != nil {
 		return seeds
 	}
 
 	for _, node := range nodes {
-		if node.IPAddress == "" {
+		// Skip nodes without required fields
+		if node.IPAddress == "" || node.PublicKey == "" {
 			continue
 		}
 
-		// Include active relays and exits
-		if node.Status == store.NodeStatusActivated || node.Status == store.NodeStatusConnected {
-			if node.Role == store.NodeRoleRelay || node.Role == store.NodeRoleExit {
-				// Use default port 4433 for MESHX protocol
-				seeds = append(seeds, fmt.Sprintf("%s:4433", node.IPAddress))
-			}
+		// Only include relay/exit nodes marked as auto_seed
+		if !node.AutoSeed {
+			continue
 		}
+
+		// Only relay and exit nodes can be seeds
+		if node.Role != store.NodeRoleRelay && node.Role != store.NodeRoleExit {
+			continue
+		}
+
+		// Skip revoked nodes
+		if node.Status == store.NodeStatusRevoked {
+			continue
+		}
+
+		// Normalize public key to hex format for consistent seed format
+		normalizedKey, err := store.NormalizePublicKey(node.PublicKey)
+		if err != nil {
+			// Log warning and skip this node - data inconsistency
+			fmt.Printf("Warning: node %s has invalid public key format, skipping from seeds: %v\n", node.Name, err)
+			continue
+		}
+
+		// Build seed string in format: nodeid@ip:port?region=X&role=Y
+		// Use default port 4433 for MESHX protocol
+		port := 4433
+		if node.Port != 0 {
+			port = node.Port
+		}
+
+		seed := fmt.Sprintf("%s@%s:%d", normalizedKey, node.IPAddress, port)
+
+		// Add query parameters for region and role
+		params := []string{}
+		if node.Region != "" {
+			params = append(params, fmt.Sprintf("region=%s", node.Region))
+		}
+		params = append(params, fmt.Sprintf("role=%s", node.Role))
+
+		if len(params) > 0 {
+			seed = seed + "?" + joinParams(params)
+		}
+
+		seeds = append(seeds, seed)
 	}
 
 	return seeds
+}
+
+// joinParams joins parameters with &
+func joinParams(params []string) string {
+	result := ""
+	for i, p := range params {
+		if i > 0 {
+			result += "&"
+		}
+		result += p
+	}
+	return result
+}
+
+// getAdminPublicKey returns the primary admin public key as base64.
+func (g *Generator) getAdminPublicKey() string {
+	if g.adminKeyStore == nil {
+		return ""
+	}
+
+	key, err := g.adminKeyStore.GetPrimary()
+	if err != nil || key == nil {
+		return ""
+	}
+
+	return base64.StdEncoding.EncodeToString(key.PublicKey)
 }
 
 // GetClientBundleJSON returns a client bundle as formatted JSON for download.

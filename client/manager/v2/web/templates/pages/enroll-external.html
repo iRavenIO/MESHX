@@ -335,10 +335,20 @@ function enrollExternalWizard() {
                         country: this.form.country.toUpperCase()
                     })
                 });
-                const nodeData = await nodeResp.json();
-                if (!nodeResp.ok) {
-                    throw new Error(nodeData.error || 'Failed to create node');
+                const nodeResponse = await nodeResp.json();
+                console.log('Node creation response:', nodeResponse);
+                if (!nodeResp.ok || !nodeResponse.success) {
+                    throw new Error(nodeResponse.error || 'Failed to create node');
                 }
+
+                // Extract the actual node object from the response data field
+                const nodeData = nodeResponse.data;
+                console.log('Extracted nodeData:', nodeData);
+                if (!nodeData || !nodeData.id) {
+                    throw new Error('Invalid response: missing node data');
+                }
+
+                console.log('Sending client-bundle request with node_id:', nodeData.id, 'pin length:', this.form.pin.length);
 
                 // Use different endpoint for clients vs servers
                 let artifactResp;

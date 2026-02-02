@@ -27,6 +27,20 @@ var (
 	GitCommit = "unknown"
 )
 
+// Error codes for IPC responses.
+const (
+	ErrCodeNoIdentity       = "NO_IDENTITY"
+	ErrCodeInvalidSeed      = "INVALID_SEED"
+	ErrCodeRelayUnreachable = "RELAY_UNREACHABLE"
+	ErrCodeProxyStartFailed = "PROXY_START_FAILED"
+	ErrCodeConnectionTimeout = "CONNECTION_TIMEOUT"
+	ErrCodeExitUnavailable  = "EXIT_UNAVAILABLE"
+	ErrCodeInvalidParams    = "INVALID_PARAMS"
+	ErrCodeAlreadyConnected = "ALREADY_CONNECTED"
+	ErrCodeNotConnected     = "NOT_CONNECTED"
+	ErrCodeUnknown          = "UNKNOWN"
+)
+
 // IPCServer provides the gRPC service implementation.
 type IPCServer struct {
 	daemon          *Daemon
@@ -48,19 +62,38 @@ type IPCServer struct {
 }
 
 // ConnectionStatus mirrors the proto ConnectionStatus for internal use.
+// Note: State is serialized as a lowercase string for Swift compatibility.
 type ConnectionStatus struct {
-	State            connection.State
-	ExitCountry      string
-	ExitRegion       string
-	ExitIP           string
-	ExitNodeID       []byte
-	EntryRelay       string
-	LatencyMs        int
-	BytesUp          uint64
-	BytesDown        uint64
-	ConnectedAtUnix  int64
-	Error            string
-	KillSwitchEnabled bool
+	State             string `json:"State"` // "disconnected", "connecting", "connected", "disconnecting", "error"
+	ExitCountry       string `json:"ExitCountry"`
+	ExitRegion        string `json:"ExitRegion"`
+	ExitIP            string `json:"ExitIP"`
+	ExitNodeID        []byte `json:"ExitNodeID"`
+	EntryRelay        string `json:"EntryRelay"`
+	LatencyMs         int    `json:"LatencyMs"`
+	BytesUp           uint64 `json:"BytesUp"`
+	BytesDown         uint64 `json:"BytesDown"`
+	ConnectedAtUnix   int64  `json:"ConnectedAtUnix"`
+	Error             string `json:"Error"`
+	KillSwitchEnabled bool   `json:"KillSwitchEnabled"`
+}
+
+// stateToString converts connection.State to lowercase string for Swift.
+func stateToString(s connection.State) string {
+	switch s {
+	case connection.StateDisconnected:
+		return "disconnected"
+	case connection.StateConnecting:
+		return "connecting"
+	case connection.StateConnected:
+		return "connected"
+	case connection.StateDisconnecting:
+		return "disconnecting"
+	case connection.StateError:
+		return "error"
+	default:
+		return "unknown"
+	}
 }
 
 // NewIPCServer creates a new IPC server.
@@ -184,9 +217,76 @@ type IPCRequest struct {
 
 // IPCResponse is a JSON-RPC style response.
 type IPCResponse struct {
-	ID     int             `json:"id"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	ID        int             `json:"id"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	ErrorCode string          `json:"errorCode,omitempty"`
+}
+
+// IPCError represents a structured error with code and message.
+type IPCError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// setError sets the error fields on the response.
+func (r *IPCResponse) setError(code, message string) {
+	r.Error = message
+	r.ErrorCode = code
+}
+
+// classifyConnectError maps connection errors to error codes.
+func classifyConnectError(err error) string {
+	if err == nil {
+		return ""
+	}
+	errMsg := err.Error()
+
+	switch {
+	case errMsg == "no identity configured" || errMsg == "identity not found":
+		return ErrCodeNoIdentity
+	case contains(errMsg, "invalid seed") || contains(errMsg, "parse seed"):
+		return ErrCodeInvalidSeed
+	case contains(errMsg, "relay unreachable") || contains(errMsg, "connection refused") ||
+	     contains(errMsg, "no route to host") || contains(errMsg, "dial tcp"):
+		return ErrCodeRelayUnreachable
+	case contains(errMsg, "proxy") || contains(errMsg, "SOCKS"):
+		return ErrCodeProxyStartFailed
+	case contains(errMsg, "timeout") || contains(errMsg, "deadline exceeded"):
+		return ErrCodeConnectionTimeout
+	case contains(errMsg, "exit") || contains(errMsg, "no available exit"):
+		return ErrCodeExitUnavailable
+	case contains(errMsg, "already connected"):
+		return ErrCodeAlreadyConnected
+	default:
+		return ErrCodeUnknown
+	}
+}
+
+// contains checks if s contains substr (case-insensitive).
+func contains(s, substr string) bool {
+	return len(s) >= len(substr) &&
+		(s == substr ||
+		 len(s) > 0 && len(substr) > 0 &&
+		 (s[0] == substr[0] || s[0]+32 == substr[0] || s[0] == substr[0]+32) &&
+		 containsImpl(s, substr))
+}
+
+func containsImpl(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		match := true
+		for j := 0; j < len(substr); j++ {
+			sc, subc := s[i+j], substr[j]
+			if sc != subc && sc+32 != subc && sc != subc+32 {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 // handleRequest dispatches a request to the appropriate handler.
@@ -214,15 +314,31 @@ func (s *IPCServer) handleRequest(req *IPCRequest) *IPCResponse {
 			BundlePath string `json:"bundlePath"`
 		}
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			resp.Error = "invalid params"
+			resp.setError(ErrCodeInvalidParams, "invalid params: missing bundlePath")
+			return resp
+		}
+		if params.BundlePath == "" {
+			resp.setError(ErrCodeInvalidParams, "bundlePath is required")
 			return resp
 		}
 		nodeID, err := s.ImportBundle(params.BundlePath)
 		if err != nil {
-			resp.Error = err.Error()
+			// Classify import errors
+			errCode := ErrCodeUnknown
+			errMsg := err.Error()
+			if contains(errMsg, "seed") {
+				errCode = ErrCodeInvalidSeed
+			} else if contains(errMsg, "invalid") || contains(errMsg, "parse") || contains(errMsg, "decode") {
+				errCode = ErrCodeInvalidParams
+			}
+			resp.setError(errCode, err.Error())
 			return resp
 		}
-		data, _ := json.Marshal(map[string]string{"nodeID": nodeID})
+		result := map[string]interface{}{
+			"success": true,
+			"nodeID":  nodeID,
+		}
+		data, _ := json.Marshal(result)
 		resp.Result = data
 
 	case "deleteIdentity":
@@ -244,17 +360,48 @@ func (s *IPCServer) handleRequest(req *IPCRequest) *IPCResponse {
 			exitNodeID = []byte(params.ExitNodeID)
 		}
 		if err := s.Connect(context.Background(), exitNodeID, params.EntryRelay); err != nil {
-			resp.Error = err.Error()
+			errCode := classifyConnectError(err)
+			resp.setError(errCode, err.Error())
+			// Include current state in error response
+			status := s.getStatus()
+			result := map[string]interface{}{
+				"success":   false,
+				"state":     status.State,
+				"errorCode": errCode,
+				"error":     err.Error(),
+			}
+			data, _ := json.Marshal(result)
+			resp.Result = data
 			return resp
 		}
-		resp.Result = json.RawMessage(`{"success":true}`)
+		status := s.getStatus()
+		result := map[string]interface{}{
+			"success": true,
+			"state":   status.State,
+		}
+		data, _ := json.Marshal(result)
+		resp.Result = data
 
 	case "disconnect":
 		if err := s.Disconnect(context.Background()); err != nil {
-			resp.Error = err.Error()
+			resp.setError(ErrCodeNotConnected, err.Error())
+			status := s.getStatus()
+			result := map[string]interface{}{
+				"success": false,
+				"state":   status.State,
+				"error":   err.Error(),
+			}
+			data, _ := json.Marshal(result)
+			resp.Result = data
 			return resp
 		}
-		resp.Result = json.RawMessage(`{"success":true}`)
+		status := s.getStatus()
+		result := map[string]interface{}{
+			"success": true,
+			"state":   status.State,
+		}
+		data, _ := json.Marshal(result)
+		resp.Result = data
 
 	case "listExits":
 		candidates := s.ListExits()
@@ -409,7 +556,7 @@ func (s *IPCServer) getStatus() *ConnectionStatus {
 	}
 
 	return &ConnectionStatus{
-		State:             connStatus.State,
+		State:             stateToString(connStatus.State),
 		ExitCountry:       connStatus.ExitCountry,
 		ExitRegion:        connStatus.ExitRegion,
 		ExitIP:            exitIP,
@@ -474,16 +621,15 @@ func (s *IPCServer) Connect(ctx context.Context, exitNodeID []byte, entryRelay s
 		exitNodeID = candidate.NodeID
 	}
 
-	// Select entry relay if not specified
-	if entryRelay == "" {
-		if len(ident.Seeds) > 0 {
-			entryRelay = ident.Seeds[0]
-		} else {
-			return fmt.Errorf("no entry relay available")
-		}
+	// NOTE: Don't select entry relay here - let daemon.Connect handle it properly.
+	// The daemon has logic to find a relay (role=relay) from the seeds,
+	// not just use the first seed which might be an exit node.
+	// Just verify that seeds exist for a meaningful error message.
+	if entryRelay == "" && len(ident.Seeds) == 0 {
+		return fmt.Errorf("no entry relay available: no seeds configured")
 	}
 
-	// Initiate connection via daemon
+	// Initiate connection via daemon (daemon will select relay from seeds if entryRelay is empty)
 	return s.daemon.Connect(ctx, exitNodeID, entryRelay)
 }
 

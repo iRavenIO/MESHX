@@ -24,6 +24,7 @@ var (
 	ErrNoSigningKey       = errors.New("no supported signing key present in slot 9C")
 	ErrInvalidPIN         = errors.New("invalid PIN")
 	ErrPINLocked          = errors.New("PIN is locked (too many failed attempts)")
+	ErrPINBlockedCached   = errors.New("PIN state is stale - restart pcscd and reinsert YubiKey")
 	ErrTouchTimeout       = errors.New("touch timeout - user did not touch YubiKey")
 	ErrInvalidSignature   = errors.New("signature verification failed")
 	ErrUnsupportedKeyType = errors.New("unsupported key type (only ECDSA P-256 and Ed25519 supported)")
@@ -291,6 +292,17 @@ func (p *PIVAuth) signAndVerify(challenge []byte, pin string) (*ChallengeResult,
 		// Check for PIN errors
 		if isPINError(err) {
 			retries := getPINRetries(yk)
+
+			// Check for stale cached "blocked" state (error 6983 with retries available)
+			// This happens when pcscd caches an old blocked state after PIN was unlocked
+			if isBlockedError(err) && retries > 0 {
+				return &ChallengeResult{
+					Success:       false,
+					Error:         "YubiKey state is stale. Please: 1) Run 'sudo pkill pcscd' 2) Unplug and reinsert YubiKey 3) Try again",
+					FailureReason: "PIN_BLOCKED_CACHED",
+				}, nil
+			}
+
 			if retries == 0 {
 				return &ChallengeResult{
 					Success:       false,
@@ -443,6 +455,16 @@ func isPINError(err error) bool {
 		contains(errStr, "6982") || contains(errStr, "63c")
 }
 
+// isBlockedError checks if an error is specifically the "authentication method blocked" error (6983).
+// This error can occur due to stale pcscd cache even when the PIN has been unlocked.
+func isBlockedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	errStr := err.Error()
+	return contains(errStr, "6983") || contains(errStr, "blocked")
+}
+
 // isTouchTimeout checks if an error is a touch timeout.
 func isTouchTimeout(err error) bool {
 	if err == nil {
@@ -513,4 +535,210 @@ func (p *PIVAuth) GetPINRetries() (int, error) {
 		return 0, err
 	}
 	return retries, nil
+}
+
+// SignResult contains the result of a signing operation.
+type SignResult struct {
+	// Signature is the raw signature bytes.
+	Signature []byte
+	// KeyInfo contains information about the key used.
+	KeyInfo *KeyInfo
+	// Error contains the error message (if failed).
+	Error string
+	// FailureReason is a machine-readable failure code.
+	FailureReason string
+}
+
+// SignData signs arbitrary data using the YubiKey.
+// The PIN is required to access the signing key.
+// This will block waiting for touch (up to TouchTimeout).
+func (p *PIVAuth) SignData(data []byte, pin string) (*SignResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	// Open YubiKey
+	cards, err := piv.Cards()
+	if err != nil || len(cards) == 0 {
+		return &SignResult{
+			Error:         "no YubiKey detected",
+			FailureReason: "NO_DEVICE",
+		}, nil
+	}
+
+	var yk *piv.YubiKey
+	for _, card := range cards {
+		yk, err = piv.Open(card)
+		if err == nil {
+			break
+		}
+	}
+	if yk == nil {
+		return &SignResult{
+			Error:         "failed to open YubiKey",
+			FailureReason: "DEVICE_ERROR",
+		}, nil
+	}
+	defer yk.Close()
+
+	// Get certificate and public key from slot 9A (Authentication) or 9C (Signature)
+	slot := piv.SlotAuthentication
+	cert, err := yk.Certificate(slot)
+	if err != nil {
+		// Try slot 9C as fallback
+		slot = piv.SlotSignature
+		cert, err = yk.Certificate(slot)
+		if err != nil {
+			return &SignResult{
+				Error:         "no signing key in slot 9A or 9C",
+				FailureReason: "NO_KEY",
+			}, nil
+		}
+	}
+
+	// Get device info for key info
+	serial, _ := yk.Serial()
+	version := yk.Version()
+
+	keyInfo, err := extractKeyInfo(cert.PublicKey, serial, version)
+	if err != nil {
+		return &SignResult{
+			Error:         err.Error(),
+			FailureReason: "UNSUPPORTED_KEY",
+		}, nil
+	}
+
+	// Get private key handle with PIN
+	auth := piv.KeyAuth{
+		PIN: pin,
+	}
+
+	priv, err := yk.PrivateKey(slot, cert.PublicKey, auth)
+	if err != nil {
+		// Check for PIN errors
+		if isPINError(err) {
+			retries := getPINRetries(yk)
+
+			// Check for stale cached "blocked" state (error 6983 with retries available)
+			if isBlockedError(err) && retries > 0 {
+				return &SignResult{
+					Error:         "YubiKey state is stale. Please: 1) Run 'sudo pkill pcscd' 2) Unplug and reinsert YubiKey 3) Try again",
+					FailureReason: "PIN_BLOCKED_CACHED",
+				}, nil
+			}
+
+			if retries == 0 {
+				return &SignResult{
+					Error:         "PIN is locked",
+					FailureReason: "PIN_LOCKED",
+				}, nil
+			}
+			return &SignResult{
+				Error:         fmt.Sprintf("invalid PIN (%d attempts remaining)", retries),
+				FailureReason: "PIN_INVALID",
+			}, nil
+		}
+		return &SignResult{
+			Error:         "failed to access private key: " + err.Error(),
+			FailureReason: "KEY_ACCESS_ERROR",
+		}, nil
+	}
+
+	// Sign the data (this will require touch if configured)
+	signer, ok := priv.(crypto.Signer)
+	if !ok {
+		return &SignResult{
+			Error:         "private key does not support signing",
+			FailureReason: "KEY_ERROR",
+		}, nil
+	}
+
+	// For ECDSA, we sign the hash; for Ed25519, we sign raw
+	var signature []byte
+	switch pub := cert.PublicKey.(type) {
+	case *ecdsa.PublicKey:
+		hash := sha256.Sum256(data)
+		signature, err = signer.Sign(rand.Reader, hash[:], crypto.SHA256)
+	case ed25519.PublicKey:
+		signature, err = signer.Sign(rand.Reader, data, crypto.Hash(0))
+	default:
+		return &SignResult{
+			Error:         fmt.Sprintf("unsupported key type: %T", pub),
+			FailureReason: "UNSUPPORTED_KEY",
+		}, nil
+	}
+
+	if err != nil {
+		// Check for touch timeout
+		if isTouchTimeout(err) {
+			return &SignResult{
+				Error:         "touch timeout - please touch your YubiKey",
+				FailureReason: "TOUCH_TIMEOUT",
+			}, nil
+		}
+		return &SignResult{
+			Error:         "signing failed: " + err.Error(),
+			FailureReason: "SIGN_ERROR",
+		}, nil
+	}
+
+	return &SignResult{
+		Signature: signature,
+		KeyInfo:   keyInfo,
+	}, nil
+}
+
+// GetPublicKey retrieves the public key from the YubiKey without requiring PIN.
+// This is useful for key registration without performing a signature.
+func (p *PIVAuth) GetPublicKey() ([]byte, *KeyInfo, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	cards, err := piv.Cards()
+	if err != nil || len(cards) == 0 {
+		return nil, nil, ErrNoYubiKey
+	}
+
+	var yk *piv.YubiKey
+	for _, card := range cards {
+		yk, err = piv.Open(card)
+		if err == nil {
+			break
+		}
+	}
+	if yk == nil {
+		return nil, nil, ErrNoYubiKey
+	}
+	defer yk.Close()
+
+	// Get certificate from slot 9A (Authentication) or 9C (Signature)
+	cert, err := yk.Certificate(piv.SlotAuthentication)
+	if err != nil {
+		cert, err = yk.Certificate(piv.SlotSignature)
+		if err != nil {
+			return nil, nil, ErrNoSigningKey
+		}
+	}
+
+	serial, _ := yk.Serial()
+	version := yk.Version()
+
+	keyInfo, err := extractKeyInfo(cert.PublicKey, serial, version)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Extract raw public key bytes
+	var pubKeyBytes []byte
+	switch pub := cert.PublicKey.(type) {
+	case *ecdsa.PublicKey:
+		// For ECDSA P-256, use uncompressed point format
+		pubKeyBytes = append([]byte{0x04}, pub.X.Bytes()...)
+		pubKeyBytes = append(pubKeyBytes, pub.Y.Bytes()...)
+	case ed25519.PublicKey:
+		pubKeyBytes = []byte(pub)
+	default:
+		return nil, nil, ErrUnsupportedKeyType
+	}
+
+	return pubKeyBytes, keyInfo, nil
 }

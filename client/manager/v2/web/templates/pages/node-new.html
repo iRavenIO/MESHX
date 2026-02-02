@@ -106,6 +106,30 @@
         </div>
         {{end}}
 
+        <!-- Auto Seed -->
+        <div>
+            <div class="flex items-start">
+                <div class="flex items-center h-5">
+                    <input
+                        type="checkbox"
+                        id="auto_seed"
+                        name="auto_seed"
+                        value="true"
+                        class="w-4 h-4 text-primary-600 bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-600 rounded focus:ring-primary-500"
+                    >
+                </div>
+                <div class="ml-3">
+                    <label for="auto_seed" class="text-sm font-medium text-slate-700 dark:text-slate-300">
+                        Auto Seed
+                    </label>
+                    <p class="text-xs text-slate-500 mt-1">
+                        Include this node as a seed endpoint in client enrollment bundles.
+                        Only relay and exit nodes with IP addresses can be effective seeds.
+                    </p>
+                </div>
+            </div>
+        </div>
+
         <!-- Submit -->
         <div class="flex items-center justify-end space-x-3 pt-4 border-t border-slate-200 dark:border-slate-700">
             <a href="/nodes" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">

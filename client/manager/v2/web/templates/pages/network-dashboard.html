@@ -1,0 +1,1047 @@
+{{define "pages/network-dashboard"}}
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{.Title}} - MESHX Network</title>
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="/static/images/meshx-icon.svg">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+
+    <style>
+        body {
+            background: #0a0f1a;
+            overflow: hidden;
+        }
+
+        #map-container {
+            position: fixed;
+            inset: 0;
+            background: #0a0f1a;
+        }
+
+        #leaflet-map {
+            width: 100%;
+            height: 100%;
+            background: #0a0f1a;
+        }
+
+        /* Dark theme for the map */
+        .leaflet-container {
+            background: #0a0f1a;
+            font-family: inherit;
+        }
+
+        .leaflet-control-zoom {
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            background: rgba(10, 15, 26, 0.95) !important;
+            backdrop-filter: blur(12px);
+        }
+
+        .leaflet-control-zoom a {
+            background: transparent !important;
+            color: #fff !important;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+        }
+
+        .leaflet-control-zoom a:hover {
+            background: rgba(255, 255, 255, 0.1) !important;
+        }
+
+        .leaflet-control-zoom a:last-child {
+            border-bottom: none !important;
+        }
+
+        .leaflet-control-attribution {
+            background: rgba(10, 15, 26, 0.8) !important;
+            color: #666 !important;
+            font-size: 10px;
+        }
+
+        .leaflet-control-attribution a {
+            color: #888 !important;
+        }
+
+        /* Glassmorphism panels */
+        .glass-panel {
+            background: rgba(10, 15, 26, 0.92);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+        }
+
+        /* Stats Panel */
+        #stats-panel {
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            z-index: 1000;
+            padding: 20px;
+            width: 220px;
+        }
+
+        #stats-panel h2 {
+            font-size: 16px;
+            font-weight: 600;
+            color: #fff;
+            margin-bottom: 16px;
+        }
+
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 4px 0;
+            font-size: 13px;
+            color: #888;
+        }
+
+        .stat-row span:last-child {
+            font-weight: 600;
+            color: #fff;
+        }
+
+        .text-green { color: #22c55e !important; }
+        .text-cyan { color: #06b6d4 !important; }
+        .text-orange { color: #f97316 !important; }
+        .text-purple { color: #8b5cf6 !important; }
+        .text-red { color: #ef4444 !important; }
+
+        /* Legend Panel */
+        #legend-panel {
+            position: absolute;
+            bottom: 120px;
+            left: 16px;
+            z-index: 1000;
+            padding: 16px;
+            min-width: 160px;
+        }
+
+        #legend-panel h3 {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #888;
+            margin-bottom: 12px;
+        }
+
+        .legend-section {
+            margin-bottom: 12px;
+        }
+
+        .legend-section:last-child {
+            margin-bottom: 0;
+        }
+
+        .legend-title {
+            font-size: 10px;
+            color: #666;
+            text-transform: uppercase;
+            margin-bottom: 6px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 3px 0;
+            font-size: 12px;
+            color: #ccc;
+        }
+
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+        .legend-glow-cyan {
+            box-shadow: 0 0 6px 2px rgba(6, 182, 212, 0.6);
+            animation: legendPulseCyan 2s ease-in-out infinite;
+        }
+        .legend-glow-purple {
+            box-shadow: 0 0 6px 2px rgba(139, 92, 246, 0.6);
+            animation: legendPulsePurple 2s ease-in-out infinite;
+        }
+        .legend-glow-amber {
+            box-shadow: 0 0 5px 2px rgba(245, 158, 11, 0.5);
+            animation: legendPulseAmber 2.5s ease-in-out infinite;
+        }
+        .legend-glow-red {
+            box-shadow: 0 0 6px 2px rgba(239, 68, 68, 0.6);
+            animation: legendPulseRed 1s ease-in-out infinite;
+        }
+        .legend-glow-gray {
+            box-shadow: 0 0 3px 1px rgba(107, 114, 128, 0.4);
+            opacity: 0.6;
+        }
+        .legend-glow-orange {
+            box-shadow: 0 0 5px 2px rgba(249, 115, 22, 0.5);
+            animation: legendPulseOrange 2.5s ease-in-out infinite;
+        }
+        @keyframes legendPulseCyan {
+            0%, 100% { box-shadow: 0 0 4px 1px rgba(6, 182, 212, 0.4); }
+            50% { box-shadow: 0 0 8px 3px rgba(6, 182, 212, 0.7); }
+        }
+        @keyframes legendPulsePurple {
+            0%, 100% { box-shadow: 0 0 4px 1px rgba(139, 92, 246, 0.4); }
+            50% { box-shadow: 0 0 8px 3px rgba(139, 92, 246, 0.7); }
+        }
+        @keyframes legendPulseAmber {
+            0%, 100% { box-shadow: 0 0 3px 1px rgba(245, 158, 11, 0.3); }
+            50% { box-shadow: 0 0 6px 2px rgba(245, 158, 11, 0.6); }
+        }
+        @keyframes legendPulseRed {
+            0%, 100% { box-shadow: 0 0 4px 2px rgba(239, 68, 68, 0.5); }
+            50% { box-shadow: 0 0 10px 4px rgba(239, 68, 68, 0.8); }
+        }
+        @keyframes legendPulseOrange {
+            0%, 100% { box-shadow: 0 0 3px 1px rgba(249, 115, 22, 0.4); }
+            50% { box-shadow: 0 0 7px 3px rgba(249, 115, 22, 0.6); }
+        }
+
+        /* Event Log */
+        #event-log {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 100px;
+            z-index: 1000;
+            background: rgba(10, 15, 26, 0.85);
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            overflow-y: auto;
+            padding: 8px 16px;
+        }
+
+        .log-entry {
+            font-family: monospace;
+            font-size: 11px;
+            padding: 2px 0;
+            color: #888;
+        }
+
+        .log-entry .time {
+            color: #666;
+            margin-right: 8px;
+        }
+
+        .log-entry.node_error { color: #ef4444; }
+        .log-entry.node_connected { color: #22c55e; }
+        .log-entry.node_offline { color: #f59e0b; }
+        .log-entry.client_joined { color: #f97316; }
+
+        /* Login Button */
+        #login-overlay {
+            position: absolute;
+            top: 16px;
+            left: 16px;
+            z-index: 1000;
+        }
+
+        .btn-login {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 16px;
+            background: rgba(59, 130, 246, 0.2);
+            border: 1px solid #3b82f6;
+            border-radius: 8px;
+            color: #fff;
+            font-size: 13px;
+            text-decoration: none;
+            transition: all 0.2s;
+        }
+
+        .btn-login:hover {
+            background: rgba(59, 130, 246, 0.4);
+        }
+
+        /* Node marker styles with ripple effect */
+        .node-marker {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        .marker-dot {
+            border-radius: 50%;
+            position: relative;
+            z-index: 2;
+        }
+
+        /* Ripple rings - created via pseudo-elements in the wrapper */
+        .node-marker::before,
+        .node-marker::after {
+            content: '';
+            position: absolute;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+
+        /* === RELAY NODES (Cyan) === */
+        @keyframes pulseRelayCoreGlow {
+            0%, 100% {
+                box-shadow: 0 0 8px 2px rgba(6, 182, 212, 0.6),
+                            0 0 16px 4px rgba(6, 182, 212, 0.3),
+                            inset 0 0 4px rgba(255, 255, 255, 0.3);
+            }
+            50% {
+                box-shadow: 0 0 16px 6px rgba(6, 182, 212, 0.8),
+                            0 0 32px 12px rgba(6, 182, 212, 0.4),
+                            inset 0 0 8px rgba(255, 255, 255, 0.5);
+            }
+        }
+        @keyframes rippleRelay {
+            0% {
+                width: 18px;
+                height: 18px;
+                opacity: 0.6;
+                border: 2px solid rgba(6, 182, 212, 0.8);
+            }
+            100% {
+                width: 50px;
+                height: 50px;
+                opacity: 0;
+                border: 2px solid rgba(6, 182, 212, 0);
+            }
+        }
+        .pulse-relay .marker-dot {
+            animation: pulseRelayCoreGlow 2s ease-in-out infinite;
+        }
+        .pulse-relay::before {
+            animation: rippleRelay 2s ease-out infinite;
+        }
+        .pulse-relay::after {
+            animation: rippleRelay 2s ease-out infinite 1s;
+        }
+
+        /* === EXIT NODES (Purple) === */
+        @keyframes pulseExitCoreGlow {
+            0%, 100% {
+                box-shadow: 0 0 8px 2px rgba(139, 92, 246, 0.6),
+                            0 0 16px 4px rgba(139, 92, 246, 0.3),
+                            inset 0 0 4px rgba(255, 255, 255, 0.3);
+            }
+            50% {
+                box-shadow: 0 0 16px 6px rgba(139, 92, 246, 0.8),
+                            0 0 32px 12px rgba(139, 92, 246, 0.4),
+                            inset 0 0 8px rgba(255, 255, 255, 0.5);
+            }
+        }
+        @keyframes rippleExit {
+            0% {
+                width: 18px;
+                height: 18px;
+                opacity: 0.6;
+                border: 2px solid rgba(139, 92, 246, 0.8);
+            }
+            100% {
+                width: 50px;
+                height: 50px;
+                opacity: 0;
+                border: 2px solid rgba(139, 92, 246, 0);
+            }
+        }
+        .pulse-exit .marker-dot {
+            animation: pulseExitCoreGlow 2s ease-in-out infinite;
+        }
+        .pulse-exit::before {
+            animation: rippleExit 2s ease-out infinite;
+        }
+        .pulse-exit::after {
+            animation: rippleExit 2s ease-out infinite 1s;
+        }
+
+        /* === PROVISIONED NODES (Amber) === */
+        @keyframes pulseProvisionedGlow {
+            0%, 100% {
+                box-shadow: 0 0 6px 2px rgba(245, 158, 11, 0.5),
+                            0 0 12px 4px rgba(245, 158, 11, 0.2);
+            }
+            50% {
+                box-shadow: 0 0 12px 4px rgba(245, 158, 11, 0.7),
+                            0 0 24px 8px rgba(245, 158, 11, 0.3);
+            }
+        }
+        @keyframes rippleProvisioned {
+            0% {
+                width: 16px;
+                height: 16px;
+                opacity: 0.4;
+                border: 2px solid rgba(245, 158, 11, 0.6);
+            }
+            100% {
+                width: 40px;
+                height: 40px;
+                opacity: 0;
+                border: 2px solid rgba(245, 158, 11, 0);
+            }
+        }
+        .pulse-provisioned .marker-dot {
+            animation: pulseProvisionedGlow 2.5s ease-in-out infinite;
+        }
+        .pulse-provisioned::before {
+            animation: rippleProvisioned 3s ease-out infinite;
+        }
+        .pulse-provisioned::after {
+            animation: rippleProvisioned 3s ease-out infinite 1.5s;
+        }
+
+        /* === ERROR NODES (Red - Urgent) === */
+        @keyframes pulseErrorGlow {
+            0%, 100% {
+                box-shadow: 0 0 10px 4px rgba(239, 68, 68, 0.7),
+                            0 0 20px 8px rgba(239, 68, 68, 0.4),
+                            inset 0 0 6px rgba(255, 255, 255, 0.4);
+                transform: scale(1);
+            }
+            50% {
+                box-shadow: 0 0 20px 8px rgba(239, 68, 68, 0.9),
+                            0 0 40px 16px rgba(239, 68, 68, 0.5),
+                            inset 0 0 10px rgba(255, 255, 255, 0.6);
+                transform: scale(1.15);
+            }
+        }
+        @keyframes rippleError {
+            0% {
+                width: 20px;
+                height: 20px;
+                opacity: 0.8;
+                border: 3px solid rgba(239, 68, 68, 0.9);
+            }
+            100% {
+                width: 60px;
+                height: 60px;
+                opacity: 0;
+                border: 3px solid rgba(239, 68, 68, 0);
+            }
+        }
+        .pulse-error .marker-dot {
+            animation: pulseErrorGlow 0.8s ease-in-out infinite;
+        }
+        .pulse-error::before {
+            animation: rippleError 1.2s ease-out infinite;
+        }
+        .pulse-error::after {
+            animation: rippleError 1.2s ease-out infinite 0.6s;
+        }
+
+        /* === OFFLINE NODES (Gray - Subtle) === */
+        @keyframes pulseOfflineGlow {
+            0%, 100% {
+                opacity: 0.4;
+                box-shadow: 0 0 4px 1px rgba(107, 114, 128, 0.3);
+            }
+            50% {
+                opacity: 0.7;
+                box-shadow: 0 0 8px 2px rgba(107, 114, 128, 0.4);
+            }
+        }
+        .pulse-offline .marker-dot {
+            animation: pulseOfflineGlow 4s ease-in-out infinite;
+        }
+        .pulse-offline::before,
+        .pulse-offline::after {
+            display: none;
+        }
+
+        /* === CLIENT MARKERS (Orange) === */
+        @keyframes pulseClientGlow {
+            0%, 100% {
+                box-shadow: 0 0 8px 3px rgba(249, 115, 22, 0.4);
+                transform: scale(1);
+            }
+            50% {
+                box-shadow: 0 0 16px 6px rgba(249, 115, 22, 0.6);
+                transform: scale(1.08);
+            }
+        }
+        @keyframes rippleClient {
+            0% {
+                width: 20px;
+                height: 20px;
+                opacity: 0.5;
+                border: 2px solid rgba(249, 115, 22, 0.6);
+            }
+            100% {
+                width: 50px;
+                height: 50px;
+                opacity: 0;
+                border: 2px solid rgba(249, 115, 22, 0);
+            }
+        }
+
+        /* Client markers */
+        .client-marker {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        .client-bubble {
+            background: rgba(249, 115, 22, 0.4);
+            border: 2px solid #f97316;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            animation: pulseClientGlow 2.5s ease-in-out infinite;
+            position: relative;
+            z-index: 2;
+        }
+        .client-count { color: #fff; font-size: 10px; font-weight: bold; text-shadow: 0 0 4px rgba(0,0,0,0.5); }
+        .client-marker::before,
+        .client-marker::after {
+            content: '';
+            position: absolute;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            animation: rippleClient 3s ease-out infinite;
+        }
+        .client-marker::after {
+            animation-delay: 1.5s;
+        }
+
+        /* Node tooltips */
+        .node-tooltip {
+            background: rgba(10, 15, 26, 0.95) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+            border-radius: 6px !important;
+            color: #e2e8f0 !important;
+            font-size: 11px !important;
+            padding: 6px 10px !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
+        }
+        .leaflet-tooltip-top:before {
+            border-top-color: rgba(10, 15, 26, 0.95) !important;
+        }
+
+        /* Leaflet popup styling */
+        .leaflet-popup-content-wrapper {
+            background: rgba(30, 41, 59, 0.98);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            color: #fff;
+        }
+
+        .leaflet-popup-tip {
+            background: rgba(30, 41, 59, 0.98);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .leaflet-popup-content {
+            margin: 12px;
+            font-size: 12px;
+        }
+
+        .popup-title {
+            font-weight: 600;
+            font-size: 14px;
+            margin-bottom: 8px;
+            color: #fff;
+        }
+
+        .popup-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 2px 0;
+        }
+
+        .popup-label { color: #888; }
+        .popup-value { color: #fff; font-weight: 500; }
+        .popup-error { color: #ef4444; margin-top: 8px; padding: 6px; background: rgba(239, 68, 68, 0.2); border-radius: 4px; font-size: 11px; }
+
+        /* WebSocket status */
+        #ws-status {
+            position: absolute;
+            bottom: 108px;
+            right: 16px;
+            z-index: 1000;
+            padding: 6px 12px;
+            font-size: 11px;
+            border-radius: 6px;
+        }
+
+        #ws-status.connected {
+            background: rgba(34, 197, 94, 0.2);
+            border: 1px solid rgba(34, 197, 94, 0.5);
+            color: #22c55e;
+        }
+
+        #ws-status.disconnected {
+            background: rgba(239, 68, 68, 0.2);
+            border: 1px solid rgba(239, 68, 68, 0.5);
+            color: #ef4444;
+        }
+
+        #ws-status.connecting {
+            background: rgba(245, 158, 11, 0.2);
+            border: 1px solid rgba(245, 158, 11, 0.5);
+            color: #f59e0b;
+        }
+    </style>
+</head>
+<body>
+    <div id="map-container" x-data="networkDashboard()" x-init="init()">
+        <!-- Leaflet Map -->
+        <div id="leaflet-map"></div>
+
+        <!-- Login Button -->
+        <div id="login-overlay">
+            <a href="/login" class="btn-login glass-panel">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                </svg>
+                Admin Login
+            </a>
+        </div>
+
+        <!-- Stats Panel -->
+        <div id="stats-panel" class="glass-panel">
+            <h2>MESHX Network</h2>
+            <div class="stat-row">
+                <span>Total Nodes</span>
+                <span x-text="stats.total_nodes">0</span>
+            </div>
+            <div class="stat-row">
+                <span>Connected</span>
+                <span class="text-green" x-text="stats.connected_nodes">0</span>
+            </div>
+            <div class="stat-row">
+                <span>Errors</span>
+                <span class="text-red" x-text="stats.error_nodes">0</span>
+            </div>
+            <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);">
+                <div class="stat-row">
+                    <span>Exit Nodes</span>
+                    <span class="text-purple" x-text="stats.exit_nodes">0</span>
+                </div>
+                <div class="stat-row">
+                    <span>Relay Nodes</span>
+                    <span class="text-cyan" x-text="stats.relay_nodes">0</span>
+                </div>
+                <div class="stat-row">
+                    <span>Clients</span>
+                    <span class="text-orange" x-text="stats.total_clients">0</span>
+                </div>
+            </div>
+            <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);">
+                <div class="stat-row">
+                    <span>Active Regions</span>
+                    <span x-text="stats.active_regions">0</span>
+                </div>
+                <div class="stat-row">
+                    <span>Events/min</span>
+                    <span x-text="stats.events_per_min">0</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Legend Panel -->
+        <div id="legend-panel" class="glass-panel">
+            <h3>Legend</h3>
+            <div class="legend-section">
+                <div class="legend-item">
+                    <div class="legend-dot legend-glow-cyan" style="background: #06b6d4;"></div>
+                    <span>Relay (Connected)</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot legend-glow-purple" style="background: #8b5cf6;"></div>
+                    <span>Exit (Connected)</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot legend-glow-amber" style="background: #f59e0b;"></div>
+                    <span>Provisioned</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot legend-glow-red" style="background: #ef4444;"></div>
+                    <span>Error</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot legend-glow-gray" style="background: #6b7280;"></div>
+                    <span>Offline</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot legend-glow-orange" style="background: #f97316;"></div>
+                    <span>Clients</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- WebSocket Status -->
+        <div id="ws-status" :class="wsStatus">
+            <span x-text="wsStatusText"></span>
+        </div>
+
+        <!-- Event Log -->
+        <div id="event-log">
+            <template x-for="event in events" :key="event.timestamp">
+                <div class="log-entry" :class="event.type">
+                    <span class="time" x-text="formatTime(event.timestamp)"></span>
+                    <span x-text="event.message"></span>
+                </div>
+            </template>
+            <div x-show="events.length === 0" class="log-entry" style="color: #666;">
+                No recent events
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+    function networkDashboard() {
+        return {
+            // State
+            map: null,
+            markers: new Map(),       // nodeId → Leaflet marker
+            clientMarkers: new Map(), // region → Leaflet marker
+            ws: null,
+            wsStatus: 'connecting',
+            wsStatusText: 'Connecting...',
+            stats: {
+                total_nodes: 0,
+                connected_nodes: 0,
+                error_nodes: 0,
+                total_clients: 0,
+                active_regions: 0,
+                events_per_min: 0,
+                exit_nodes: 0,
+                relay_nodes: 0
+            },
+            events: [],
+
+            // Lifecycle
+            async init() {
+                this.initMap();
+                await this.loadInitialData();
+                this.connectWebSocket();
+            },
+
+            // Map initialization
+            initMap() {
+                this.map = L.map('leaflet-map', {
+                    center: [35, 51],  // Center on Iran
+                    zoom: 3,
+                    zoomControl: true
+                });
+
+                // Dark tile layer
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                    attribution: '&copy; OpenStreetMap &copy; CARTO',
+                    subdomains: 'abcd',
+                    maxZoom: 20
+                }).addTo(this.map);
+            },
+
+            // Load initial data
+            async loadInitialData() {
+                try {
+                    const resp = await fetch('/api/network/snapshot');
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        this.processSnapshot(data);
+                    }
+                } catch (err) {
+                    console.error('Failed to load initial data:', err);
+                }
+
+                // Load events
+                try {
+                    const resp = await fetch('/api/network/events');
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        this.events = data.events || [];
+                    }
+                } catch (err) {
+                    console.error('Failed to load events:', err);
+                }
+            },
+
+            // WebSocket connection
+            connectWebSocket() {
+                const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsUrl = `${protocol}//${window.location.host}/ws/network`;
+
+                this.wsStatus = 'connecting';
+                this.wsStatusText = 'Connecting...';
+
+                this.ws = new WebSocket(wsUrl);
+
+                this.ws.onopen = () => {
+                    this.wsStatus = 'connected';
+                    this.wsStatusText = 'Live';
+                };
+
+                this.ws.onmessage = (event) => {
+                    const msg = JSON.parse(event.data);
+                    this.handleMessage(msg);
+                };
+
+                this.ws.onclose = () => {
+                    this.wsStatus = 'disconnected';
+                    this.wsStatusText = 'Disconnected';
+                    // Reconnect after 3 seconds
+                    setTimeout(() => this.connectWebSocket(), 3000);
+                };
+
+                this.ws.onerror = () => {
+                    this.wsStatus = 'disconnected';
+                    this.wsStatusText = 'Error';
+                };
+            },
+
+            // Handle WebSocket messages
+            handleMessage(msg) {
+                switch (msg.type) {
+                    case 'snapshot':
+                        this.processSnapshot(msg.payload);
+                        break;
+                    case 'stats':
+                        this.stats = msg.payload;
+                        break;
+                    case 'node_update':
+                        this.updateNodeMarker(msg.payload);
+                        break;
+                    case 'event':
+                        this.addEvent(msg.payload);
+                        break;
+                }
+            },
+
+            // Process full snapshot
+            processSnapshot(data) {
+                if (!data) return;
+
+                // Update stats
+                if (data.stats) {
+                    this.stats = data.stats;
+                }
+
+                // Update node markers
+                if (data.nodes) {
+                    // Clear markers for nodes no longer in snapshot
+                    const currentNodeIds = new Set(data.nodes.map(n => n.id));
+                    for (const [nodeId, marker] of this.markers) {
+                        if (!currentNodeIds.has(nodeId)) {
+                            this.map.removeLayer(marker);
+                            this.markers.delete(nodeId);
+                        }
+                    }
+
+                    // Add/update markers
+                    data.nodes.forEach(node => {
+                        this.addOrUpdateNodeMarker(node);
+                    });
+                }
+
+                // Update client markers
+                if (data.clients) {
+                    // Clear old client markers
+                    for (const [region, marker] of this.clientMarkers) {
+                        this.map.removeLayer(marker);
+                    }
+                    this.clientMarkers.clear();
+
+                    // Add new client markers
+                    data.clients.forEach(client => {
+                        this.addOrUpdateClientMarker(client);
+                    });
+                }
+            },
+
+            // Create/update node marker
+            addOrUpdateNodeMarker(node) {
+                if (!node.lat || !node.lng || (node.lat === 0 && node.lng === 0)) {
+                    return; // Skip nodes without coordinates
+                }
+
+                const key = node.id;
+                let marker = this.markers.get(key);
+                const icon = this.createNodeIcon(node);
+
+                if (marker) {
+                    marker.setLatLng([node.lat, node.lng]);
+                    marker.setIcon(icon);
+                    marker.setPopupContent(this.createNodePopup(node));
+                } else {
+                    marker = L.marker([node.lat, node.lng], { icon })
+                        .addTo(this.map)
+                        .bindPopup(this.createNodePopup(node));
+                    this.markers.set(key, marker);
+                }
+            },
+
+            // Update single node marker
+            updateNodeMarker(update) {
+                const marker = this.markers.get(update.id);
+                if (marker) {
+                    // Re-render icon with new status
+                    // For now, just trigger a full refresh on next snapshot
+                }
+            },
+
+            // Create node icon based on type and status (fancy glowing dots)
+            createNodeIcon(node) {
+                // Determine color and animation based on status first, then type
+                let dotColor, pulseClass, size = 18;
+
+                if (node.status === 'error') {
+                    // Error nodes: red, urgent pulse
+                    dotColor = '#ef4444';
+                    pulseClass = 'pulse-error';
+                    size = 20;
+                } else if (node.status === 'provisioned') {
+                    // Provisioned: amber/yellow
+                    dotColor = '#f59e0b';
+                    pulseClass = 'pulse-provisioned';
+                    size = 16;
+                } else if (node.status === 'connected' || node.status === 'activated') {
+                    // Connected: use type color (cyan for relay, purple for exit)
+                    dotColor = node.type === 'relay' ? '#06b6d4' : '#8b5cf6';
+                    pulseClass = node.type === 'relay' ? 'pulse-relay' : 'pulse-exit';
+                    size = 18;
+                } else {
+                    // Offline: gray, subtle
+                    dotColor = '#6b7280';
+                    pulseClass = 'pulse-offline';
+                    size = 14;
+                }
+
+                return L.divIcon({
+                    className: `node-marker ${pulseClass}`,
+                    html: `<div class="marker-dot" style="background:${dotColor}; width:${size}px; height:${size}px;"></div>`,
+                    iconSize: [size + 20, size + 20],
+                    iconAnchor: [(size + 20) / 2, (size + 20) / 2]
+                });
+            },
+
+            // Create client region marker (aggregated)
+            addOrUpdateClientMarker(client) {
+                if (!client.lat || !client.lng || (client.lat === 0 && client.lng === 0)) {
+                    return;
+                }
+
+                const key = client.region;
+
+                // Size based on count (min 20, max 50)
+                const size = Math.min(50, Math.max(20, 20 + Math.log10(client.count + 1) * 15));
+
+                const icon = L.divIcon({
+                    className: 'client-marker',
+                    html: `
+                        <div class="client-bubble" style="width:${size}px;height:${size}px;">
+                            <span class="client-count">${client.count}</span>
+                        </div>
+                    `,
+                    iconSize: [size, size],
+                    iconAnchor: [size/2, size/2]
+                });
+
+                const marker = L.marker([client.lat, client.lng], { icon })
+                    .addTo(this.map)
+                    .bindPopup(`<div class="popup-title">${client.region}</div>
+                        <div class="popup-row"><span class="popup-label">Clients</span><span class="popup-value">${client.count}</span></div>
+                        ${client.avg_latency_ms ? `<div class="popup-row"><span class="popup-label">Avg Latency</span><span class="popup-value">${client.avg_latency_ms}ms</span></div>` : ''}
+                    `);
+
+                this.clientMarkers.set(key, marker);
+            },
+
+            // Create popup content for node
+            createNodePopup(node) {
+                let html = `
+                    <div class="popup-title">${this.escapeHtml(node.name)}</div>
+                    <div class="popup-row">
+                        <span class="popup-label">Type</span>
+                        <span class="popup-value" style="text-transform: capitalize;">${node.type}</span>
+                    </div>
+                    <div class="popup-row">
+                        <span class="popup-label">Status</span>
+                        <span class="popup-value" style="text-transform: capitalize;">${node.status}</span>
+                    </div>
+                `;
+
+                if (node.region) {
+                    html += `
+                    <div class="popup-row">
+                        <span class="popup-label">Region</span>
+                        <span class="popup-value">${node.region}</span>
+                    </div>
+                    `;
+                }
+
+                if (node.provider) {
+                    html += `
+                    <div class="popup-row">
+                        <span class="popup-label">Provider</span>
+                        <span class="popup-value">${node.provider}</span>
+                    </div>
+                    `;
+                }
+
+                if (node.error) {
+                    html += `<div class="popup-error">Error: ${this.escapeHtml(node.error)}</div>`;
+                }
+
+                return html;
+            },
+
+            // Escape HTML
+            escapeHtml(text) {
+                if (!text) return '';
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            },
+
+            // Add event to log
+            addEvent(event) {
+                this.events.unshift(event);
+                // Keep only last 50 events
+                if (this.events.length > 50) {
+                    this.events.pop();
+                }
+            },
+
+            // Format timestamp for display
+            formatTime(timestamp) {
+                const date = new Date(timestamp);
+                return date.toLocaleTimeString();
+            }
+        };
+    }
+    </script>
+</body>
+</html>
+{{end}}

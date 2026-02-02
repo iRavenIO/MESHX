@@ -189,6 +189,30 @@ func TestIsPINError(t *testing.T) {
 	}
 }
 
+// TestIsBlockedError tests blocked error detection (error 6983).
+func TestIsBlockedError(t *testing.T) {
+	tests := []struct {
+		errStr   string
+		expected bool
+	}{
+		{"smart card error 6983: authentication method blocked", true},
+		{"error code 6983", true},
+		{"authentication method blocked", true},
+		{"blocked", true},
+		{"invalid PIN", false},
+		{"connection timeout", false},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.errStr, func(t *testing.T) {
+			if got := isBlockedError(&testError{tt.errStr}); got != tt.expected {
+				t.Errorf("isBlockedError(%q) = %v, want %v", tt.errStr, got, tt.expected)
+			}
+		})
+	}
+}
+
 // TestIsTouchTimeout tests touch timeout detection.
 func TestIsTouchTimeout(t *testing.T) {
 	tests := []struct {
@@ -238,5 +262,235 @@ func TestContains(t *testing.T) {
 		if got := contains(tt.s, tt.substr); got != tt.want {
 			t.Errorf("contains(%q, %q) = %v, want %v", tt.s, tt.substr, got, tt.want)
 		}
+	}
+}
+
+// TestSignData_NoDevice tests SignData when no YubiKey is present.
+// This test passes in CI environments without YubiKey hardware.
+func TestSignData_NoDevice(t *testing.T) {
+	piv := NewPIVAuth()
+
+	result, err := piv.SignData([]byte("test data to sign"), "123456")
+	if err != nil {
+		t.Fatalf("SignData() unexpected error: %v", err)
+	}
+
+	// Without a YubiKey, should return failure result (not nil)
+	if result == nil {
+		t.Fatal("expected non-nil SignResult")
+	}
+
+	// Either signature is nil (no device) or valid (device present)
+	if result.Signature != nil {
+		t.Log("YubiKey present - signature was produced")
+		if result.KeyInfo == nil {
+			t.Error("expected KeyInfo when signature is produced")
+		}
+		return
+	}
+
+	// No device case - should have failure reason
+	if result.FailureReason == "" && result.Error == "" {
+		t.Error("expected failure info when no YubiKey present")
+	}
+}
+
+// TestGetPublicKey_NoDevice tests GetPublicKey when no YubiKey is present.
+func TestGetPublicKey_NoDevice(t *testing.T) {
+	piv := NewPIVAuth()
+
+	pubKey, keyInfo, err := piv.GetPublicKey()
+
+	// Without a YubiKey, should return error
+	if err == nil && pubKey != nil {
+		t.Log("YubiKey present - public key retrieved")
+		if keyInfo == nil {
+			t.Error("expected KeyInfo when public key is retrieved")
+		}
+		return
+	}
+
+	// Expected errors when no device
+	if err != ErrNoYubiKey && err != ErrNoSigningKey {
+		// Might get a different error depending on system configuration
+		t.Logf("GetPublicKey returned error: %v", err)
+	}
+}
+
+// TestDetectDevice_NoDevice tests DetectDevice when no YubiKey is present.
+func TestDetectDevice_NoDevice(t *testing.T) {
+	piv := NewPIVAuth()
+
+	status, keyInfo, err := piv.DetectDevice()
+
+	// May return error on systems without pcscd
+	if err != nil {
+		t.Logf("DetectDevice returned error (expected in some CI environments): %v", err)
+		return
+	}
+
+	// Check status is one of the valid values
+	switch status {
+	case DeviceStatusAbsent:
+		// Expected in CI
+		if keyInfo != nil {
+			t.Error("expected nil KeyInfo when device is absent")
+		}
+	case DeviceStatusPresent:
+		t.Log("YubiKey detected with signing key")
+		if keyInfo == nil {
+			t.Error("expected KeyInfo when device is present with key")
+		}
+	case DeviceStatusNoKey:
+		t.Log("YubiKey detected but no signing key")
+	default:
+		t.Errorf("unexpected status: %d", status)
+	}
+}
+
+// TestGetPINRetries_NoDevice tests GetPINRetries when no YubiKey is present.
+func TestGetPINRetries_NoDevice(t *testing.T) {
+	piv := NewPIVAuth()
+
+	retries, err := piv.GetPINRetries()
+
+	if err == nil {
+		t.Logf("YubiKey present - PIN retries: %d", retries)
+		return
+	}
+
+	// Expected to fail without YubiKey
+	if err != ErrNoYubiKey {
+		t.Logf("GetPINRetries returned: %v", err)
+	}
+}
+
+// TestAuthorityChallenge_NoDevice tests AuthorityChallenge when no device present.
+func TestAuthorityChallenge_NoDevice(t *testing.T) {
+	piv := NewPIVAuth()
+
+	result, err := piv.AuthorityChallenge("123456")
+	if err != nil {
+		t.Fatalf("AuthorityChallenge() unexpected error: %v", err)
+	}
+
+	if result == nil {
+		t.Fatal("expected non-nil ChallengeResult")
+	}
+
+	// Without a YubiKey, should fail
+	if result.Success {
+		t.Log("YubiKey present - authority challenge succeeded")
+		if result.KeyInfo == nil {
+			t.Error("expected KeyInfo on success")
+		}
+		return
+	}
+
+	// No device case
+	if result.FailureReason == "" {
+		t.Error("expected failure reason when no device")
+	}
+}
+
+// TestNewPIVAuth tests initialization of PIVAuth.
+func TestNewPIVAuth(t *testing.T) {
+	piv := NewPIVAuth()
+
+	if piv == nil {
+		t.Fatal("NewPIVAuth() returned nil")
+	}
+
+	if piv.TouchTimeout != 30*time.Second {
+		t.Errorf("default TouchTimeout = %v, want 30s", piv.TouchTimeout)
+	}
+
+	if piv.challengeStore == nil {
+		t.Error("challengeStore not initialized")
+	}
+}
+
+// TestKeyInfo_Fields tests KeyInfo structure.
+func TestKeyInfo_Fields(t *testing.T) {
+	ki := &KeyInfo{
+		Fingerprint: "abc123def456",
+		Algorithm:   "ECDSA-P256",
+		Serial:      12345678,
+		Version:     "5.4.3",
+	}
+
+	if ki.Fingerprint != "abc123def456" {
+		t.Errorf("Fingerprint = %s, want abc123def456", ki.Fingerprint)
+	}
+	if ki.Algorithm != "ECDSA-P256" {
+		t.Errorf("Algorithm = %s, want ECDSA-P256", ki.Algorithm)
+	}
+	if ki.Serial != 12345678 {
+		t.Errorf("Serial = %d, want 12345678", ki.Serial)
+	}
+	if ki.Version != "5.4.3" {
+		t.Errorf("Version = %s, want 5.4.3", ki.Version)
+	}
+}
+
+// TestChallengeResult_Fields tests ChallengeResult structure.
+func TestChallengeResult_Fields(t *testing.T) {
+	// Success case
+	success := &ChallengeResult{
+		Success: true,
+		KeyInfo: &KeyInfo{Fingerprint: "fp123"},
+	}
+
+	if !success.Success {
+		t.Error("expected Success=true")
+	}
+	if success.KeyInfo == nil {
+		t.Error("expected non-nil KeyInfo")
+	}
+
+	// Failure case
+	failure := &ChallengeResult{
+		Success:       false,
+		Error:         "test error",
+		FailureReason: "TEST_FAIL",
+	}
+
+	if failure.Success {
+		t.Error("expected Success=false")
+	}
+	if failure.Error != "test error" {
+		t.Errorf("Error = %s, want 'test error'", failure.Error)
+	}
+	if failure.FailureReason != "TEST_FAIL" {
+		t.Errorf("FailureReason = %s, want TEST_FAIL", failure.FailureReason)
+	}
+}
+
+// TestSignResult_Fields tests SignResult structure.
+func TestSignResult_Fields(t *testing.T) {
+	// Success case
+	success := &SignResult{
+		Signature: []byte("signature-bytes"),
+		KeyInfo:   &KeyInfo{Algorithm: "Ed25519"},
+	}
+
+	if success.Signature == nil {
+		t.Error("expected non-nil Signature")
+	}
+	if success.KeyInfo == nil {
+		t.Error("expected non-nil KeyInfo")
+	}
+
+	// Failure case
+	failure := &SignResult{
+		Error:         "signing failed",
+		FailureReason: "SIGN_ERROR",
+	}
+
+	if failure.Error != "signing failed" {
+		t.Errorf("Error = %s, want 'signing failed'", failure.Error)
+	}
+	if failure.FailureReason != "SIGN_ERROR" {
+		t.Errorf("FailureReason = %s, want SIGN_ERROR", failure.FailureReason)
 	}
 }

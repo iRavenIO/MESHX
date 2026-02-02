@@ -11,7 +11,10 @@ package service
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +27,163 @@ import (
 	"github.com/iRavenIO/MESHX/pkg/client"
 	"go.uber.org/zap"
 )
+
+// ParsedSeed holds the parsed components of a seed string.
+type ParsedSeed struct {
+	NodeID  string            // Base64 node ID (empty for legacy format)
+	Address string            // host:port
+	Host    string            // host only
+	Port    int               // port number
+	Params  map[string]string // Query parameters (region, role, etc.)
+}
+
+// EntryPoint represents a potential entry node (relay or exit) for connection.
+type EntryPoint struct {
+	Address string            // "ip:port"
+	NodeID  string            // 64-char hex public key
+	Role    string            // "relay" or "exit"
+	Region  string            // Region identifier
+	Params  map[string]string // Additional parameters
+}
+
+// parseSeed parses a seed string into its components.
+// Supports three formats:
+//   - Full format: nodeID@host:port?key1=value1&key2=value2
+//   - Without params: nodeID@host:port
+//   - Legacy format: host:port
+func parseSeed(seed string) (*ParsedSeed, error) {
+	if seed == "" {
+		return nil, fmt.Errorf("empty seed string")
+	}
+
+	result := &ParsedSeed{
+		Params: make(map[string]string),
+	}
+
+	// Check for @ symbol to separate node ID from address
+	atIndex := strings.Index(seed, "@")
+	var addressPart string
+
+	if atIndex != -1 {
+		// Full format: nodeID@address...
+		result.NodeID = seed[:atIndex]
+		addressPart = seed[atIndex+1:]
+	} else {
+		// Legacy format: just host:port
+		addressPart = seed
+	}
+
+	// Check for ? symbol to separate address from parameters
+	queryIndex := strings.Index(addressPart, "?")
+	if queryIndex != -1 {
+		// Parse query parameters
+		queryPart := addressPart[queryIndex+1:]
+		addressPart = addressPart[:queryIndex]
+
+		result.Params = parseQueryParams(queryPart)
+	}
+
+	// Parse host:port
+	host, portStr, err := net.SplitHostPort(addressPart)
+	if err != nil {
+		return nil, fmt.Errorf("invalid address format '%s': %w", addressPart, err)
+	}
+
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("invalid port '%s'", portStr)
+	}
+
+	result.Address = addressPart
+	result.Host = host
+	result.Port = port
+
+	return result, nil
+}
+
+// parseQueryParams parses URL-style query parameters.
+func parseQueryParams(query string) map[string]string {
+	params := make(map[string]string)
+	if query == "" {
+		return params
+	}
+
+	pairs := strings.Split(query, "&")
+	for _, pair := range pairs {
+		kv := strings.SplitN(pair, "=", 2)
+		if len(kv) == 2 {
+			params[kv[0]] = kv[1]
+		} else if len(kv) == 1 && kv[0] != "" {
+			params[kv[0]] = ""
+		}
+	}
+	return params
+}
+
+// collectEntryPoints parses seeds and returns entry points based on entry mode.
+// Seeds are shuffled to distribute load across servers.
+func collectEntryPoints(seeds []string, entryMode exit.EntryMode) []EntryPoint {
+	var relays, exits []EntryPoint
+
+	// Parse all seeds
+	for _, seed := range seeds {
+		parsed, err := parseSeed(seed)
+		if err != nil {
+			continue
+		}
+
+		ep := EntryPoint{
+			Address: parsed.Address,
+			NodeID:  parsed.NodeID,
+			Role:    parsed.Params["role"],
+			Region:  parsed.Params["region"],
+			Params:  parsed.Params,
+		}
+
+		// Default role to "relay" if not specified (legacy seeds)
+		if ep.Role == "" {
+			ep.Role = "relay"
+		}
+
+		if ep.Role == "relay" {
+			relays = append(relays, ep)
+		} else {
+			exits = append(exits, ep)
+		}
+	}
+
+	// Shuffle both lists for load distribution
+	shuffleEntryPoints(relays)
+	shuffleEntryPoints(exits)
+
+	// Combine based on entry mode
+	var entryPoints []EntryPoint
+	switch entryMode {
+	case exit.EntryModeRelayOnly:
+		entryPoints = relays
+	case exit.EntryModeDirectExit:
+		// Exits first, then relays as fallback
+		entryPoints = append(exits, relays...)
+	default: // EntryModeAuto
+		// Relays first, then exits as fallback
+		entryPoints = append(relays, exits...)
+	}
+
+	// Limit to max seeds
+	if len(entryPoints) > maxTotalSeeds {
+		entryPoints = entryPoints[:maxTotalSeeds]
+	}
+
+	return entryPoints
+}
+
+// shuffleEntryPoints randomly shuffles entry points for load distribution.
+func shuffleEntryPoints(eps []EntryPoint) {
+	rand.Seed(time.Now().UnixNano())
+	rand.Shuffle(len(eps), func(i, j int) {
+		eps[i], eps[j] = eps[j], eps[i]
+	})
+}
 
 // TransportMode determines how traffic enters the mesh.
 type TransportMode string
@@ -147,6 +307,14 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 	// Create IPC server
 	d.ipcServer = NewIPCServer(d, identityMgr, connectionMgr, exitSelector, exitRegistry)
 
+	// Try to load identity on startup (for passphrase-free v2 keystores)
+	if err := identityMgr.Load(); err != nil {
+		d.logger.Debug("Identity not loaded on startup (may need enrollment)",
+			zap.Error(err))
+	} else {
+		d.logger.Info("Identity loaded on startup")
+	}
+
 	// Bootstrap exit candidates from identity seeds (Phase 5.8)
 	d.bootstrapExitNodesFromSeeds()
 
@@ -165,39 +333,59 @@ func (d *Daemon) bootstrapExitNodesFromSeeds() {
 
 // bootstrapExitNodesFromSeedsWithIdent pre-populates the exit registry using a loaded identity.
 func (d *Daemon) bootstrapExitNodesFromSeedsWithIdent(ident *identity.Identity) {
-	if ident == nil || len(ident.Seeds) < 2 {
+	if ident == nil || len(ident.Seeds) == 0 {
 		return
 	}
 
-	// The first seed is typically the relay, subsequent seeds are exit nodes
-	for i, seed := range ident.Seeds {
-		if i == 0 {
-			continue // Skip first seed (relay)
-		}
-
-		// Create a simple exit candidate from the seed
-		// Use host part as a pseudo-node-id (will be replaced when gossip discovers real node ID)
-		host, _, err := net.SplitHostPort(seed)
+	for _, seed := range ident.Seeds {
+		// Parse seed using the robust parser
+		parsed, err := parseSeed(seed)
 		if err != nil {
+			d.logger.Warn("Failed to parse seed, skipping",
+				zap.String("seed", seed),
+				zap.Error(err))
 			continue
 		}
 
-		// Create a deterministic node ID from the seed address
-		nodeID := make([]byte, 32)
-		copy(nodeID, []byte(host))
+		// Check role parameter - skip if not an exit node
+		role := parsed.Params["role"]
+		if role == "relay" {
+			d.logger.Debug("Skipping relay seed (not an exit)",
+				zap.String("seed", seed))
+			continue
+		}
+
+		// Create node ID from parsed data or generate from address
+		var nodeID []byte
+		if parsed.NodeID != "" {
+			// Use the actual node ID from the seed
+			nodeID = []byte(parsed.NodeID)
+		} else {
+			// Create a deterministic node ID from the address
+			nodeID = make([]byte, 32)
+			copy(nodeID, []byte(parsed.Host))
+		}
+
+		// Extract region from params or use default
+		region := parsed.Params["region"]
+		if region == "" {
+			region = "Bootstrap"
+		}
 
 		candidate := &exit.Candidate{
 			NodeID:      nodeID,
-			Endpoints:   []string{seed},
+			Endpoints:   []string{parsed.Address},
 			Country:     "Unknown",
-			Region:      "Bootstrap",
+			Region:      region,
 			Reliability: 0.8,
 			Load:        0.5,
 		}
 
 		d.exitRegistry.AddCandidate(candidate)
 		d.logger.Info("Bootstrapped exit candidate from seed",
-			zap.String("seed", seed))
+			zap.String("address", parsed.Address),
+			zap.String("region", region),
+			zap.String("role", role))
 	}
 }
 
@@ -253,6 +441,7 @@ func (d *Daemon) Stop() error {
 }
 
 // Connect initiates a connection to the MESHX network.
+// Uses multi-seed fallback: tries all available entry points until one succeeds.
 func (d *Daemon) Connect(ctx context.Context, exitNodeID []byte, entryRelay string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -268,14 +457,40 @@ func (d *Daemon) Connect(ctx context.Context, exitNodeID []byte, entryRelay stri
 		d.bootstrapExitNodesFromSeedsWithIdent(ident)
 	}
 
-	// Determine entry relay
-	if entryRelay == "" {
-		if len(ident.Seeds) > 0 {
-			entryRelay = ident.Seeds[0]
+	// Collect entry points based on entry mode preference
+	prefs := d.exitSelector.GetPreferences()
+	var entryPoints []EntryPoint
+
+	if entryRelay != "" {
+		// Entry relay was explicitly provided - parse it
+		if strings.Contains(entryRelay, "@") || strings.Contains(entryRelay, "?") {
+			parsed, err := parseSeed(entryRelay)
+			if err != nil {
+				return fmt.Errorf("invalid entry relay format: %w", err)
+			}
+			entryPoints = []EntryPoint{{
+				Address: parsed.Address,
+				NodeID:  parsed.NodeID,
+				Role:    parsed.Params["role"],
+				Region:  parsed.Params["region"],
+				Params:  parsed.Params,
+			}}
 		} else {
-			return fmt.Errorf("no entry relay available")
+			// Already a plain address
+			entryPoints = []EntryPoint{{Address: entryRelay, Role: "relay"}}
 		}
+	} else {
+		// Collect and shuffle entry points from seeds
+		entryPoints = collectEntryPoints(ident.Seeds, prefs.EntryMode)
 	}
+
+	if len(entryPoints) == 0 {
+		return fmt.Errorf("no entry points available: no valid seeds found")
+	}
+
+	d.logger.Info("Collected entry points for connection",
+		zap.Int("total", len(entryPoints)),
+		zap.String("entry_mode", prefs.EntryMode.String()))
 
 	// Select exit if not specified
 	if len(exitNodeID) == 0 {
@@ -299,27 +514,38 @@ func (d *Daemon) Connect(ctx context.Context, exitNodeID []byte, entryRelay stri
 		}
 	}
 
-	// Store for reconnection
-	d.currentEntryRelay = entryRelay
+	// Store for reconnection (will be updated when connection succeeds)
 	d.currentExitNodeID = exitNodeID
 
-	// Initiate connection state machine
-	if err := d.connectionMgr.Connect(ctx, exitNodeID, entryRelay); err != nil {
+	// Initiate connection state machine with first entry point
+	if err := d.connectionMgr.Connect(ctx, exitNodeID, entryPoints[0].Address); err != nil {
 		return err
 	}
 
-	// Start connection in background
+	// Start connection in background with multi-seed fallback
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
-		d.connectAsync(ctx, ident, exitNodeID, entryRelay)
+		d.connectAsyncMultiSeed(ctx, ident, exitNodeID, entryPoints)
 	}()
 
 	return nil
 }
 
-// connectAsync performs the actual connection asynchronously.
-func (d *Daemon) connectAsync(ctx context.Context, ident *identity.Identity, exitNodeID []byte, entryRelay string) {
+// Connection retry configuration
+const (
+	maxRetriesPerSeed    = 2              // Retries per seed (reduced since we try multiple seeds)
+	retryDelayFirst      = 0 * time.Second
+	retryDelaySecond     = 2 * time.Second
+	connectionTimeout    = 15 * time.Second
+	proxyVerifyTimeout   = 5 * time.Second
+	maxTotalSeeds        = 10             // Max seeds to try before giving up
+	seedSwitchDelay      = 1 * time.Second // Delay before trying next seed
+)
+
+// connectAsyncMultiSeed performs connection with multi-seed fallback.
+// Tries each entry point with retries before moving to the next.
+func (d *Daemon) connectAsyncMultiSeed(ctx context.Context, ident *identity.Identity, exitNodeID []byte, entryPoints []EntryPoint) {
 	// Get exit candidate info for status
 	candidate, err := d.exitRegistry.GetCandidate(exitNodeID)
 	if err != nil {
@@ -330,9 +556,108 @@ func (d *Daemon) connectAsync(ctx context.Context, ident *identity.Identity, exi
 		}
 	}
 
-	d.logger.Info("Connecting to MESHX network",
+	retryDelays := []time.Duration{retryDelayFirst, retryDelaySecond}
+	var lastErr error
+	totalAttempts := 0
+
+	// Iterate through entry points
+	for epIndex, ep := range entryPoints {
+		d.logger.Info("Trying entry point",
+			zap.Int("seed", epIndex+1),
+			zap.Int("total_seeds", len(entryPoints)),
+			zap.String("address", ep.Address),
+			zap.String("role", ep.Role),
+			zap.String("region", ep.Region))
+
+		// Apply delay between seeds (skip for first seed)
+		if epIndex > 0 {
+			d.logger.Debug("Waiting before trying next seed", zap.Duration("delay", seedSwitchDelay))
+			select {
+			case <-ctx.Done():
+				d.connectionMgr.SetError(fmt.Errorf("connection cancelled"))
+				return
+			case <-time.After(seedSwitchDelay):
+			}
+		}
+
+		// Try this entry point with retries
+		for attempt := 1; attempt <= maxRetriesPerSeed; attempt++ {
+			totalAttempts++
+
+			d.logger.Info("Connecting to MESHX network",
+				zap.Int("seed", epIndex+1),
+				zap.Int("attempt", attempt),
+				zap.Int("max_attempts", maxRetriesPerSeed),
+				zap.String("entry_point", ep.Address),
+				zap.String("exit_country", candidate.Country))
+
+			// Apply retry delay (skip for first attempt of this seed)
+			if attempt > 1 && attempt-1 < len(retryDelays) {
+				delay := retryDelays[attempt-1]
+				if delay > 0 {
+					d.logger.Debug("Waiting before retry", zap.Duration("delay", delay))
+					select {
+					case <-ctx.Done():
+						d.connectionMgr.SetError(fmt.Errorf("connection cancelled"))
+						return
+					case <-time.After(delay):
+					}
+				}
+			}
+
+			// Create connection context with timeout
+			connectCtx, cancel := context.WithTimeout(ctx, connectionTimeout)
+			err := d.attemptConnection(connectCtx, ident, exitNodeID, ep.Address, candidate)
+			cancel()
+
+			if err == nil {
+				// Success!
+				d.currentEntryRelay = ep.Address
+				d.logger.Info("Connected to MESHX network",
+					zap.String("entry_point", ep.Address),
+					zap.String("role", ep.Role),
+					zap.String("exit_country", candidate.Country),
+					zap.String("mode", string(d.config.TransportMode)),
+					zap.Int("seed", epIndex+1),
+					zap.Int("total_attempts", totalAttempts))
+
+				// Start statistics loop
+				d.wg.Add(1)
+				go d.statsLoop()
+				return
+			}
+
+			lastErr = err
+			d.logger.Warn("Connection attempt failed",
+				zap.Int("seed", epIndex+1),
+				zap.Int("attempt", attempt),
+				zap.String("entry_point", ep.Address),
+				zap.Error(err))
+
+			// Check if context was cancelled
+			if ctx.Err() != nil {
+				d.connectionMgr.SetError(fmt.Errorf("connection cancelled"))
+				return
+			}
+		}
+
+		d.logger.Warn("Entry point exhausted, trying next",
+			zap.Int("seed", epIndex+1),
+			zap.String("address", ep.Address))
+	}
+
+	// All entry points exhausted
+	d.connectionMgr.SetError(fmt.Errorf("failed after trying %d seeds (%d total attempts): %w",
+		len(entryPoints), totalAttempts, lastErr))
+}
+
+// attemptConnection performs a single connection attempt.
+func (d *Daemon) attemptConnection(ctx context.Context, ident *identity.Identity, exitNodeID []byte, entryRelay string, candidate *exit.Candidate) error {
+	d.logger.Debug("Starting connection attempt",
 		zap.String("entry_relay", entryRelay),
-		zap.String("exit_country", candidate.Country))
+		zap.String("exit_country", candidate.Country),
+		zap.String("exit_region", candidate.Region),
+	)
 
 	// Create crypto.IdentityKey from identity
 	identityKey := &crypto.IdentityKey{
@@ -346,34 +671,57 @@ func (d *Daemon) connectAsync(ctx context.Context, ident *identity.Identity, exi
 		Logger:      d.logger,
 	})
 	if err != nil {
-		d.connectionMgr.SetError(fmt.Errorf("failed to create MESHX client: %w", err))
-		return
+		d.logger.Error("Failed to create MESHX client", zap.Error(err))
+		return fmt.Errorf("failed to create MESHX client: %w", err)
 	}
 
 	// Connect to entry relay
+	d.logger.Debug("Connecting to entry relay", zap.String("relay", entryRelay))
 	if err := meshClient.Connect(ctx, entryRelay); err != nil {
-		d.connectionMgr.SetError(fmt.Errorf("failed to connect to entry relay: %w", err))
-		return
+		d.logger.Error("Failed to connect to relay",
+			zap.String("relay", entryRelay),
+			zap.Error(err),
+		)
+		meshClient.Close()
+		return fmt.Errorf("failed to connect to relay at %s: %w", entryRelay, err)
 	}
+	d.logger.Debug("Connected to entry relay", zap.String("relay", entryRelay))
 
 	d.meshClient = meshClient
 
 	// Start transport layer
+	d.logger.Debug("Starting transport layer", zap.String("mode", string(d.config.TransportMode)))
 	switch d.config.TransportMode {
 	case ModeSocks5:
 		if err := d.startSocks5(exitNodeID); err != nil {
+			d.logger.Error("Failed to start SOCKS5 proxy",
+				zap.String("addr", d.config.Socks5Addr),
+				zap.Error(err),
+			)
 			meshClient.Close()
 			d.meshClient = nil
-			d.connectionMgr.SetError(fmt.Errorf("failed to start SOCKS5: %w", err))
-			return
+			return fmt.Errorf("failed to start SOCKS5 proxy: %w", err)
+		}
+
+		// Verify SOCKS5 proxy is actually listening
+		if err := d.verifySocks5Proxy(ctx); err != nil {
+			d.logger.Error("SOCKS5 proxy verification failed",
+				zap.String("addr", d.config.Socks5Addr),
+				zap.Error(err),
+			)
+			d.socks5Server.Stop()
+			d.socks5Server = nil
+			meshClient.Close()
+			d.meshClient = nil
+			return fmt.Errorf("SOCKS5 proxy verification failed: %w", err)
 		}
 
 	case ModeTUN:
 		if err := d.startTUN(exitNodeID); err != nil {
+			d.logger.Error("Failed to start TUN interface", zap.Error(err))
 			meshClient.Close()
 			d.meshClient = nil
-			d.connectionMgr.SetError(fmt.Errorf("failed to start TUN: %w", err))
-			return
+			return fmt.Errorf("failed to start TUN interface: %w", err)
 		}
 	}
 
@@ -388,14 +736,43 @@ func (d *Daemon) connectAsync(ctx context.Context, ident *identity.Identity, exi
 		d.socks5Server.SetMeshConnected(true)
 	}
 
-	d.logger.Info("Connected to MESHX network",
-		zap.String("entry_relay", entryRelay),
+	d.logger.Info("Connection attempt successful",
 		zap.String("exit_country", candidate.Country),
-		zap.String("mode", string(d.config.TransportMode)))
+		zap.String("exit_region", candidate.Region),
+		zap.String("entry_relay", entryRelay),
+		zap.String("transport_mode", string(d.config.TransportMode)),
+	)
 
-	// Start statistics loop
-	d.wg.Add(1)
-	go d.statsLoop()
+	return nil
+}
+
+// verifySocks5Proxy verifies that the SOCKS5 proxy is actually listening and accepting connections.
+func (d *Daemon) verifySocks5Proxy(ctx context.Context) error {
+	if d.socks5Server == nil {
+		return fmt.Errorf("SOCKS5 server is nil")
+	}
+
+	addr := d.socks5Server.Addr()
+	if addr == "" {
+		addr = d.config.Socks5Addr
+	}
+
+	// Create a context with timeout for verification
+	verifyCtx, cancel := context.WithTimeout(ctx, proxyVerifyTimeout)
+	defer cancel()
+
+	// Try to connect to the SOCKS5 proxy
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(verifyCtx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("cannot connect to SOCKS5 proxy at %s: %w", addr, err)
+	}
+	conn.Close()
+
+	d.logger.Debug("SOCKS5 proxy verified",
+		zap.String("addr", addr))
+
+	return nil
 }
 
 // startSocks5 starts the SOCKS5 proxy server.

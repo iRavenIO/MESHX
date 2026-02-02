@@ -59,6 +59,11 @@ func (rt *Router) Delete(pattern string, handler HandlerFunc) {
 	rt.handle("DELETE", pattern, handler)
 }
 
+// Patch registers a PATCH handler.
+func (rt *Router) Patch(pattern string, handler HandlerFunc) {
+	rt.handle("PATCH", pattern, handler)
+}
+
 // handle registers a handler for a method and pattern.
 func (rt *Router) handle(method, pattern string, handler HandlerFunc) {
 	if rt.routes[method] == nil {
@@ -219,6 +224,11 @@ func (g *RouteGroup) Put(pattern string, handler HandlerFunc) {
 // Delete registers a DELETE handler in the group.
 func (g *RouteGroup) Delete(pattern string, handler HandlerFunc) {
 	g.router.Delete(g.prefix+pattern, g.wrapHandler(handler))
+}
+
+// Patch registers a PATCH handler in the group.
+func (g *RouteGroup) Patch(pattern string, handler HandlerFunc) {
+	g.router.Patch(g.prefix+pattern, g.wrapHandler(handler))
 }
 
 // wrapHandler applies group middleware to a handler.

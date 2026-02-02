@@ -39,6 +39,34 @@ const (
 	ModeSpecific
 )
 
+// EntryMode determines how the client connects to the mesh network.
+type EntryMode int
+
+const (
+	// EntryModeAuto tries all available seeds (relays prioritized, then exits as fallback).
+	EntryModeAuto EntryMode = iota
+
+	// EntryModeRelayOnly only connects through relay nodes (more privacy).
+	EntryModeRelayOnly
+
+	// EntryModeDirectExit prefers direct exit connections (lower latency, less privacy).
+	EntryModeDirectExit
+)
+
+// String returns the entry mode name.
+func (m EntryMode) String() string {
+	switch m {
+	case EntryModeAuto:
+		return "Auto"
+	case EntryModeRelayOnly:
+		return "RelayOnly"
+	case EntryModeDirectExit:
+		return "DirectExit"
+	default:
+		return "Unknown"
+	}
+}
+
 // String returns the mode name.
 func (m Mode) String() string {
 	switch m {
@@ -60,6 +88,9 @@ type Preferences struct {
 	// Mode determines how exits are selected.
 	Mode Mode
 
+	// EntryMode determines how the client enters the mesh network.
+	EntryMode EntryMode
+
 	// PreferredCountry is the preferred country code (ISO 3166-1 alpha-2).
 	PreferredCountry string
 
@@ -79,7 +110,8 @@ type Preferences struct {
 // DefaultPreferences returns default exit preferences (auto mode).
 func DefaultPreferences() Preferences {
 	return Preferences{
-		Mode: ModeAuto,
+		Mode:      ModeAuto,
+		EntryMode: EntryModeAuto,
 	}
 }
 

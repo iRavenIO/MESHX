@@ -1,0 +1,339 @@
+{{define "pages/admin-audit"}}
+<div x-data="adminAuditPage()" x-init="init()" class="space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Admin Audit Log</h2>
+            <p class="text-sm text-slate-500">Hash-chained tamper-evident audit trail</p>
+        </div>
+        <a href="/api/admin/audit/export" class="inline-flex items-center px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+            </svg>
+            Export Log
+        </a>
+    </div>
+
+    <!-- Error/Success Alerts -->
+    <template x-if="error">
+        <div class="bg-red-100 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg p-4 text-red-700 dark:text-red-400">
+            <span x-text="error"></span>
+            <button @click="error = ''" class="float-right text-red-500 hover:text-red-700">&times;</button>
+        </div>
+    </template>
+
+    <!-- Chain Integrity Card -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <h3 class="font-medium">Chain Integrity</h3>
+            <button @click="verifyChain()" :disabled="verifying" class="inline-flex items-center px-3 py-1.5 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg transition-colors">
+                <svg x-show="verifying" class="animate-spin h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                <span x-text="verifying ? 'Verifying...' : 'Verify Chain'"></span>
+            </button>
+        </div>
+        <div class="p-4">
+            <template x-if="!chainStatus">
+                <div class="text-slate-500 text-sm">Click "Verify Chain" to check audit log integrity</div>
+            </template>
+            <template x-if="chainStatus">
+                <div class="space-y-2">
+                    <div class="flex items-center">
+                        <template x-if="chainStatus.valid">
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                                <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                                Valid
+                            </span>
+                        </template>
+                        <template x-if="!chainStatus.valid">
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400">
+                                <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                </svg>
+                                Invalid
+                            </span>
+                        </template>
+                    </div>
+                    <div class="text-sm text-slate-600 dark:text-slate-400">
+                        <span x-text="chainStatus.total_entries"></span> entries, last sequence: #<span x-text="chainStatus.last_sequence"></span>
+                    </div>
+                    <template x-if="!chainStatus.valid && chainStatus.error">
+                        <div class="text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 p-2 rounded">
+                            <span x-text="chainStatus.error"></span>
+                            <template x-if="chainStatus.broken_at">
+                                <span> (Broken at sequence #<span x-text="chainStatus.broken_at"></span>)</span>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <div class="flex flex-wrap gap-4">
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Artifact Type</label>
+                <select x-model="filters.artifactType" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                    <option value="">All Types</option>
+                    <option value="add_node">Add Node</option>
+                    <option value="revoke_node">Revoke Node</option>
+                    <option value="admin_key_registered">Key Registered</option>
+                    <option value="admin_key_revoked">Key Revoked</option>
+                </select>
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                <select x-model="filters.action" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                    <option value="">All Actions</option>
+                    <option value="create">Create</option>
+                    <option value="revoke">Revoke</option>
+                    <option value="add_key">Add Key</option>
+                </select>
+            </div>
+            <div class="w-48">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Admin Key</label>
+                <select x-model="filters.adminKeyId" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                    <option value="">All Keys</option>
+                    <template x-for="key in adminKeys" :key="key.key_id">
+                        <option :value="key.key_id" x-text="key.key_id.substring(0, 25) + '...'"></option>
+                    </template>
+                </select>
+            </div>
+            <div class="flex items-end">
+                <button @click="loadEntries()" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                    Apply Filters
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Audit Entries Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="overflow-x-auto">
+            <template x-if="loading">
+                <div class="p-8 text-center text-slate-500">
+                    <svg class="animate-spin h-6 w-6 mx-auto mb-2" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    Loading audit entries...
+                </div>
+            </template>
+            <template x-if="!loading && entries.length === 0">
+                <div class="p-8 text-center text-slate-500">
+                    No audit entries found.
+                </div>
+            </template>
+            <template x-if="!loading && entries.length > 0">
+                <table class="w-full">
+                    <thead class="bg-slate-50 dark:bg-slate-900/50">
+                        <tr>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Seq</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Timestamp</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Action</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Type</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Description</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        <template x-for="entry in entries" :key="entry.sequence">
+                            <tr>
+                                <td colspan="5" class="p-0">
+                                    <!-- Main Row -->
+                                    <button
+                                        @click="toggleEntry(entry.sequence)"
+                                        class="w-full text-left hover:bg-slate-50 dark:hover:bg-slate-900/50 focus:outline-none"
+                                    >
+                                        <div class="flex">
+                                            <div class="px-4 py-3 w-16 font-mono text-sm" x-text="'#' + entry.sequence"></div>
+                                            <div class="px-4 py-3 w-44 font-mono text-xs text-slate-600 dark:text-slate-400" x-text="new Date(entry.timestamp).toLocaleString()"></div>
+                                            <div class="px-4 py-3 w-24">
+                                                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-700" x-text="entry.action"></span>
+                                            </div>
+                                            <div class="px-4 py-3 w-36 text-sm" x-text="entry.artifact_type"></div>
+                                            <div class="px-4 py-3 flex-1 text-sm text-slate-600 dark:text-slate-400 truncate" x-text="entry.description"></div>
+                                            <div class="px-4 py-3 w-8">
+                                                <svg :class="{ 'rotate-180': expandedEntry === entry.sequence }" class="w-4 h-4 text-slate-400 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                                                </svg>
+                                            </div>
+                                        </div>
+                                    </button>
+                                    <!-- Expanded Details -->
+                                    <div x-show="expandedEntry === entry.sequence" x-collapse class="bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-700">
+                                        <div class="p-4 space-y-3">
+                                            <div class="grid grid-cols-2 gap-4 text-sm">
+                                                <div>
+                                                    <p class="text-slate-500">Admin Key ID</p>
+                                                    <p class="font-mono text-xs" x-text="entry.admin_key_id"></p>
+                                                </div>
+                                                <template x-if="entry.artifact_id">
+                                                    <div>
+                                                        <p class="text-slate-500">Artifact ID</p>
+                                                        <p class="font-mono text-xs" x-text="entry.artifact_id"></p>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                            <div>
+                                                <p class="text-slate-500 text-sm">Entry Hash</p>
+                                                <p class="font-mono text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded break-all" x-text="entry.entry_hash"></p>
+                                            </div>
+                                            <div>
+                                                <p class="text-slate-500 text-sm">Previous Hash</p>
+                                                <p class="font-mono text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded break-all" x-text="entry.previous_hash"></p>
+                                            </div>
+                                            <template x-if="entry.metadata">
+                                                <div>
+                                                    <p class="text-slate-500 text-sm">Metadata</p>
+                                                    <pre class="font-mono text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded overflow-x-auto" x-text="entry.metadata"></pre>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </template>
+        </div>
+
+        <!-- Pagination -->
+        <template x-if="totalPages > 1">
+            <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <p class="text-sm text-slate-500">
+                    Page <span x-text="page"></span> of <span x-text="totalPages"></span>
+                </p>
+                <div class="flex space-x-1">
+                    <button
+                        @click="prevPage()"
+                        :disabled="page <= 1"
+                        class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        Previous
+                    </button>
+                    <button
+                        @click="nextPage()"
+                        :disabled="page >= totalPages"
+                        class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        Next
+                    </button>
+                </div>
+            </div>
+        </template>
+    </div>
+</div>
+
+<script>
+function adminAuditPage() {
+    return {
+        // State
+        entries: [],
+        chainStatus: null,
+        adminKeys: [],
+        loading: false,
+        verifying: false,
+        error: '',
+
+        // Filters
+        filters: { artifactType: '', action: '', adminKeyId: '' },
+
+        // Pagination
+        page: 1,
+        perPage: 20,
+        total: 0,
+
+        // Expansion
+        expandedEntry: null,
+
+        async init() {
+            await Promise.all([this.loadEntries(), this.loadAdminKeys()]);
+        },
+
+        async loadEntries() {
+            this.loading = true;
+            try {
+                let url = '/api/admin/audit?limit=' + this.perPage + '&offset=' + ((this.page - 1) * this.perPage);
+                if (this.filters.artifactType) url += '&artifact_type=' + this.filters.artifactType;
+                if (this.filters.action) url += '&action=' + this.filters.action;
+                if (this.filters.adminKeyId) url += '&admin_key_id=' + this.filters.adminKeyId;
+
+                const res = await fetch(url);
+                const data = await res.json();
+                if (data.success) {
+                    this.entries = data.data.entries || [];
+                    // Estimate total for pagination (would need backend support for exact count)
+                    if (this.entries.length === this.perPage) {
+                        this.total = (this.page * this.perPage) + 1; // At least one more page
+                    } else {
+                        this.total = ((this.page - 1) * this.perPage) + this.entries.length;
+                    }
+                } else {
+                    this.error = data.error || 'Failed to load audit entries';
+                }
+            } catch (e) {
+                this.error = 'Failed to load audit entries: ' + e.message;
+            }
+            this.loading = false;
+        },
+
+        async loadAdminKeys() {
+            try {
+                const res = await fetch('/api/admin/keys');
+                const data = await res.json();
+                if (data.success) {
+                    this.adminKeys = data.data.keys || [];
+                }
+            } catch (e) {
+                console.error('Failed to load admin keys:', e);
+            }
+        },
+
+        async verifyChain() {
+            this.verifying = true;
+            try {
+                const res = await fetch('/api/admin/audit/verify');
+                const data = await res.json();
+                if (data.success) {
+                    this.chainStatus = data.data;
+                } else {
+                    this.error = data.error || 'Failed to verify chain';
+                }
+            } catch (e) {
+                this.error = 'Failed to verify chain: ' + e.message;
+            }
+            this.verifying = false;
+        },
+
+        toggleEntry(seq) {
+            this.expandedEntry = this.expandedEntry === seq ? null : seq;
+        },
+
+        get totalPages() {
+            return Math.ceil(this.total / this.perPage);
+        },
+
+        prevPage() {
+            if (this.page > 1) {
+                this.page--;
+                this.loadEntries();
+            }
+        },
+
+        nextPage() {
+            if (this.page < this.totalPages) {
+                this.page++;
+                this.loadEntries();
+            }
+        }
+    };
+}
+</script>
+{{end}}

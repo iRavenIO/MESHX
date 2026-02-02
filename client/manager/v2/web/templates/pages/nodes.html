@@ -1,7 +1,7 @@
 {{define "pages/nodes"}}
-<div class="space-y-6">
+<div class="space-y-4 flex flex-col" style="height: calc(100vh - 180px);">
     <!-- Header -->
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between flex-shrink-0">
         <div>
             <h2 class="text-lg font-semibold">Node Registry</h2>
             <p class="text-sm text-slate-500">Manage your mesh network nodes</p>
@@ -15,7 +15,7 @@
     </div>
 
     <!-- Filters -->
-    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4 flex-shrink-0">
         <form method="GET" class="flex flex-wrap gap-4">
             <div class="flex-1 min-w-[200px]">
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Search</label>
@@ -56,10 +56,10 @@
     </div>
 
     <!-- Nodes Table -->
-    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-        <div class="overflow-x-auto">
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden flex-1 flex flex-col min-h-0">
+        <div class="overflow-auto flex-1">
             <table class="w-full">
-                <thead class="bg-slate-50 dark:bg-slate-900/50">
+                <thead class="bg-slate-50 dark:bg-slate-900/50 sticky top-0 z-10">
                     <tr>
                         <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Name</th>
                         <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Role</th>
@@ -67,6 +67,7 @@
                         <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Provider</th>
                         <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Region</th>
                         <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">IP Address</th>
+                        <th class="px-4 py-3 text-center text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Auto Seed</th>
                         <th class="px-4 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
                     </tr>
                 </thead>
@@ -98,6 +99,18 @@
                         </td>
                         <td class="px-4 py-3 text-sm font-mono text-slate-600 dark:text-slate-400">
                             {{if .IPAddress}}{{.IPAddress}}{{else}}<span class="text-slate-400">-</span>{{end}}
+                        </td>
+                        <td class="px-4 py-3 text-center">
+                            {{if .AutoSeed}}
+                            <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">
+                                <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                                Yes
+                            </span>
+                            {{else}}
+                            <span class="text-slate-400">-</span>
+                            {{end}}
                         </td>
                         <td class="px-4 py-3 text-right">
                             <div x-data="{ open: false }" class="relative inline-block text-left">
@@ -134,7 +147,7 @@
                     </tr>
                     {{else}}
                     <tr>
-                        <td colspan="7" class="px-4 py-8 text-center text-slate-500">
+                        <td colspan="8" class="px-4 py-8 text-center text-slate-500">
                             No nodes found. <a href="/nodes/new" class="text-primary-600 hover:underline">Add your first node</a>
                         </td>
                     </tr>

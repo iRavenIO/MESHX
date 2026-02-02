@@ -1,0 +1,1081 @@
+{{define "pages/admin-artifacts"}}
+<div x-data="adminArtifactsPage()" x-init="init()" class="space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Admin Artifacts</h2>
+            <p class="text-sm text-slate-500">Cryptographically signed network governance artifacts</p>
+        </div>
+        <div class="flex space-x-2">
+            <button
+                @click="showCreateSeedModal = true"
+                class="inline-flex items-center px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-lg transition-colors"
+            >
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+                Create Seed
+            </button>
+            <button
+                @click="showAddNodeModal = true"
+                class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg transition-colors"
+            >
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+                </svg>
+                Add Node
+            </button>
+            <button
+                @click="showRevokeNodeModal = true"
+                class="inline-flex items-center px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors"
+            >
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                </svg>
+                Revoke Node
+            </button>
+        </div>
+    </div>
+
+    <!-- Error/Success Alerts -->
+    <template x-if="error">
+        <div class="bg-red-100 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg p-4 text-red-700 dark:text-red-400">
+            <span x-text="error"></span>
+            <button @click="error = ''" class="float-right text-red-500 hover:text-red-700">&times;</button>
+        </div>
+    </template>
+    <template x-if="success">
+        <div class="bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg p-4 text-green-700 dark:text-green-400">
+            <span x-text="success"></span>
+            <button @click="success = ''" class="float-right text-green-500 hover:text-green-700">&times;</button>
+        </div>
+    </template>
+
+    <!-- Epoch Status -->
+    <div x-data="{ expanded: false }" class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <button @click="expanded = !expanded" class="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-900/50">
+            <h3 class="font-medium">Epoch Status</h3>
+            <svg :class="{ 'rotate-180': expanded }" class="w-5 h-5 text-slate-400 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+            </svg>
+        </button>
+        <div x-show="expanded" x-collapse class="px-4 pb-4">
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-sm">
+                <template x-for="(epoch, type) in epochs" :key="type">
+                    <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-3">
+                        <p class="text-slate-500 text-xs" x-text="type.replace('_', ' ')"></p>
+                        <p class="font-mono text-lg" x-text="epoch"></p>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <div class="flex flex-wrap gap-4">
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Type</label>
+                <select x-model="filters.type" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                    <option value="">All Types</option>
+                    <option value="add_node">Add Node</option>
+                    <option value="revoke_node">Revoke Node</option>
+                    <option value="update_node_policy">Update Node Policy</option>
+                    <option value="update_global_policy">Update Global Policy</option>
+                    <option value="seed_list">Seed List</option>
+                    <option value="admin_key_rotation">Key Rotation</option>
+                </select>
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                <select x-model="filters.status" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                    <option value="">All Status</option>
+                    <option value="active">Active</option>
+                    <option value="superseded">Superseded</option>
+                    <option value="revoked">Revoked</option>
+                </select>
+            </div>
+            <div class="flex-1 min-w-[200px]">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Node ID</label>
+                <input
+                    type="text"
+                    x-model="filters.nodeId"
+                    placeholder="Filter by node ID..."
+                    class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm"
+                >
+            </div>
+            <div class="flex items-end">
+                <button @click="loadArtifacts()" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                    Apply Filters
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Artifacts Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="overflow-x-auto">
+            <template x-if="loading">
+                <div class="p-8 text-center text-slate-500">
+                    <svg class="animate-spin h-6 w-6 mx-auto mb-2" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    Loading artifacts...
+                </div>
+            </template>
+            <template x-if="!loading && artifacts.length === 0">
+                <div class="p-8 text-center text-slate-500">
+                    No artifacts found. Create an AddNode artifact to get started.
+                </div>
+            </template>
+            <template x-if="!loading && artifacts.length > 0">
+                <table class="w-full">
+                    <thead class="bg-slate-50 dark:bg-slate-900/50">
+                        <tr>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Type</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Epoch</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Node ID</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Signer</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        <template x-for="artifact in artifacts" :key="artifact.id">
+                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                                <td class="px-4 py-3">
+                                    <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300" x-text="artifact.artifact_type"></span>
+                                </td>
+                                <td class="px-4 py-3 font-mono text-sm" x-text="artifact.epoch"></td>
+                                <td class="px-4 py-3 font-mono text-xs truncate max-w-[150px]" :title="artifact.node_id" x-text="artifact.node_id ? artifact.node_id.substring(0, 16) + '...' : '-'"></td>
+                                <td class="px-4 py-3 text-xs truncate max-w-[150px]" :title="artifact.signer_key_id" x-text="artifact.signer_key_id.substring(0, 20) + '...'"></td>
+                                <td class="px-4 py-3">
+                                    <template x-if="artifact.status === 'active'">
+                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">Active</span>
+                                    </template>
+                                    <template x-if="artifact.status === 'superseded'">
+                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">Superseded</span>
+                                    </template>
+                                    <template x-if="artifact.status === 'revoked'">
+                                        <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400">Revoked</span>
+                                    </template>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <div class="flex space-x-2">
+                                        <button @click="viewDetails(artifact)" class="text-xs text-primary-500 hover:text-primary-600">View</button>
+                                        <button @click="verifyArtifact(artifact.id)" class="text-xs text-slate-500 hover:text-slate-600">Verify</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </template>
+        </div>
+    </div>
+
+    <!-- Create Seed Modal -->
+    <div x-show="showCreateSeedModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="showCreateSeedModal = false" class="fixed inset-0 bg-black/50"></div>
+        <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+            <h3 class="text-lg font-medium mb-4">Add Seed Node</h3>
+
+            <!-- Tab Selector -->
+            <div class="flex border-b border-slate-200 dark:border-slate-700 mb-4">
+                <button
+                    type="button"
+                    @click="seedMode = 'existing'"
+                    :class="seedMode === 'existing' ? 'border-b-2 border-primary-500 text-primary-600' : 'text-slate-500'"
+                    class="px-4 py-2 text-sm font-medium"
+                >
+                    Select Existing Node
+                </button>
+                <button
+                    type="button"
+                    @click="seedMode = 'new'"
+                    :class="seedMode === 'new' ? 'border-b-2 border-primary-500 text-primary-600' : 'text-slate-500'"
+                    class="px-4 py-2 text-sm font-medium"
+                >
+                    Create New Node
+                </button>
+            </div>
+
+            <!-- Select Existing Node Tab -->
+            <div x-show="seedMode === 'existing'">
+                <form @submit.prevent="markExistingNodeAsSeed()">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Select Node</label>
+                            <select
+                                x-model="selectedExistingNodeId"
+                                @change="onExistingNodeSelect()"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            >
+                                <option value="">-- Select a relay or exit node --</option>
+                                <template x-for="node in seedableNodes" :key="node.id">
+                                    <option
+                                        :value="node.id"
+                                        x-text="node.name + ' (' + node.role + ') - ' + (node.ip_address || 'no IP') + (node.auto_seed ? ' [Already Seed]' : '')"
+                                    ></option>
+                                </template>
+                            </select>
+                            <p class="text-xs text-slate-500 mt-1">Only relay and exit nodes with IP addresses are shown.</p>
+                        </div>
+
+                        <!-- Selected Node Details -->
+                        <template x-if="selectedExistingNode">
+                            <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 space-y-2 text-sm">
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Name</span>
+                                    <span class="font-medium" x-text="selectedExistingNode.name"></span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Role</span>
+                                    <span class="capitalize" x-text="selectedExistingNode.role"></span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">IP Address</span>
+                                    <span class="font-mono" x-text="selectedExistingNode.ip_address || '-'"></span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Port</span>
+                                    <span class="font-mono" x-text="selectedExistingNode.port || '4433'"></span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Region</span>
+                                    <span x-text="selectedExistingNode.region || '-'"></span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Auto Seed</span>
+                                    <span :class="selectedExistingNode.auto_seed ? 'text-green-500' : 'text-slate-400'" x-text="selectedExistingNode.auto_seed ? 'Yes' : 'No'"></span>
+                                </div>
+
+                                <!-- Generated Seed String -->
+                                <div class="mt-4 pt-4 border-t border-slate-200 dark:border-slate-700">
+                                    <label class="block text-xs font-medium text-slate-500 mb-1">Seed String</label>
+                                    <div class="flex items-center gap-2">
+                                        <code class="flex-1 text-xs bg-slate-800 text-green-400 p-2 rounded overflow-x-auto" x-text="generateSeedString(selectedExistingNode)"></code>
+                                        <button type="button" @click="copySeedString(selectedExistingNode)" class="px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs">Copy</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+
+                        <!-- Mark as Auto Seed Option -->
+                        <template x-if="selectedExistingNode && !selectedExistingNode.auto_seed">
+                            <div class="flex items-start">
+                                <input type="checkbox" x-model="markAsAutoSeed" id="mark_auto_seed" class="mt-1 w-4 h-4 text-primary-600 rounded">
+                                <label for="mark_auto_seed" class="ml-2 text-sm">
+                                    <span class="font-medium">Mark as Auto Seed</span>
+                                    <p class="text-xs text-slate-500">This node will be automatically included in future client enrollment bundles.</p>
+                                </label>
+                            </div>
+                        </template>
+                    </div>
+
+                    <div class="flex justify-end space-x-3 mt-6">
+                        <button type="button" @click="showCreateSeedModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                        <button
+                            type="submit"
+                            :disabled="!selectedExistingNode || submitting"
+                            class="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg"
+                        >
+                            <span x-show="!submitting" x-text="markAsAutoSeed && !selectedExistingNode?.auto_seed ? 'Mark as Seed' : 'Done'"></span>
+                            <span x-show="submitting">Updating...</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Create New Node Tab -->
+            <div x-show="seedMode === 'new'">
+                <p class="text-sm text-slate-500 mb-4">Create a relay or exit node that will be included as a seed in client enrollment bundles.</p>
+                <form @submit.prevent="createSeedNode()">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Node Name</label>
+                            <input
+                                type="text"
+                                x-model="seedForm.name"
+                                required
+                                placeholder="e.g., meshx-relay-fra1"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            >
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Role</label>
+                            <select x-model="seedForm.role" required class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                                <option value="relay">Relay</option>
+                                <option value="exit">Exit</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">IP Address</label>
+                            <input
+                                type="text"
+                                x-model="seedForm.ipAddress"
+                                required
+                                placeholder="e.g., 185.220.101.1"
+                                pattern="^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                            >
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Port</label>
+                            <input
+                                type="number"
+                                x-model="seedForm.port"
+                                required
+                                min="1"
+                                max="65535"
+                                placeholder="4433"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                            >
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Region</label>
+                            <input
+                                type="text"
+                                x-model="seedForm.region"
+                                placeholder="e.g., eu-west, us-east"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            >
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Public Key (optional)</label>
+                            <input
+                                type="text"
+                                x-model="seedForm.publicKey"
+                                placeholder="Leave empty to auto-generate (64 hex chars)"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm"
+                            >
+                            <p class="text-xs text-slate-500 mt-1">Accepts: 64-char hex, Base64 (32 bytes), or UUID. Leave empty to generate random.</p>
+                            <!-- Preview of converted hex -->
+                            <template x-if="seedForm.publicKey">
+                                <div class="mt-2 text-xs">
+                                    <span class="text-slate-500">Converted: </span>
+                                    <span
+                                        class="font-mono"
+                                        :class="normalizeNodeIdToHex(seedForm.publicKey).success ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'"
+                                        x-text="getNodeIdPreview(seedForm.publicKey)"
+                                    ></span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                    <div class="flex justify-end space-x-3 mt-6">
+                        <button type="button" @click="showCreateSeedModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                        <button type="submit" :disabled="submitting" class="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg">
+                            <span x-show="!submitting">Create Seed</span>
+                            <span x-show="submitting">Creating...</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Node Modal -->
+    <div x-show="showAddNodeModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="showAddNodeModal = false" class="fixed inset-0 bg-black/50"></div>
+        <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+            <h3 class="text-lg font-medium mb-4">Create AddNode Artifact</h3>
+            <form @submit.prevent="createAddNode()">
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Select Node</label>
+                        <select
+                            x-model="addNodeForm.nodeId"
+                            required
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                            <option value="">-- Select a node --</option>
+                            <template x-for="node in allNodes" :key="node.id">
+                                <option :value="node.public_key || node.id" x-text="node.name + ' (' + node.role + ') - ' + (node.ip_address || 'no IP')"></option>
+                            </template>
+                        </select>
+                        <p class="text-xs text-slate-500 mt-1">Or enter manually below:</p>
+                        <input
+                            type="text"
+                            x-model="addNodeForm.nodeId"
+                            placeholder="64 hex chars, Base64 key, or UUID..."
+                            class="w-full mt-2 px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm"
+                        >
+                        <!-- Preview of converted hex -->
+                        <template x-if="addNodeForm.nodeId">
+                            <div class="mt-2 text-xs">
+                                <span class="text-slate-500">Converted ID: </span>
+                                <span
+                                    class="font-mono"
+                                    :class="normalizeNodeIdToHex(addNodeForm.nodeId).success ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'"
+                                    x-text="getNodeIdPreview(addNodeForm.nodeId)"
+                                ></span>
+                            </div>
+                        </template>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Role</label>
+                        <select x-model="addNodeForm.role" required class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                            <option value="relay">Relay</option>
+                            <option value="exit">Exit</option>
+                            <option value="client">Client</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Region</label>
+                        <input
+                            type="text"
+                            x-model="addNodeForm.region"
+                            placeholder="e.g., us-east, eu-west"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-1">IP Address</label>
+                            <input
+                                type="text"
+                                x-model="addNodeForm.ipAddress"
+                                placeholder="e.g., 185.220.101.1"
+                                pattern="^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                            >
+                            <p class="text-xs text-slate-500 mt-1">Required for relay/exit nodes to be used as seeds</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Port</label>
+                            <input
+                                type="number"
+                                x-model="addNodeForm.port"
+                                min="1"
+                                max="65535"
+                                placeholder="4433"
+                                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono"
+                            >
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Node Name (optional)</label>
+                        <input
+                            type="text"
+                            x-model="addNodeForm.nodeName"
+                            placeholder="Human-readable name for the node"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Notes (optional)</label>
+                        <input
+                            type="text"
+                            x-model="addNodeForm.notes"
+                            placeholder="Description of this node"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                    </div>
+                    <div class="flex items-start">
+                        <input type="checkbox" x-model="addNodeForm.autoSeed" id="add_node_auto_seed" class="mt-1 w-4 h-4 text-primary-600 rounded">
+                        <label for="add_node_auto_seed" class="ml-2 text-sm">
+                            <span class="font-medium">Auto Seed</span>
+                            <p class="text-xs text-slate-500">Include this node as a seed in client enrollment bundles (relay/exit only)</p>
+                        </label>
+                    </div>
+                    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                        <label class="block text-sm font-medium mb-1">YubiKey PIN</label>
+                        <input
+                            type="password"
+                            x-model="addNodeForm.pin"
+                            required
+                            placeholder="Enter your YubiKey PIN to sign"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                    </div>
+                </div>
+                <div class="flex justify-end space-x-3 mt-6">
+                    <button type="button" @click="showAddNodeModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                    <button type="submit" :disabled="submitting" class="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg">
+                        <span x-show="!submitting">Create Artifact</span>
+                        <span x-show="submitting">Signing...</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Revoke Node Modal -->
+    <div x-show="showRevokeNodeModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="showRevokeNodeModal = false" class="fixed inset-0 bg-black/50"></div>
+        <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-lg w-full p-6">
+            <h3 class="text-lg font-medium mb-4">Create RevokeNode Artifact</h3>
+            <form @submit.prevent="createRevokeNode()">
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Node ID</label>
+                        <select x-model="revokeNodeForm.nodeId" class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm">
+                            <option value="">Select a node or enter manually...</option>
+                            <template x-for="node in activeNodes" :key="node">
+                                <option :value="node" x-text="node.substring(0, 32) + '...'"></option>
+                            </template>
+                        </select>
+                        <input
+                            type="text"
+                            x-model="revokeNodeForm.nodeId"
+                            placeholder="Or enter node ID manually..."
+                            class="w-full mt-2 px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-sm"
+                        >
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Reason</label>
+                        <textarea
+                            x-model="revokeNodeForm.reason"
+                            required
+                            rows="3"
+                            placeholder="Reason for revoking this node..."
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        ></textarea>
+                    </div>
+                    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                        <label class="block text-sm font-medium mb-1">YubiKey PIN</label>
+                        <input
+                            type="password"
+                            x-model="revokeNodeForm.pin"
+                            required
+                            placeholder="Enter your YubiKey PIN to sign"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                    </div>
+                </div>
+                <div class="flex justify-end space-x-3 mt-6">
+                    <button type="button" @click="showRevokeNodeModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                    <button type="submit" :disabled="submitting" class="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg">
+                        <span x-show="!submitting">Create Artifact</span>
+                        <span x-show="submitting">Signing...</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- View Details Modal -->
+    <div x-show="showDetailsModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="showDetailsModal = false" class="fixed inset-0 bg-black/50"></div>
+        <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
+            <h3 class="text-lg font-medium mb-4">Artifact Details</h3>
+            <template x-if="selectedArtifact">
+                <div class="space-y-4">
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <p class="text-sm text-slate-500">ID</p>
+                            <p class="font-mono text-xs break-all" x-text="selectedArtifact.id"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Type</p>
+                            <p x-text="selectedArtifact.artifact_type"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Epoch</p>
+                            <p class="font-mono" x-text="selectedArtifact.epoch"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Status</p>
+                            <p x-text="selectedArtifact.status"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Timestamp</p>
+                            <p x-text="new Date(selectedArtifact.timestamp).toLocaleString()"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Signer Key</p>
+                            <p class="font-mono text-xs truncate" x-text="selectedArtifact.signer_key_id"></p>
+                        </div>
+                    </div>
+                    <template x-if="selectedArtifact.node_id">
+                        <div>
+                            <p class="text-sm text-slate-500">Node ID</p>
+                            <p class="font-mono text-xs break-all" x-text="selectedArtifact.node_id"></p>
+                        </div>
+                    </template>
+                    <div>
+                        <p class="text-sm text-slate-500">Signature</p>
+                        <p class="font-mono text-xs break-all bg-slate-100 dark:bg-slate-900 p-2 rounded" x-text="btoa(String.fromCharCode.apply(null, selectedArtifact.signature || []))"></p>
+                    </div>
+                    <template x-if="verifyResult !== null">
+                        <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                            <p class="text-sm text-slate-500">Signature Verification</p>
+                            <template x-if="verifyResult">
+                                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">Valid</span>
+                            </template>
+                            <template x-if="!verifyResult">
+                                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400">Invalid</span>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </template>
+            <div class="flex justify-end mt-6">
+                <button @click="showDetailsModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function adminArtifactsPage() {
+    return {
+        // State
+        epochs: {},
+        artifacts: [],
+        activeNodes: [],
+        allNodes: [],
+        loading: false,
+        submitting: false,
+        error: '',
+        success: '',
+
+        // Filters
+        filters: { type: '', status: '', nodeId: '' },
+
+        // Modals
+        showAddNodeModal: false,
+        showRevokeNodeModal: false,
+        showDetailsModal: false,
+        showCreateSeedModal: false,
+        selectedArtifact: null,
+        verifyResult: null,
+
+        // Forms
+        addNodeForm: { nodeId: '', nodeName: '', role: 'relay', region: '', ipAddress: '', port: 4433, notes: '', autoSeed: true, pin: '' },
+        revokeNodeForm: { nodeId: '', reason: '', pin: '' },
+        seedForm: { name: '', role: 'relay', ipAddress: '', port: 4433, region: '', publicKey: '' },
+
+        // Seed mode: 'existing' or 'new'
+        seedMode: 'existing',
+        // Existing node selection
+        selectedExistingNodeId: '',
+        selectedExistingNode: null,
+        markAsAutoSeed: true,
+
+        // Computed: nodes that can be seeds (relay/exit with IP)
+        get seedableNodes() {
+            return this.allNodes.filter(n =>
+                (n.role === 'relay' || n.role === 'exit') &&
+                n.ip_address
+            );
+        },
+
+        // ========================================
+        // Node ID Format Conversion Utilities
+        // ========================================
+
+        // Check if string is valid 64-character hexadecimal
+        isValidHex64(str) {
+            return /^[0-9a-fA-F]{64}$/.test(str);
+        },
+
+        // Check if string looks like Base64 (32-byte key = 44 chars with padding, 43 without)
+        isBase64Key(str) {
+            // Base64 for 32 bytes: 43-44 chars, ends with = or valid base64 chars
+            if (str.length < 40 || str.length > 48) return false;
+            // Check for base64 character set
+            return /^[A-Za-z0-9+/]+=?=?$/.test(str);
+        },
+
+        // Check if string is UUID format
+        isUUID(str) {
+            return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(str);
+        },
+
+        // Convert Base64 to hex
+        base64ToHex(base64Str) {
+            try {
+                // Handle missing padding
+                let padded = base64Str;
+                while (padded.length % 4 !== 0) {
+                    padded += '=';
+                }
+                const binary = atob(padded);
+                if (binary.length !== 32) {
+                    return { success: false, error: 'Base64 decodes to ' + binary.length + ' bytes, expected 32' };
+                }
+                let hex = '';
+                for (let i = 0; i < binary.length; i++) {
+                    hex += binary.charCodeAt(i).toString(16).padStart(2, '0');
+                }
+                return { success: true, hex: hex.toLowerCase() };
+            } catch (e) {
+                return { success: false, error: 'Invalid Base64: ' + e.message };
+            }
+        },
+
+        // Convert UUID to hex (with zero padding since UUID is only 128 bits)
+        uuidToHex(uuid) {
+            // Remove dashes to get 32 hex chars
+            const hex32 = uuid.replace(/-/g, '').toLowerCase();
+            // Pad to 64 chars (UUID is 128 bits, we need 256 bits)
+            // NOTE: This is a lossy conversion - UUIDs are different from crypto node IDs
+            return { success: true, hex: hex32.padEnd(64, '0'), warning: 'UUID converted with zero padding (not a cryptographic ID)' };
+        },
+
+        // Normalize any node ID format to 64-character lowercase hex
+        normalizeNodeIdToHex(input) {
+            if (!input || typeof input !== 'string') {
+                return { success: false, error: 'Empty node ID' };
+            }
+
+            const trimmed = input.trim();
+
+            // Case 1: Already 64-char hex
+            if (this.isValidHex64(trimmed)) {
+                return { success: true, hex: trimmed.toLowerCase(), format: 'hex' };
+            }
+
+            // Case 2: Base64 encoded (32 bytes = 44 chars with padding)
+            if (this.isBase64Key(trimmed)) {
+                const result = this.base64ToHex(trimmed);
+                if (result.success) {
+                    return { success: true, hex: result.hex, format: 'base64' };
+                }
+                return result;
+            }
+
+            // Case 3: UUID format
+            if (this.isUUID(trimmed)) {
+                const result = this.uuidToHex(trimmed);
+                return { ...result, format: 'uuid' };
+            }
+
+            // Case 4: Unknown format
+            return {
+                success: false,
+                error: 'Unrecognized format. Expected: 64-char hex, Base64 (32 bytes), or UUID'
+            };
+        },
+
+        // Get display preview of node ID conversion
+        getNodeIdPreview(input) {
+            if (!input) return '';
+            const result = this.normalizeNodeIdToHex(input);
+            if (!result.success) {
+                return 'Invalid: ' + result.error;
+            }
+            return result.hex.substring(0, 16) + '...' + (result.warning ? ' (' + result.format + ')' : '');
+        },
+
+        // Generate random 64-char hex key (for seed creation)
+        generateRandomHexKey() {
+            const bytes = new Uint8Array(32);
+            crypto.getRandomValues(bytes);
+            return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+        },
+
+        async init() {
+            await Promise.all([this.loadEpochs(), this.loadArtifacts(), this.loadActiveNodes(), this.loadAllNodes()]);
+        },
+
+        async loadEpochs() {
+            try {
+                const res = await fetch('/api/admin/epochs');
+                const data = await res.json();
+                if (data.success) {
+                    this.epochs = data.data.epochs || {};
+                }
+            } catch (e) {
+                console.error('Failed to load epochs:', e);
+            }
+        },
+
+        async loadArtifacts() {
+            this.loading = true;
+            try {
+                let url = '/api/admin/artifacts?';
+                if (this.filters.type) url += 'type=' + this.filters.type + '&';
+                if (this.filters.status) url += 'status=' + this.filters.status + '&';
+                if (this.filters.nodeId) url += 'node_id=' + this.filters.nodeId + '&';
+
+                const res = await fetch(url);
+                const data = await res.json();
+                if (data.success) {
+                    this.artifacts = data.data.artifacts || [];
+                } else {
+                    this.error = data.error || 'Failed to load artifacts';
+                }
+            } catch (e) {
+                this.error = 'Failed to load artifacts: ' + e.message;
+            }
+            this.loading = false;
+        },
+
+        async loadActiveNodes() {
+            // Get unique node IDs from AddNode artifacts that are still active
+            try {
+                const res = await fetch('/api/admin/artifacts?type=add_node&status=active');
+                const data = await res.json();
+                if (data.success && data.data.artifacts) {
+                    this.activeNodes = data.data.artifacts
+                        .filter(a => a.node_id)
+                        .map(a => a.node_id);
+                }
+            } catch (e) {
+                console.error('Failed to load active nodes:', e);
+            }
+        },
+
+        async loadAllNodes() {
+            // Get all nodes from the database for the dropdown
+            try {
+                const res = await fetch('/api/nodes');
+                const data = await res.json();
+                if (data.success && data.data) {
+                    this.allNodes = data.data.filter(n => n.role === 'relay' || n.role === 'exit' || n.role === 'client');
+                }
+            } catch (e) {
+                console.error('Failed to load nodes:', e);
+            }
+        },
+
+        onExistingNodeSelect() {
+            if (this.selectedExistingNodeId) {
+                this.selectedExistingNode = this.allNodes.find(n => n.id === this.selectedExistingNodeId);
+                this.markAsAutoSeed = !this.selectedExistingNode?.auto_seed;
+            } else {
+                this.selectedExistingNode = null;
+            }
+        },
+
+        generateSeedString(node) {
+            if (!node) return '';
+            const publicKey = node.public_key || '';
+            const ip = node.ip_address || '';
+            const port = node.port || 4433;
+            const region = node.region || '';
+            const role = node.role || '';
+
+            let seed = '';
+            if (publicKey) {
+                seed = publicKey + '@';
+            }
+            seed += ip + ':' + port;
+
+            const params = [];
+            if (region) params.push('region=' + region);
+            if (role) params.push('role=' + role);
+
+            if (params.length > 0) {
+                seed += '?' + params.join('&');
+            }
+
+            return seed;
+        },
+
+        copySeedString(node) {
+            const seedStr = this.generateSeedString(node);
+            navigator.clipboard.writeText(seedStr);
+            this.success = 'Seed string copied to clipboard!';
+        },
+
+        async markExistingNodeAsSeed() {
+            if (!this.selectedExistingNode) return;
+
+            // If already a seed and user doesn't want to update, just close
+            if (this.selectedExistingNode.auto_seed && !this.markAsAutoSeed) {
+                this.showCreateSeedModal = false;
+                return;
+            }
+
+            // If user wants to mark as auto_seed, update the node
+            if (this.markAsAutoSeed && !this.selectedExistingNode.auto_seed) {
+                this.submitting = true;
+                try {
+                    const res = await fetch('/api/nodes/' + this.selectedExistingNode.id, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ auto_seed: true })
+                    });
+                    const data = await res.json();
+                    if (data.success) {
+                        this.success = 'Node "' + this.selectedExistingNode.name + '" is now marked as an auto-seed!';
+                        await this.loadAllNodes();
+                    } else {
+                        this.error = data.error || 'Failed to update node';
+                    }
+                } catch (e) {
+                    this.error = 'Failed to update node: ' + e.message;
+                }
+                this.submitting = false;
+            }
+
+            this.showCreateSeedModal = false;
+            this.selectedExistingNodeId = '';
+            this.selectedExistingNode = null;
+        },
+
+        async createSeedNode() {
+            this.submitting = true;
+            this.error = '';
+            try {
+                // Generate or normalize public key to 64-char hex
+                let publicKey = this.seedForm.publicKey;
+                if (!publicKey) {
+                    // Generate a random 64-char hex key
+                    publicKey = this.generateRandomHexKey();
+                } else {
+                    // Normalize user-provided key to hex
+                    const result = this.normalizeNodeIdToHex(publicKey);
+                    if (!result.success) {
+                        this.error = 'Invalid public key: ' + result.error;
+                        this.submitting = false;
+                        return;
+                    }
+                    publicKey = result.hex;
+                    if (result.warning) {
+                        console.warn('Public key conversion warning:', result.warning);
+                    }
+                }
+
+                const res = await fetch('/api/nodes', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: this.seedForm.name,
+                        role: this.seedForm.role,
+                        platform: 'linux',
+                        region: this.seedForm.region,
+                        ip_address: this.seedForm.ipAddress,
+                        port: parseInt(this.seedForm.port),
+                        public_key: publicKey,
+                        auto_seed: true,  // Seed nodes are automatically included in client bundles
+                        status: 'activated'
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    this.success = 'Seed node "' + this.seedForm.name + '" created successfully! It will be included in new client enrollments.';
+                    this.showCreateSeedModal = false;
+                    this.seedForm = { name: '', role: 'relay', ipAddress: '', port: 4433, region: '', publicKey: '' };
+                    await this.loadAllNodes();
+                } else {
+                    this.error = data.error || 'Failed to create seed node';
+                }
+            } catch (e) {
+                this.error = 'Failed to create seed node: ' + e.message;
+            }
+            this.submitting = false;
+        },
+
+        async createAddNode() {
+            this.submitting = true;
+            this.error = '';
+            try {
+                // Normalize node ID to 64-char hex
+                const normalizeResult = this.normalizeNodeIdToHex(this.addNodeForm.nodeId);
+                if (!normalizeResult.success) {
+                    this.error = 'Invalid node ID: ' + normalizeResult.error;
+                    this.submitting = false;
+                    return;
+                }
+                const normalizedNodeId = normalizeResult.hex;
+
+                if (normalizeResult.warning) {
+                    console.warn('Node ID conversion warning:', normalizeResult.warning);
+                }
+
+                const res = await fetch('/api/admin/artifacts/add-node', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: normalizedNodeId,
+                        node_name: this.addNodeForm.nodeName,
+                        role: this.addNodeForm.role,
+                        region: this.addNodeForm.region,
+                        ip_address: this.addNodeForm.ipAddress,
+                        port: parseInt(this.addNodeForm.port) || 4433,
+                        notes: this.addNodeForm.notes,
+                        auto_seed: this.addNodeForm.autoSeed,
+                        pin: this.addNodeForm.pin
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    this.success = 'AddNode artifact created and node synced to database';
+                    this.showAddNodeModal = false;
+                    this.addNodeForm = { nodeId: '', nodeName: '', role: 'relay', region: '', ipAddress: '', port: 4433, notes: '', autoSeed: true, pin: '' };
+                    await this.loadAllNodes(); // Reload nodes to show the new/updated node
+                    await Promise.all([this.loadArtifacts(), this.loadEpochs()]);
+                } else {
+                    this.error = data.error || 'Failed to create artifact';
+                }
+            } catch (e) {
+                this.error = 'Failed to create artifact: ' + e.message;
+            }
+            this.submitting = false;
+        },
+
+        async createRevokeNode() {
+            this.submitting = true;
+            this.error = '';
+            try {
+                // Normalize node ID to 64-char hex
+                const normalizeResult = this.normalizeNodeIdToHex(this.revokeNodeForm.nodeId);
+                if (!normalizeResult.success) {
+                    this.error = 'Invalid node ID: ' + normalizeResult.error;
+                    this.submitting = false;
+                    return;
+                }
+                const normalizedNodeId = normalizeResult.hex;
+
+                if (normalizeResult.warning) {
+                    console.warn('Node ID conversion warning:', normalizeResult.warning);
+                }
+
+                const res = await fetch('/api/admin/artifacts/revoke-node', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: normalizedNodeId,
+                        reason: this.revokeNodeForm.reason,
+                        pin: this.revokeNodeForm.pin
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    this.success = 'RevokeNode artifact created successfully';
+                    this.showRevokeNodeModal = false;
+                    this.revokeNodeForm = { nodeId: '', reason: '', pin: '' };
+                    await Promise.all([this.loadArtifacts(), this.loadEpochs()]);
+                } else {
+                    this.error = data.error || 'Failed to create artifact';
+                }
+            } catch (e) {
+                this.error = 'Failed to create artifact: ' + e.message;
+            }
+            this.submitting = false;
+        },
+
+        async verifyArtifact(id) {
+            try {
+                const res = await fetch('/api/admin/artifacts/' + id + '/verify', { method: 'POST' });
+                const data = await res.json();
+                if (data.success) {
+                    this.verifyResult = data.data.valid;
+                    if (data.data.valid) {
+                        this.success = 'Signature verified successfully';
+                    } else {
+                        this.error = 'Signature verification failed';
+                    }
+                } else {
+                    this.error = data.error || 'Failed to verify artifact';
+                }
+            } catch (e) {
+                this.error = 'Failed to verify artifact: ' + e.message;
+            }
+        },
+
+        viewDetails(artifact) {
+            this.selectedArtifact = artifact;
+            this.verifyResult = null;
+            this.showDetailsModal = true;
+        }
+    };
+}
+</script>
+{{end}}

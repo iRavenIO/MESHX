@@ -180,6 +180,26 @@
                 <p x-show="uploadKeyError" class="text-sm text-red-400 mt-2" x-text="uploadKeyError"></p>
             </div>
 
+            <!-- Auto Seed -->
+            <div>
+                <div class="flex items-start">
+                    <div class="flex items-center h-5">
+                        <input
+                            type="checkbox"
+                            id="auto_seed"
+                            x-model="autoSeed"
+                            class="w-4 h-4 text-primary-600 bg-slate-900 border-slate-600 rounded focus:ring-primary-500"
+                        >
+                    </div>
+                    <div class="ml-3">
+                        <label for="auto_seed" class="text-sm font-medium">Auto Seed</label>
+                        <p class="text-xs text-slate-400 mt-1">
+                            Include this node as a seed endpoint in client enrollment bundles.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
             <!-- Preview Name -->
             <div x-show="previewName">
                 <label class="block text-sm font-medium mb-2">Generated Node Name</label>
@@ -232,9 +252,13 @@
                 <span class="text-slate-400">Image</span>
                 <span x-text="selectedImage"></span>
             </div>
-            <div class="flex justify-between py-2">
+            <div class="flex justify-between py-2 border-b border-slate-700">
                 <span class="text-slate-400">SSH Keys</span>
                 <span x-text="selectedSSHKeys.length + ' selected'"></span>
+            </div>
+            <div class="flex justify-between py-2">
+                <span class="text-slate-400">Auto Seed</span>
+                <span x-text="autoSeed ? 'Yes' : 'No'"></span>
             </div>
         </div>
 
@@ -303,6 +327,7 @@ function nodeAddWizard() {
         selectedSize: '',
         selectedImage: '',
         selectedSSHKeys: [],
+        autoSeed: true,  // Default to true for relay/exit nodes
 
         regions: [],
         sizes: [],
@@ -456,7 +481,8 @@ function nodeAddWizard() {
                         size: this.selectedSize,
                         image: this.selectedImage,
                         role: this.nodeRole,
-                        ssh_key_ids: this.selectedSSHKeys
+                        ssh_key_ids: this.selectedSSHKeys,
+                        auto_seed: this.autoSeed
                     })
                 });
 

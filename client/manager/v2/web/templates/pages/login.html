@@ -27,15 +27,549 @@
         }
     </script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+
+    <!-- Leaflet CSS for map background -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+
+    <style>
+        /* Map background styles */
+        #map-background {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            background: #0a0f1a;
+        }
+        #leaflet-map {
+            width: 100%;
+            height: 100%;
+            background: #0a0f1a;
+        }
+        .leaflet-container {
+            background: #0a0f1a;
+        }
+        /* Style zoom controls to match dark theme */
+        .leaflet-control-zoom {
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            background: rgba(10, 15, 26, 0.9) !important;
+            backdrop-filter: blur(12px);
+        }
+        .leaflet-control-zoom a {
+            background: transparent !important;
+            color: #888 !important;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+        }
+        .leaflet-control-zoom a:hover {
+            background: rgba(255, 255, 255, 0.1) !important;
+            color: #fff !important;
+        }
+        .leaflet-control-zoom a:last-child {
+            border-bottom: none !important;
+        }
+        .leaflet-control-attribution {
+            display: none !important;
+        }
+
+        /* Node marker styles with ripple effect */
+        .node-marker {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        .marker-dot {
+            border-radius: 50%;
+            position: relative;
+            z-index: 2;
+        }
+
+        /* Ripple rings - created via pseudo-elements in the wrapper */
+        .node-marker::before,
+        .node-marker::after {
+            content: '';
+            position: absolute;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+
+        /* === RELAY NODES (Cyan) === */
+        @keyframes pulseRelayCoreGlow {
+            0%, 100% {
+                box-shadow: 0 0 8px 2px rgba(6, 182, 212, 0.6),
+                            0 0 16px 4px rgba(6, 182, 212, 0.3),
+                            inset 0 0 4px rgba(255, 255, 255, 0.3);
+            }
+            50% {
+                box-shadow: 0 0 16px 6px rgba(6, 182, 212, 0.8),
+                            0 0 32px 12px rgba(6, 182, 212, 0.4),
+                            inset 0 0 8px rgba(255, 255, 255, 0.5);
+            }
+        }
+        @keyframes rippleRelay {
+            0% {
+                width: 18px;
+                height: 18px;
+                opacity: 0.6;
+                border: 2px solid rgba(6, 182, 212, 0.8);
+            }
+            100% {
+                width: 50px;
+                height: 50px;
+                opacity: 0;
+                border: 2px solid rgba(6, 182, 212, 0);
+            }
+        }
+        .pulse-relay .marker-dot {
+            animation: pulseRelayCoreGlow 2s ease-in-out infinite;
+        }
+        .pulse-relay::before {
+            animation: rippleRelay 2s ease-out infinite;
+        }
+        .pulse-relay::after {
+            animation: rippleRelay 2s ease-out infinite 1s;
+        }
+
+        /* === EXIT NODES (Purple) === */
+        @keyframes pulseExitCoreGlow {
+            0%, 100% {
+                box-shadow: 0 0 8px 2px rgba(139, 92, 246, 0.6),
+                            0 0 16px 4px rgba(139, 92, 246, 0.3),
+                            inset 0 0 4px rgba(255, 255, 255, 0.3);
+            }
+            50% {
+                box-shadow: 0 0 16px 6px rgba(139, 92, 246, 0.8),
+                            0 0 32px 12px rgba(139, 92, 246, 0.4),
+                            inset 0 0 8px rgba(255, 255, 255, 0.5);
+            }
+        }
+        @keyframes rippleExit {
+            0% {
+                width: 18px;
+                height: 18px;
+                opacity: 0.6;
+                border: 2px solid rgba(139, 92, 246, 0.8);
+            }
+            100% {
+                width: 50px;
+                height: 50px;
+                opacity: 0;
+                border: 2px solid rgba(139, 92, 246, 0);
+            }
+        }
+        .pulse-exit .marker-dot {
+            animation: pulseExitCoreGlow 2s ease-in-out infinite;
+        }
+        .pulse-exit::before {
+            animation: rippleExit 2s ease-out infinite;
+        }
+        .pulse-exit::after {
+            animation: rippleExit 2s ease-out infinite 1s;
+        }
+
+        /* === PROVISIONED NODES (Amber) === */
+        @keyframes pulseProvisionedGlow {
+            0%, 100% {
+                box-shadow: 0 0 6px 2px rgba(245, 158, 11, 0.5),
+                            0 0 12px 4px rgba(245, 158, 11, 0.2);
+            }
+            50% {
+                box-shadow: 0 0 12px 4px rgba(245, 158, 11, 0.7),
+                            0 0 24px 8px rgba(245, 158, 11, 0.3);
+            }
+        }
+        @keyframes rippleProvisioned {
+            0% {
+                width: 16px;
+                height: 16px;
+                opacity: 0.4;
+                border: 2px solid rgba(245, 158, 11, 0.6);
+            }
+            100% {
+                width: 40px;
+                height: 40px;
+                opacity: 0;
+                border: 2px solid rgba(245, 158, 11, 0);
+            }
+        }
+        .pulse-provisioned .marker-dot {
+            animation: pulseProvisionedGlow 2.5s ease-in-out infinite;
+        }
+        .pulse-provisioned::before {
+            animation: rippleProvisioned 3s ease-out infinite;
+        }
+        .pulse-provisioned::after {
+            animation: rippleProvisioned 3s ease-out infinite 1.5s;
+        }
+
+        /* === ERROR NODES (Red - Urgent) === */
+        @keyframes pulseErrorGlow {
+            0%, 100% {
+                box-shadow: 0 0 10px 4px rgba(239, 68, 68, 0.7),
+                            0 0 20px 8px rgba(239, 68, 68, 0.4),
+                            inset 0 0 6px rgba(255, 255, 255, 0.4);
+                transform: scale(1);
+            }
+            50% {
+                box-shadow: 0 0 20px 8px rgba(239, 68, 68, 0.9),
+                            0 0 40px 16px rgba(239, 68, 68, 0.5),
+                            inset 0 0 10px rgba(255, 255, 255, 0.6);
+                transform: scale(1.15);
+            }
+        }
+        @keyframes rippleError {
+            0% {
+                width: 20px;
+                height: 20px;
+                opacity: 0.8;
+                border: 3px solid rgba(239, 68, 68, 0.9);
+            }
+            100% {
+                width: 60px;
+                height: 60px;
+                opacity: 0;
+                border: 3px solid rgba(239, 68, 68, 0);
+            }
+        }
+        .pulse-error .marker-dot {
+            animation: pulseErrorGlow 0.8s ease-in-out infinite;
+        }
+        .pulse-error::before {
+            animation: rippleError 1.2s ease-out infinite;
+        }
+        .pulse-error::after {
+            animation: rippleError 1.2s ease-out infinite 0.6s;
+        }
+
+        /* === OFFLINE NODES (Gray - Subtle) === */
+        @keyframes pulseOfflineGlow {
+            0%, 100% {
+                opacity: 0.4;
+                box-shadow: 0 0 4px 1px rgba(107, 114, 128, 0.3);
+            }
+            50% {
+                opacity: 0.7;
+                box-shadow: 0 0 8px 2px rgba(107, 114, 128, 0.4);
+            }
+        }
+        .pulse-offline .marker-dot {
+            animation: pulseOfflineGlow 4s ease-in-out infinite;
+        }
+        .pulse-offline::before,
+        .pulse-offline::after {
+            display: none;
+        }
+
+        /* === CLIENT MARKERS (Orange) === */
+        @keyframes pulseClientGlow {
+            0%, 100% {
+                box-shadow: 0 0 8px 3px rgba(249, 115, 22, 0.4);
+                transform: scale(1);
+            }
+            50% {
+                box-shadow: 0 0 16px 6px rgba(249, 115, 22, 0.6);
+                transform: scale(1.08);
+            }
+        }
+        @keyframes rippleClient {
+            0% {
+                width: 20px;
+                height: 20px;
+                opacity: 0.5;
+                border: 2px solid rgba(249, 115, 22, 0.6);
+            }
+            100% {
+                width: 50px;
+                height: 50px;
+                opacity: 0;
+                border: 2px solid rgba(249, 115, 22, 0);
+            }
+        }
+
+        /* Client markers */
+        .client-marker {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        .client-bubble {
+            background: rgba(249, 115, 22, 0.4);
+            border: 2px solid #f97316;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            animation: pulseClientGlow 2.5s ease-in-out infinite;
+            position: relative;
+            z-index: 2;
+        }
+        .client-count { color: #fff; font-size: 10px; font-weight: bold; text-shadow: 0 0 4px rgba(0,0,0,0.5); }
+        .client-marker::before,
+        .client-marker::after {
+            content: '';
+            position: absolute;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            animation: rippleClient 3s ease-out infinite;
+        }
+        .client-marker::after {
+            animation-delay: 1.5s;
+        }
+
+        /* Login overlay - centered */
+        .login-overlay {
+            position: relative;
+            z-index: 10;
+            width: 100%;
+            max-width: 28rem;
+        }
+
+        /* Stats mini panel */
+        #stats-mini {
+            position: fixed;
+            bottom: 16px;
+            right: 16px;
+            z-index: 5;
+            background: rgba(10, 15, 26, 0.9);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            padding: 12px 16px;
+            font-size: 12px;
+            color: #888;
+        }
+        #stats-mini .stat { display: flex; gap: 8px; }
+        #stats-mini .value { color: #fff; font-weight: 600; }
+        #stats-mini .label { color: #888; }
+
+        /* Legend panel - bottom left */
+        #legend-panel {
+            position: fixed;
+            bottom: 16px;
+            left: 16px;
+            z-index: 5;
+            background: rgba(10, 15, 26, 0.9);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            padding: 12px 16px;
+            font-size: 11px;
+            color: #888;
+        }
+        #legend-panel h4 {
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #666;
+            margin-bottom: 8px;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .legend-item:last-child { margin-bottom: 0; }
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+        .legend-glow-cyan {
+            box-shadow: 0 0 6px 2px rgba(6, 182, 212, 0.6);
+            animation: legendPulseCyan 2s ease-in-out infinite;
+        }
+        .legend-glow-purple {
+            box-shadow: 0 0 6px 2px rgba(139, 92, 246, 0.6);
+            animation: legendPulsePurple 2s ease-in-out infinite;
+        }
+        .legend-glow-amber {
+            box-shadow: 0 0 5px 2px rgba(245, 158, 11, 0.5);
+            animation: legendPulseAmber 2.5s ease-in-out infinite;
+        }
+        .legend-glow-red {
+            box-shadow: 0 0 6px 2px rgba(239, 68, 68, 0.6);
+            animation: legendPulseRed 1s ease-in-out infinite;
+        }
+        .legend-glow-gray {
+            box-shadow: 0 0 3px 1px rgba(107, 114, 128, 0.4);
+            opacity: 0.6;
+        }
+        .legend-glow-orange {
+            box-shadow: 0 0 5px 2px rgba(249, 115, 22, 0.5);
+            animation: legendPulseOrange 2.5s ease-in-out infinite;
+        }
+        @keyframes legendPulseCyan {
+            0%, 100% { box-shadow: 0 0 4px 1px rgba(6, 182, 212, 0.4); }
+            50% { box-shadow: 0 0 8px 3px rgba(6, 182, 212, 0.7); }
+        }
+        @keyframes legendPulsePurple {
+            0%, 100% { box-shadow: 0 0 4px 1px rgba(139, 92, 246, 0.4); }
+            50% { box-shadow: 0 0 8px 3px rgba(139, 92, 246, 0.7); }
+        }
+        @keyframes legendPulseAmber {
+            0%, 100% { box-shadow: 0 0 3px 1px rgba(245, 158, 11, 0.3); }
+            50% { box-shadow: 0 0 6px 2px rgba(245, 158, 11, 0.6); }
+        }
+        @keyframes legendPulseRed {
+            0%, 100% { box-shadow: 0 0 4px 2px rgba(239, 68, 68, 0.5); }
+            50% { box-shadow: 0 0 10px 4px rgba(239, 68, 68, 0.8); }
+        }
+        @keyframes legendPulseOrange {
+            0%, 100% { box-shadow: 0 0 3px 1px rgba(249, 115, 22, 0.4); }
+            50% { box-shadow: 0 0 7px 3px rgba(249, 115, 22, 0.6); }
+        }
+        @media (max-width: 640px) {
+            #legend-panel {
+                bottom: auto;
+                top: 16px;
+                right: 16px;
+                left: auto;
+            }
+        }
+
+        /* Node tooltips */
+        .node-tooltip {
+            background: rgba(10, 15, 26, 0.95) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+            border-radius: 6px !important;
+            color: #e2e8f0 !important;
+            font-size: 11px !important;
+            padding: 6px 10px !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
+        }
+        .node-tooltip::before {
+            border-top-color: rgba(10, 15, 26, 0.95) !important;
+        }
+        .leaflet-tooltip-top:before {
+            border-top-color: rgba(10, 15, 26, 0.95) !important;
+        }
+    </style>
 </head>
-<body class="bg-slate-900 min-h-screen flex items-center justify-center p-4">
-    <div class="w-full max-w-md" x-data="loginPage()">
+<body class="bg-slate-900 min-h-screen flex items-center justify-center p-4 overflow-hidden">
+    <!-- Map Background (interactive) -->
+    <div id="map-background" x-data="mapBackground()" x-init="init()">
+        <div id="leaflet-map"></div>
+    </div>
+
+    <!-- Legend Panel (bottom-left) -->
+    <div id="legend-panel">
+        <h4>Network Legend</h4>
+        <div class="legend-item">
+            <div class="legend-dot legend-glow-cyan" style="background: #06b6d4;"></div>
+            <span>Relay (Connected)</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot legend-glow-purple" style="background: #8b5cf6;"></div>
+            <span>Exit (Connected)</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot legend-glow-amber" style="background: #f59e0b;"></div>
+            <span>Provisioned</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot legend-glow-red" style="background: #ef4444;"></div>
+            <span>Error</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot legend-glow-gray" style="background: #6b7280;"></div>
+            <span>Offline</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot legend-glow-orange" style="background: #f97316;"></div>
+            <span>Clients</span>
+        </div>
+    </div>
+
+    <!-- Stats Mini Panel -->
+    <div id="stats-mini" x-data="{ stats: { nodes: 0, clients: 0 } }" x-init="
+        setInterval(async () => {
+            try {
+                const resp = await fetch('/api/network/snapshot');
+                if (resp.ok) {
+                    const data = await resp.json();
+                    stats.nodes = data.stats?.connected_nodes || 0;
+                    stats.clients = data.stats?.total_clients || 0;
+                }
+            } catch (e) {}
+        }, 5000);
+        // Initial fetch
+        (async () => {
+            try {
+                const resp = await fetch('/api/network/snapshot');
+                if (resp.ok) {
+                    const data = await resp.json();
+                    stats.nodes = data.stats?.connected_nodes || 0;
+                    stats.clients = data.stats?.total_clients || 0;
+                }
+            } catch (e) {}
+        })();
+    ">
+        <div class="stat">
+            <span class="value" x-text="stats.nodes">0</span>
+            <span class="label">nodes online</span>
+        </div>
+        <div class="stat">
+            <span class="value" x-text="stats.clients">0</span>
+            <span class="label">clients connected</span>
+        </div>
+    </div>
+
+    <!-- Login Content (top-left) -->
+    <div class="login-overlay" x-data="loginPage()">
         <!-- Logo -->
         <div class="text-center mb-8">
-            <svg class="w-16 h-16 text-primary-500 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-                <path d="M2 17l10 5 10-5"/>
-                <path d="M2 12l10 5 10-5"/>
+            <svg class="w-20 h-20 mx-auto" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="mainGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" style="stop-color:#667eea">
+                    <animate attributeName="stop-color" values="#667eea;#764ba2;#f093fb;#667eea" dur="4s" repeatCount="indefinite"/>
+                  </stop>
+                  <stop offset="50%" style="stop-color:#764ba2">
+                    <animate attributeName="stop-color" values="#764ba2;#f093fb;#667eea;#764ba2" dur="4s" repeatCount="indefinite"/>
+                  </stop>
+                  <stop offset="100%" style="stop-color:#f093fb">
+                    <animate attributeName="stop-color" values="#f093fb;#667eea;#764ba2;#f093fb" dur="4s" repeatCount="indefinite"/>
+                  </stop>
+                </linearGradient>
+                <filter id="pulseGlow" x="-100%" y="-100%" width="300%" height="300%">
+                  <feGaussianBlur stdDeviation="0.5" result="blur">
+                    <animate attributeName="stdDeviation" values="0.3;0.6;0.3" dur="2s" repeatCount="indefinite"/>
+                  </feGaussianBlur>
+                  <feMerge>
+                    <feMergeNode in="blur"/>
+                    <feMergeNode in="blur"/>
+                    <feMergeNode in="SourceGraphic"/>
+                  </feMerge>
+                </filter>
+              </defs>
+              <circle cx="12" cy="12" r="11" fill="none" stroke="url(#mainGradient)" stroke-width="0.1" opacity="0.3">
+                <animate attributeName="r" values="10;11;10" dur="3s" repeatCount="indefinite"/>
+                <animate attributeName="opacity" values="0.2;0.4;0.2" dur="3s" repeatCount="indefinite"/>
+              </circle>
+              <g filter="url(#pulseGlow)">
+                <path d="M13.8244559,16.2626034 L14.7806078,17.2183397 C14.8650802,17.2024656 14.9522235,17.1941628 15.041306,17.1941628 C15.8161165,17.1941628 16.4442246,17.8222708 16.4442246,18.5970814 C16.4442246,19.3718919 15.8161165,20 15.041306,20 C14.2664954,20 13.6383873,19.3718919 13.6383873,18.5970814 C13.6383873,18.5083626 13.6466225,18.4215673 13.6623702,18.3374181 L12.7060508,17.3810086 L13.8244559,16.2626034 Z M15.041306,4 C15.8161165,4 16.4442246,4.62810806 16.4442246,5.40291862 C16.4442246,6.17772919 15.8161165,6.80583725 15.041306,6.80583725 C14.9522235,6.80583725 14.8650802,6.79753438 14.7806078,6.7816603 L9.56220628,12 L11.9584467,14.3962404 L13.6080468,12.7472999 L14.7260285,13.8659411 L10.3236557,18.2688085 C10.3489017,18.3741132 10.3622722,18.4840358 10.3622722,18.5970814 C10.3622722,19.3718919 9.73416418,20 8.95935362,20 C8.18454305,20 7.55643499,19.3718919 7.55643499,18.5970814 C7.55643499,17.8222708 8.18454305,17.1941628 8.95935362,17.1941628 C9.02337029,17.1941628 9.08638551,17.1984505 9.14812776,17.2067545 L10.840465,15.5148817 L5.66357177,10.3374442 C5.57911344,10.3533127 5.49198531,10.3616127 5.40291862,10.3616127 C4.62810806,10.3616127 4,9.7335046 4,8.95869404 C4,8.18388348 4.62810806,7.55577541 5.40291862,7.55577541 C6.17772919,7.55577541 6.80583725,8.18388348 6.80583725,8.95869404 C6.80583725,9.04777654 6.79753438,9.1349198 6.7816603,9.21939217 L8.44356501,10.8813587 L10.840465,8.48511831 L9.14812776,6.79324552 C9.08638551,6.8015495 9.02337029,6.80583725 8.95935362,6.80583725 C8.18454305,6.80583725 7.55643499,6.17772919 7.55643499,5.40291862 C7.55643499,4.62810806 8.18454305,4 8.95935362,4 C9.73416418,4 10.3622722,4.62810806 10.3622722,5.40291862 C10.3622722,5.51596417 10.3489017,5.62588684 10.3236557,5.73119151 L11.9584467,7.36647704 L13.6623702,5.6625819 C13.6466225,5.57843272 13.6383873,5.49163739 13.6383873,5.40291862 C13.6383873,4.62810806 14.2664954,4 15.041306,4 Z M18.5970814,7.55577541 C19.3718919,7.55577541 20,8.18388348 20,8.95869404 C20,9.7335046 19.3718919,10.3616127 18.5970814,10.3616127 C18.4840358,10.3616127 18.3741132,10.3482421 18.2688085,10.3229961 L16.5919697,12 L18.2688085,13.6770039 C18.3741132,13.6517579 18.4840358,13.6383873 18.5970814,13.6383873 C19.3718919,13.6383873 20,14.2664954 20,15.041306 C20,15.8161165 19.3718919,16.4442246 18.5970814,16.4442246 C17.8222708,16.4442246 17.1941628,15.8161165 17.1941628,15.041306 C17.1941628,14.977429 17.1984318,14.9145491 17.2067002,14.852936 L12.7057466,10.3510594 L13.8243878,9.23241817 L15.4733284,10.8813587 L17.2067002,9.14706397 C17.1984318,9.08545092 17.1941628,9.02257102 17.1941628,8.95869404 C17.1941628,8.18388348 17.8222708,7.55577541 18.5970814,7.55577541 Z M6.57790131,12.7469213 L7.6963065,13.8653265 L6.7816603,14.7806078 C6.79753438,14.8650802 6.80583725,14.9522235 6.80583725,15.041306 C6.80583725,15.8161165 6.17772919,16.4442246 5.40291862,16.4442246 C4.62810806,16.4442246 4,15.8161165 4,15.041306 C4,14.2664954 4.62810806,13.6383873 5.40291862,13.6383873 C5.49163739,13.6383873 5.57843272,13.6466225 5.6625819,13.6623702 L6.57790131,12.7469213 Z" fill="url(#mainGradient)" fill-rule="nonzero">
+                  <animate attributeName="opacity" values="0.9;1;0.9" dur="2s" repeatCount="indefinite"/>
+                </path>
+              </g>
+              <circle cx="15.04" cy="5.4" r="0.8" fill="none" stroke="#fff" stroke-width="0.1" opacity="0">
+                <animate attributeName="r" values="0.8;1.5;0.8" dur="2s" repeatCount="indefinite"/>
+                <animate attributeName="opacity" values="0.8;0;0.8" dur="2s" repeatCount="indefinite"/>
+              </circle>
+              <circle cx="8.96" cy="5.4" r="0.8" fill="none" stroke="#fff" stroke-width="0.1" opacity="0">
+                <animate attributeName="r" values="0.8;1.5;0.8" dur="2s" repeatCount="indefinite" begin="0.3s"/>
+                <animate attributeName="opacity" values="0.8;0;0.8" dur="2s" repeatCount="indefinite" begin="0.3s"/>
+              </circle>
+              <g transform-origin="12 12">
+                <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="20s" repeatCount="indefinite"/>
+                <circle cx="12" cy="12" r="10.5" fill="none" stroke="url(#mainGradient)" stroke-width="0.05" stroke-dasharray="0.5 1" opacity="0.4"/>
+              </g>
             </svg>
             <h1 class="text-2xl font-bold text-white mt-4">MESHX Manager</h1>
             <p class="text-slate-400 mt-1">Secure Node Management Panel</p>
@@ -213,7 +747,7 @@
                 v{{version}}
             </p>
         </div>
-    </div>
+    </div><!-- End login-overlay -->
 
     <script>
         function loginPage() {
@@ -308,7 +842,131 @@
                 }
             };
         }
+
+        // Map background component
+        function mapBackground() {
+            return {
+                map: null,
+                markers: new Map(),
+                clientMarkers: new Map(),
+
+                init() {
+                    this.initMap();
+                    this.loadData();
+                    // Refresh every 30 seconds
+                    setInterval(() => this.loadData(), 30000);
+                },
+
+                initMap() {
+                    this.map = L.map('leaflet-map', {
+                        center: [35, 51],
+                        zoom: 3,
+                        zoomControl: true,
+                        attributionControl: false,
+                        dragging: true,
+                        scrollWheelZoom: true,
+                        doubleClickZoom: true,
+                        touchZoom: true,
+                        minZoom: 2,
+                        maxZoom: 10
+                    });
+
+                    // Position zoom controls at bottom-right to avoid legend
+                    this.map.zoomControl.setPosition('bottomright');
+
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                        subdomains: 'abcd',
+                        maxZoom: 20
+                    }).addTo(this.map);
+                },
+
+                async loadData() {
+                    try {
+                        const resp = await fetch('/api/network/snapshot');
+                        if (!resp.ok) return;
+                        const data = await resp.json();
+
+                        // Clear and redraw markers
+                        this.markers.forEach(m => this.map.removeLayer(m));
+                        this.markers.clear();
+                        this.clientMarkers.forEach(m => this.map.removeLayer(m));
+                        this.clientMarkers.clear();
+
+                        // Add node markers with fancy pulse animations
+                        (data.nodes || []).forEach(node => {
+                            if (!node.lat || !node.lng) return;
+
+                            // Determine color and animation based on status first, then type
+                            let dotColor, pulseClass, size = 18;
+
+                            if (node.status === 'error') {
+                                // Error nodes: red, urgent pulse
+                                dotColor = '#ef4444';
+                                pulseClass = 'pulse-error';
+                                size = 20;
+                            } else if (node.status === 'provisioned') {
+                                // Provisioned: amber/yellow
+                                dotColor = '#f59e0b';
+                                pulseClass = 'pulse-provisioned';
+                                size = 16;
+                            } else if (node.status === 'connected' || node.status === 'activated') {
+                                // Connected: use type color (cyan for relay, purple for exit)
+                                dotColor = node.type === 'relay' ? '#06b6d4' : '#8b5cf6';
+                                pulseClass = node.type === 'relay' ? 'pulse-relay' : 'pulse-exit';
+                                size = 18;
+                            } else {
+                                // Offline: gray, subtle
+                                dotColor = '#6b7280';
+                                pulseClass = 'pulse-offline';
+                                size = 14;
+                            }
+
+                            const icon = L.divIcon({
+                                className: `node-marker ${pulseClass}`,
+                                html: `<div class="marker-dot" style="background:${dotColor}; width:${size}px; height:${size}px;"></div>`,
+                                iconSize: [size + 20, size + 20],
+                                iconAnchor: [(size + 20) / 2, (size + 20) / 2]
+                            });
+
+                            // Enable tooltips for interactive nodes
+                            const marker = L.marker([node.lat, node.lng], { icon }).addTo(this.map);
+                            marker.bindTooltip(`<strong>${node.name || 'Node'}</strong><br>${node.type} · ${node.status}`, {
+                                className: 'node-tooltip',
+                                direction: 'top',
+                                offset: [0, -12]
+                            });
+                            this.markers.set(node.id, marker);
+                        });
+
+                        // Add client markers with tooltips
+                        (data.clients || []).forEach(client => {
+                            if (!client.lat || !client.lng) return;
+                            const size = Math.min(40, Math.max(16, 16 + Math.log10(client.count + 1) * 12));
+                            const icon = L.divIcon({
+                                className: 'client-marker',
+                                html: `<div class="client-bubble" style="width:${size}px;height:${size}px;"><span class="client-count">${client.count}</span></div>`,
+                                iconSize: [size, size],
+                                iconAnchor: [size/2, size/2]
+                            });
+
+                            const marker = L.marker([client.lat, client.lng], { icon }).addTo(this.map);
+                            marker.bindTooltip(`<strong>${client.region}</strong><br>${client.count} client${client.count !== 1 ? 's' : ''}`, {
+                                className: 'node-tooltip',
+                                direction: 'top',
+                                offset: [0, -size/2]
+                            });
+                            this.clientMarkers.set(client.region, marker);
+                        });
+                    } catch (e) {
+                        console.log('Map data fetch failed:', e);
+                    }
+                }
+            };
+        }
     </script>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 </body>
 </html>
 {{end}}
