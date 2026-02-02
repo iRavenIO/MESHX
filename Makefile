@@ -8,6 +8,7 @@ BUILD_TIME := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 # Go build settings
 GO := go
+CGO_ENABLED := 0
 GOFLAGS := -trimpath
 LDFLAGS := -s -w \
 	-X main.Version=$(VERSION) \
@@ -113,7 +114,7 @@ build-exit-all: $(DIST_DIR)
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
 		output="$(DIST_DIR)/meshx-exit-$$os-$$arch$$ext"; \
 		echo "  Building $$output..."; \
-		GOOS=$$os GOARCH=$$arch $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $$output $(SRC_EXIT) || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $$output $(SRC_EXIT) || exit 1; \
 	done
 	@echo "$(GREEN)✓ meshx-exit builds complete$(NC)"
 
@@ -129,7 +130,7 @@ build-relay-all: $(DIST_DIR)
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
 		output="$(DIST_DIR)/meshx-relay-$$os-$$arch$$ext"; \
 		echo "  Building $$output..."; \
-		GOOS=$$os GOARCH=$$arch $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $$output $(SRC_RELAY) || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $$output $(SRC_RELAY) || exit 1; \
 	done
 	@echo "$(GREEN)✓ meshx-relay builds complete$(NC)"
 
@@ -145,7 +146,7 @@ build-client-all: $(DIST_DIR)
 		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
 		output="$(DIST_DIR)/meshx-client-$$os-$$arch$$ext"; \
 		echo "  Building $$output..."; \
-		GOOS=$$os GOARCH=$$arch $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $$output $(SRC_CLIENT) || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $$output $(SRC_CLIENT) || exit 1; \
 	done
 	@echo "$(GREEN)✓ meshx-client builds complete$(NC)"
 
