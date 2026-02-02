@@ -27,6 +27,10 @@ type Config struct {
 	// DisableYubiKey disables YubiKey requirement for testing only.
 	// WARNING: Only set this in development/testing environments!
 	DisableYubiKey bool
+
+	// BinaryBaseURL is the base URL for downloading MESHX binaries.
+	// Defaults to Supabase S3 storage.
+	BinaryBaseURL string
 }
 
 // Default returns a Config with default values.
@@ -61,6 +65,10 @@ func FromEnv() Config {
 	// WARNING: Only for development/testing!
 	if disableYK := os.Getenv("MESHX_DISABLE_YUBIKEY"); disableYK != "" {
 		cfg.DisableYubiKey = disableYK == "1" || strings.ToLower(disableYK) == "true"
+	}
+
+	if binaryURL := os.Getenv("MESHX_BINARY_BASE_URL"); binaryURL != "" {
+		cfg.BinaryBaseURL = binaryURL
 	}
 
 	return cfg

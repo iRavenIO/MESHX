@@ -221,7 +221,29 @@ func loadConfig() error {
 		// Config file not found, use defaults
 	}
 
-	return viper.Unmarshal(&cfg)
+	if err := viper.Unmarshal(&cfg); err != nil {
+		return err
+	}
+
+	// Handle 'seeds' as alias for 'seed_nodes' (YAML compatibility)
+	// This fixes the config parsing bug where YAML uses 'seeds:' but struct expects 'seed_nodes'
+	if len(cfg.SeedNodes) == 0 {
+		if seeds := viper.GetStringSlice("seeds"); len(seeds) > 0 {
+			cfg.SeedNodes = seeds
+		}
+	}
+
+	// Debug: Log loaded seeds for troubleshooting
+	if len(cfg.SeedNodes) > 0 {
+		fmt.Printf("Loaded %d seed node(s) from config:\n", len(cfg.SeedNodes))
+		for i, seed := range cfg.SeedNodes {
+			fmt.Printf("  [%d] %s\n", i, seed)
+		}
+	} else {
+		fmt.Println("Warning: No seed nodes configured")
+	}
+
+	return nil
 }
 
 func setupLogger(level, logFile string) (*zap.Logger, error) {

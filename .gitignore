@@ -42,3 +42,9 @@ exit.key*
 /tmp/
 /test-data/
 meshx-bench
+
+# Build artifacts
+dist/
+
+# S3 credentials
+.env.s3

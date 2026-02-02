@@ -13,11 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iRavenIO/MESHX/client/manager/v2/internal/admin"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/auth"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/cleanup"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/config"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/enrollment"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/naming"
+	"github.com/iRavenIO/MESHX/client/manager/v2/internal/network"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/provider"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/region"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/ssh"
@@ -69,6 +71,17 @@ type Server struct {
 
 	// Templates
 	templates *web.Templates
+
+	// Admin service (lazily initialized)
+	adminService *admin.Service
+
+	// Binary artifact store
+	binaryStore *BinaryStore
+
+	// Network observability and WebSocket
+	networkObs *network.ObservabilityService
+	wsHub      *WSHub
+	stopCh     chan struct{}
 }
 
 // New creates a new Server instance.
@@ -144,6 +157,10 @@ func New(cfg config.Config) (*Server, error) {
 	// Initialize enrollment generator
 	enrollGen := enrollment.NewGenerator(artifacts, nodes, auditStore, pivAuth)
 
+	// Initialize admin key store and set it on enrollment generator
+	adminKeyStore := store.NewAdminKeyStore(db)
+	enrollGen.SetAdminKeyStore(adminKeyStore)
+
 	// Initialize cleanup scanner (project dir is parent of data dir)
 	projectDir := filepath.Dir(filepath.Dir(cfg.DataDir)) // Go up from v2/data to client
 	cleanupScan := cleanup.NewScanner(projectDir)
@@ -159,6 +176,15 @@ func New(cfg config.Config) (*Server, error) {
 		log.Printf("Warning: SSH client initialization failed: %v", err)
 		// Don't fail server startup, SSH is optional
 	}
+
+	// Initialize network observability service
+	networkObs := network.NewObservabilityService(nodes, nil) // No core observability for now
+
+	// Initialize WebSocket hub
+	wsHub := NewWSHub(networkObs)
+
+	// Create stop channel
+	stopCh := make(chan struct{})
 
 	s := &Server{
 		config:              cfg,
@@ -182,6 +208,10 @@ func New(cfg config.Config) (*Server, error) {
 		cleanupScanner:      cleanupScan,
 		sshClient:           sshClient,
 		templates:           templates,
+		networkObs:          networkObs,
+		wsHub:               wsHub,
+		stopCh:              stopCh,
+		binaryStore:         NewBinaryStore(getBinaryBaseURL(cfg), filepath.Join(cfg.DataDir, "binaries")),
 	}
 
 	s.httpServer = &http.Server{
@@ -207,6 +237,12 @@ func (s *Server) setupRoutes() {
 	// Health and version endpoints (no auth required)
 	s.router.Get("/health", s.handleHealth)
 	s.router.Get("/api/version", s.handleVersion)
+
+	// Public network observability endpoints (no auth required)
+	s.router.Get("/api/network/snapshot", s.handleNetworkSnapshot)
+	s.router.Get("/api/network/events", s.handleNetworkEvents)
+	s.router.Get("/ws/network", s.handleNetworkWebSocket)
+	s.router.Get("/network", s.handleNetworkDashboard)
 
 	// Static files
 	s.router.Get("/static/*", s.handleStatic)
@@ -256,6 +292,14 @@ func (s *Server) setupRoutes() {
 	s.router.Get("/settings", s.authMW.RequireSession(s.handleSettingsPage))
 	s.router.Get("/settings/cleanup", s.authMW.RequireSession(s.handleCleanupPage))
 
+	// Admin Pages
+	s.router.Get("/admin/keys", s.authMW.RequireSession(s.handleAdminKeysPage))
+	s.router.Get("/admin/artifacts", s.authMW.RequireSession(s.handleAdminArtifactsPage))
+	s.router.Get("/admin/audit", s.authMW.RequireSession(s.handleAdminAuditPage))
+
+	// Binaries Page
+	s.router.Get("/binaries", s.authMW.RequireSession(s.handleBinariesPage))
+
 	// Cleanup API
 	s.router.Post("/api/cleanup/scan", s.authMW.RequireAuth(s.handleAPICleanupScan))
 	s.router.Post("/api/cleanup/archive", s.authMW.RequireAuth(s.handleAPICleanupArchive))
@@ -286,6 +330,7 @@ func (s *Server) setupRoutes() {
 	api.Get("/nodes", s.authMW.RequireAuth(s.handleAPINodesList))
 	api.Get("/nodes/*", s.authMW.RequireAuth(s.handleAPINodeGet))
 	api.Post("/nodes", s.authMW.RequireAuth(s.handleAPINodeCreate))
+	api.Patch("/nodes/*", s.authMW.RequireAuth(s.handleAPINodePatch))
 
 	// Cloud Provider API endpoints
 	api.Get("/providers", s.authMW.RequireAuth(s.handleAPIProvidersList))
@@ -317,6 +362,11 @@ func (s *Server) setupRoutes() {
 	api.Post("/nodes/*/revoke", s.authMW.RequireAuth(s.handleAPINodeRevoke))
 	api.Post("/nodes/*/status", s.authMW.RequireAuth(s.handleAPINodeStatusUpdate))
 
+	// Node Health Check API (verify and sync node identity)
+	api.Get("/nodes/*/verify", s.authMW.RequireAuth(s.handleAPINodeVerify))
+	api.Post("/nodes/*/sync-identity", s.authMW.RequireAuth(s.handleAPINodeSyncIdentity))
+	api.Get("/nodes/*/probe", s.authMW.RequireAuth(s.handleAPINodeProbe))
+
 	// SSH connectivity API (used for enrollment deployment, not installation)
 	// Note: /api/install/run removed - cloud-init handles Docker installation during provisioning
 	api.Post("/install/preflight", s.authMW.RequireAuth(s.handleAPIInstallPreflight))
@@ -326,6 +376,31 @@ func (s *Server) setupRoutes() {
 	api.Get("/settings/ssh", s.authMW.RequireAuth(s.handleAPISSHSettingsGet))
 	api.Post("/settings/ssh", s.authMW.RequireAuth(s.handleAPISSHSettingsUpdate))
 	api.Post("/settings/ssh/validate-key", s.authMW.RequireAuth(s.handleAPISSHValidateKey))
+
+	// Admin API endpoints
+	adminAPI := s.router.Group("/api/admin")
+	adminAPI.Get("/keys/status", s.authMW.RequireAuth(s.handleAPIAdminKeyStatus))
+	adminAPI.Get("/keys", s.authMW.RequireAuth(s.handleAPIAdminKeysList))
+	adminAPI.Get("/keys/*", s.authMW.RequireAuth(s.handleAPIAdminKeyGet))
+	adminAPI.Post("/keys/register", s.authMW.RequireAuth(s.handleAPIAdminKeyRegister))
+	adminAPI.Post("/keys/*/primary", s.authMW.RequireAuth(s.handleAPIAdminKeySetPrimary))
+	adminAPI.Post("/keys/*/revoke", s.authMW.RequireAuth(s.handleAPIAdminKeyRevoke))
+	adminAPI.Get("/artifacts", s.authMW.RequireAuth(s.handleAPIAdminArtifactsList))
+	adminAPI.Get("/artifacts/*", s.authMW.RequireAuth(s.handleAPIAdminArtifactGet))
+	adminAPI.Post("/artifacts/*/verify", s.authMW.RequireAuth(s.handleAPIAdminArtifactVerify))
+	adminAPI.Post("/artifacts/add-node", s.authMW.RequireAuth(s.handleAPIAdminAddNode))
+	adminAPI.Post("/artifacts/revoke-node", s.authMW.RequireAuth(s.handleAPIAdminRevokeNode))
+	adminAPI.Get("/audit", s.authMW.RequireAuth(s.handleAPIAdminAuditList))
+	adminAPI.Get("/audit/verify", s.authMW.RequireAuth(s.handleAPIAdminAuditVerify))
+	adminAPI.Get("/audit/export", s.authMW.RequireAuth(s.handleAPIAdminAuditExport))
+	adminAPI.Get("/epochs", s.authMW.RequireAuth(s.handleAPIAdminEpochStatus))
+
+	// Binary artifacts API
+	api.Get("/binaries", s.authMW.RequireAuth(s.handleAPIBinariesList))
+	api.Get("/binaries/manifest", s.authMW.RequireAuth(s.handleAPIBinariesManifest))
+	api.Post("/binaries/download", s.authMW.RequireAuth(s.handleAPIBinariesDownload))
+	api.Get("/binaries/for-node", s.authMW.RequireAuth(s.handleAPIBinariesForNode))
+	api.Get("/binaries/install-script", s.handleAPIBinariesInstallScript) // No auth - public endpoint
 }
 
 // Run starts the HTTP server and blocks until it's shut down.
@@ -339,6 +414,12 @@ func (s *Server) Run() error {
 	// Wrap with loopback-only checker
 	ln = &loopbackListener{Listener: ln}
 
+	// Start network observability background updates
+	go s.networkObs.StartBackgroundUpdates(s.stopCh)
+
+	// Start WebSocket hub
+	go s.wsHub.Run(s.stopCh)
+
 	log.Printf("MESHX Manager %s listening on http://%s", version.Get().String(), s.config.BindAddr)
 
 	if err := s.httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -348,9 +429,20 @@ func (s *Server) Run() error {
 	return nil
 }
 
+// getBinaryBaseURL returns the S3 base URL for binary artifacts.
+func getBinaryBaseURL(cfg config.Config) string {
+	if cfg.BinaryBaseURL != "" {
+		return cfg.BinaryBaseURL
+	}
+	return DefaultBinaryBaseURL
+}
+
 // Shutdown gracefully shuts down the server.
 func (s *Server) Shutdown(ctx context.Context) error {
 	log.Println("Shutting down server...")
+
+	// Stop background services
+	close(s.stopCh)
 
 	// Close database
 	if s.db != nil {
@@ -467,6 +559,26 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(version.Get())
+}
+
+// respondJSON writes a standard JSON API response.
+func respondJSON(w http.ResponseWriter, status int, success bool, message string, data interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	response := map[string]interface{}{
+		"success": success,
+	}
+	if message != "" {
+		if success {
+			response["message"] = message
+		} else {
+			response["error"] = message
+		}
+	}
+	if data != nil {
+		response["data"] = data
+	}
+	json.NewEncoder(w).Encode(response)
 }
 
 // handleStatic serves static files.
@@ -699,6 +811,7 @@ func (s *Server) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
 		Platform: r.FormValue("platform"),
 		Region:   r.FormValue("region"),
 		Status:   store.NodeStatusNotEnrolled,
+		AutoSeed: r.FormValue("auto_seed") == "true",
 	}
 
 	if err := s.nodes.Create(node); err != nil {
@@ -836,6 +949,7 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 	node.Platform = r.FormValue("platform")
 	node.Region = r.FormValue("region")
 	node.GroupID = r.FormValue("group_id")
+	node.AutoSeed = r.FormValue("auto_seed") == "true"
 
 	if err := s.nodes.Update(node); err != nil {
 		s.audit.LogFailure(operator, "node_update", "node", nodeID, "failed to update node", err.Error())
@@ -992,8 +1106,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 // handleAPINodesList returns nodes as JSON.
 func (s *Server) handleAPINodesList(w http.ResponseWriter, r *http.Request) {
 	nodes, _ := s.nodes.List(store.NodeFilter{})
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(nodes)
+	respondJSON(w, http.StatusOK, true, "", nodes)
 }
 
 // handleAPINodeGet returns a single node as JSON.
@@ -1010,21 +1123,112 @@ func (s *Server) handleAPINodeGet(w http.ResponseWriter, r *http.Request) {
 
 // handleAPINodeCreate creates a node via API.
 func (s *Server) handleAPINodeCreate(w http.ResponseWriter, r *http.Request) {
-	var node store.Node
-	if err := json.NewDecoder(r.Body).Decode(&node); err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+	var req struct {
+		Name      string `json:"name"`
+		Role      string `json:"role"`
+		Platform  string `json:"platform"`
+		Region    string `json:"region"`
+		IPAddress string `json:"ip_address"`
+		Port      int    `json:"port"`
+		PublicKey string `json:"public_key"`
+		Status    string `json:"status"`
+		AutoSeed  bool   `json:"auto_seed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, false, "Invalid JSON: "+err.Error(), nil)
 		return
 	}
 
-	node.Status = store.NodeStatusNotEnrolled
-	if err := s.nodes.Create(&node); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	// Validate required fields
+	if req.Name == "" {
+		respondJSON(w, http.StatusBadRequest, false, "Name is required", nil)
+		return
+	}
+	if req.Role == "" {
+		respondJSON(w, http.StatusBadRequest, false, "Role is required", nil)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(node)
+	// Create node
+	node := &store.Node{
+		Name:      req.Name,
+		Role:      store.NodeRole(req.Role),
+		Platform:  req.Platform,
+		Region:    req.Region,
+		IPAddress: req.IPAddress,
+		Port:      req.Port,
+		PublicKey: req.PublicKey,
+		AutoSeed:  req.AutoSeed,
+	}
+
+	// Allow setting status to "activated" for seed nodes (relay/exit with IP)
+	if req.Status == "activated" && req.IPAddress != "" && (req.Role == "relay" || req.Role == "exit") {
+		node.Status = store.NodeStatusActivated
+	} else {
+		node.Status = store.NodeStatusNotEnrolled
+	}
+
+	// Set default port if not provided
+	if node.Port == 0 {
+		node.Port = 4433
+	}
+
+	if err := s.nodes.Create(node); err != nil {
+		respondJSON(w, http.StatusBadRequest, false, "Failed to create node: "+err.Error(), nil)
+		return
+	}
+
+	respondJSON(w, http.StatusCreated, true, "Node created successfully", node)
+}
+
+// handleAPINodePatch handles PATCH /api/nodes/{id} to update specific fields.
+func (s *Server) handleAPINodePatch(w http.ResponseWriter, r *http.Request) {
+	operator := auth.GetOperatorFromContext(r.Context())
+
+	// Extract node ID from path: /api/nodes/{id}
+	nodeID := strings.TrimPrefix(r.URL.Path, "/api/nodes/")
+
+	node, err := s.nodes.Get(nodeID)
+	if err != nil || node == nil {
+		respondJSON(w, http.StatusNotFound, false, "Node not found", nil)
+		return
+	}
+
+	var req struct {
+		AutoSeed *bool   `json:"auto_seed,omitempty"`
+		Region   *string `json:"region,omitempty"`
+		// Add other patchable fields as needed
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, false, "Invalid request body", nil)
+		return
+	}
+
+	// Apply patches
+	changes := []string{}
+	if req.AutoSeed != nil {
+		node.AutoSeed = *req.AutoSeed
+		changes = append(changes, "auto_seed="+strconv.FormatBool(*req.AutoSeed))
+	}
+	if req.Region != nil {
+		node.Region = *req.Region
+		changes = append(changes, "region="+*req.Region)
+	}
+
+	if len(changes) == 0 {
+		respondJSON(w, http.StatusBadRequest, false, "No fields to update", nil)
+		return
+	}
+
+	if err := s.nodes.Update(node); err != nil {
+		s.audit.LogFailure(operator, "node_patch", "node", nodeID, "failed to patch node", err.Error())
+		respondJSON(w, http.StatusInternalServerError, false, "Failed to update node", nil)
+		return
+	}
+
+	s.audit.LogSuccess(operator, "node_patch", "node", nodeID, "patched node: "+strings.Join(changes, ", "))
+	respondJSON(w, http.StatusOK, true, "Node updated successfully", node)
 }
 
 // handleGroupCreate creates a new group.
