@@ -538,9 +538,74 @@
                 <p id="version-help" class="text-xs text-slate-500 mt-2 text-center">
                     Select a version to update the node binary
                 </p>
+
+                <!-- YubiKey Touch Notification (hidden by default) -->
+                <div id="yubikey-touch-prompt" class="hidden mt-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg animate-pulse">
+                    <div class="flex items-center">
+                        <svg class="w-5 h-5 text-amber-600 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                        </svg>
+                        <span class="text-sm font-medium text-amber-700 dark:text-amber-300">Please touch your YubiKey to authorize</span>
+                    </div>
+                </div>
             </div>
             {{end}}
             {{end}}
+
+            <!-- PIN Input Modal -->
+            <div id="pin-modal" class="hidden fixed inset-0 z-50 overflow-y-auto">
+                <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:p-0">
+                    <!-- Background overlay -->
+                    <div class="fixed inset-0 transition-opacity bg-slate-500 bg-opacity-75 dark:bg-slate-900 dark:bg-opacity-75" onclick="closePinModal()"></div>
+
+                    <!-- Modal panel -->
+                    <div class="relative inline-block px-4 pt-5 pb-4 overflow-hidden text-left align-bottom transition-all transform bg-white dark:bg-slate-800 rounded-lg shadow-xl sm:my-8 sm:align-middle sm:max-w-sm sm:w-full sm:p-6">
+                        <div>
+                            <div class="flex items-center justify-center w-12 h-12 mx-auto bg-primary-100 dark:bg-primary-900/30 rounded-full">
+                                <svg class="w-6 h-6 text-primary-600 dark:text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/>
+                                </svg>
+                            </div>
+                            <div class="mt-3 text-center sm:mt-5">
+                                <h3 class="text-lg font-medium leading-6 text-slate-900 dark:text-white">YubiKey PIN Required</h3>
+                                <div class="mt-2">
+                                    <p class="text-sm text-slate-500 dark:text-slate-400">
+                                        Enter your YubiKey PIN to authorize the binary update. You may need to touch your YubiKey during the update.
+                                    </p>
+                                </div>
+                                <div class="mt-4">
+                                    <input
+                                        type="password"
+                                        id="pin-input"
+                                        placeholder="Enter PIN"
+                                        class="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white text-center text-lg tracking-widest focus:ring-primary-500 focus:border-primary-500"
+                                        autocomplete="off"
+                                        onkeydown="if(event.key === 'Enter') submitPinAndUpdate()"
+                                    >
+                                    <p id="pin-error" class="hidden mt-2 text-sm text-red-600 dark:text-red-400"></p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-5 sm:mt-6 sm:grid sm:grid-cols-2 sm:gap-3">
+                            <button
+                                type="button"
+                                onclick="closePinModal()"
+                                class="w-full px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-600 focus:outline-none"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                id="pin-submit-btn"
+                                onclick="submitPinAndUpdate()"
+                                class="w-full px-4 py-2 text-sm font-medium text-white bg-primary-600 border border-transparent rounded-lg hover:bg-primary-700 focus:outline-none"
+                            >
+                                Continue
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
 
             <!-- Next Actions -->
             <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
@@ -1359,7 +1424,72 @@
 
     // Binary update functions
     let updatePollingInterval = null;
+    let updateWebSocket = null;
     const currentNodeVersion = '{{if .Node.BinaryVersion}}{{.Node.BinaryVersion}}{{else}}unknown{{end}}';
+
+    // WebSocket connection for real-time update progress
+    function connectUpdateWebSocket() {
+        if (updateWebSocket && updateWebSocket.readyState === WebSocket.OPEN) {
+            return; // Already connected
+        }
+
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = protocol + '//' + window.location.host + '/ws/network';
+
+        try {
+            updateWebSocket = new WebSocket(wsUrl);
+
+            updateWebSocket.onopen = function() {
+                console.log('Binary update WebSocket connected');
+            };
+
+            updateWebSocket.onmessage = function(event) {
+                try {
+                    const msg = JSON.parse(event.data);
+                    // Handle binary_update messages
+                    if (msg.type === 'binary_update' && msg.payload) {
+                        const data = msg.payload;
+                        // Only process if it's for our node
+                        if (data.node_id === nodeID) {
+                            updateProgressUI(data);
+
+                            if (data.status === 'completed' || data.status === 'failed') {
+                                disconnectUpdateWebSocket();
+                                stopUpdatePolling();
+                                if (data.status === 'completed') {
+                                    showToast('Binary updated successfully!', 'success');
+                                    setTimeout(() => window.location.reload(), 1500);
+                                } else {
+                                    showToast('Update failed: ' + (data.error || 'Unknown error'), 'error');
+                                    resetUpdateButton();
+                                }
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.error('Error parsing WebSocket message:', e);
+                }
+            };
+
+            updateWebSocket.onerror = function(error) {
+                console.error('WebSocket error:', error);
+            };
+
+            updateWebSocket.onclose = function() {
+                console.log('Binary update WebSocket disconnected');
+                updateWebSocket = null;
+            };
+        } catch (e) {
+            console.error('Failed to connect WebSocket:', e);
+        }
+    }
+
+    function disconnectUpdateWebSocket() {
+        if (updateWebSocket) {
+            updateWebSocket.close();
+            updateWebSocket = null;
+        }
+    }
 
     // Load available versions on page load
     function loadAvailableVersions() {
@@ -1453,7 +1583,89 @@
         }
     });
 
+    // PIN Modal functions
+    let pendingUpdateVersion = null;
+
+    function showPinModal() {
+        const modal = document.getElementById('pin-modal');
+        const pinInput = document.getElementById('pin-input');
+        const pinError = document.getElementById('pin-error');
+
+        if (modal) {
+            modal.classList.remove('hidden');
+            if (pinInput) {
+                pinInput.value = '';
+                pinInput.focus();
+            }
+            if (pinError) {
+                pinError.classList.add('hidden');
+                pinError.textContent = '';
+            }
+        }
+    }
+
+    function closePinModal() {
+        const modal = document.getElementById('pin-modal');
+        if (modal) {
+            modal.classList.add('hidden');
+        }
+        pendingUpdateVersion = null;
+    }
+
+    function showPinError(message) {
+        const pinError = document.getElementById('pin-error');
+        if (pinError) {
+            pinError.textContent = message;
+            pinError.classList.remove('hidden');
+        }
+    }
+
+    function showYubiKeyTouchPrompt(show) {
+        const prompt = document.getElementById('yubikey-touch-prompt');
+        if (prompt) {
+            if (show) {
+                prompt.classList.remove('hidden');
+            } else {
+                prompt.classList.add('hidden');
+            }
+        }
+    }
+
     function updateBinary() {
+        const selector = document.getElementById('version-selector');
+        if (!selector) return;
+
+        const selectedVersion = selector.value;
+        if (!selectedVersion) {
+            showToast('Please select a version', 'error');
+            return;
+        }
+
+        // Store the version and show PIN modal
+        pendingUpdateVersion = selectedVersion;
+        showPinModal();
+    }
+
+    function submitPinAndUpdate() {
+        const pinInput = document.getElementById('pin-input');
+        const pin = pinInput ? pinInput.value.trim() : '';
+
+        if (!pin) {
+            showPinError('Please enter your YubiKey PIN');
+            return;
+        }
+
+        if (!pendingUpdateVersion) {
+            showPinError('No version selected');
+            return;
+        }
+
+        // Close modal and start update
+        closePinModal();
+        startBinaryUpdate(pendingUpdateVersion, pin);
+    }
+
+    function startBinaryUpdate(version, pin) {
         const btn = document.getElementById('update-binary-btn');
         const icon = document.getElementById('update-icon');
         const spinner = document.getElementById('update-spinner');
@@ -1463,12 +1675,6 @@
 
         if (!btn || !selector) return;
 
-        const selectedVersion = selector.value;
-        if (!selectedVersion) {
-            showToast('Please select a version', 'error');
-            return;
-        }
-
         // Show loading state
         btn.disabled = true;
         selector.disabled = true;
@@ -1477,23 +1683,34 @@
         text.textContent = 'Starting...';
         progressDiv.classList.remove('hidden');
 
+        // Connect to WebSocket for real-time updates
+        connectUpdateWebSocket();
+
         fetch('/api/nodes/' + nodeID + '/update-binary', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ version: selectedVersion })
+            body: JSON.stringify({ version: version, pin: pin })
         })
         .then(response => response.json())
         .then(data => {
             if (data.error) {
                 throw new Error(data.error);
             }
-            // Start polling for progress
-            text.textContent = 'Updating to ' + selectedVersion + '...';
+            // Start polling for progress (fallback for WebSocket)
+            text.textContent = 'Updating to ' + version + '...';
             startUpdatePolling();
         })
         .catch(error => {
+            disconnectUpdateWebSocket();
             resetUpdateButton();
-            showToast('Error: ' + error.message, 'error');
+            // Check for specific PIN errors
+            if (error.message.includes('PIN')) {
+                showToast('PIN error: ' + error.message, 'error');
+            } else if (error.message.includes('touch')) {
+                showToast('YubiKey touch timeout', 'error');
+            } else {
+                showToast('Error: ' + error.message, 'error');
+            }
         });
     }
 
@@ -1502,19 +1719,22 @@
             clearInterval(updatePollingInterval);
         }
 
+        // Poll every 2 seconds as fallback (WebSocket provides real-time updates)
         updatePollingInterval = setInterval(() => {
             fetch('/api/nodes/' + nodeID + '/update-progress')
                 .then(response => response.json())
                 .then(data => {
-                    updateProgressUI(data);
+                    // API wraps response in { success: true, data: {...} }
+                    const progress = data.data || data;
+                    updateProgressUI(progress);
 
-                    if (data.status === 'completed' || data.status === 'failed') {
+                    if (progress.status === 'completed' || progress.status === 'failed') {
                         stopUpdatePolling();
-                        if (data.status === 'completed') {
+                        if (progress.status === 'completed') {
                             showToast('Binary updated successfully!', 'success');
                             setTimeout(() => window.location.reload(), 1500);
                         } else {
-                            showToast('Update failed: ' + (data.error || 'Unknown error'), 'error');
+                            showToast('Update failed: ' + (progress.error || 'Unknown error'), 'error');
                             resetUpdateButton();
                         }
                     }
@@ -1522,7 +1742,7 @@
                 .catch(error => {
                     console.error('Error polling update progress:', error);
                 });
-        }, 1000);
+        }, 2000);
     }
 
     function stopUpdatePolling() {
@@ -1530,7 +1750,26 @@
             clearInterval(updatePollingInterval);
             updatePollingInterval = null;
         }
+        // Also disconnect WebSocket
+        disconnectUpdateWebSocket();
     }
+
+    // Map step names to friendly labels
+    const stepLabels = {
+        'initializing': 'Initializing',
+        'fetch_info': 'Fetching binary info',
+        'download_binary': 'Downloading binary',
+        'read_binary': 'Reading binary data',
+        'ssh_connect': 'Connecting to node',
+        'pre_update': 'Preparing node',
+        'upload_binary': 'Uploading binary',
+        'post_update': 'Installing binary',
+        'network_sync': 'Syncing network',
+        'peer_discovery': 'Discovering peers',
+        'health_check': 'Verifying health',
+        'update_database': 'Completing',
+        'done': 'Completed'
+    };
 
     function updateProgressUI(data) {
         const stepEl = document.getElementById('update-step');
@@ -1538,10 +1777,18 @@
         const progressBar = document.getElementById('update-progress-bar');
         const messageEl = document.getElementById('update-message');
 
-        if (stepEl) stepEl.textContent = data.step || data.status || 'Updating...';
+        // Get friendly step label
+        const stepKey = data.step || data.status || 'updating';
+        const stepLabel = stepLabels[stepKey] || stepKey.replace(/_/g, ' ');
+
+        if (stepEl) stepEl.textContent = stepLabel;
         if (percentEl) percentEl.textContent = (data.progress || 0) + '%';
         if (progressBar) progressBar.style.width = (data.progress || 0) + '%';
         if (messageEl) messageEl.textContent = data.message || '';
+
+        // Show/hide YubiKey touch prompt during network sync
+        const isSigning = data.step === 'network_sync' && data.message && data.message.includes('Deploying');
+        showYubiKeyTouchPrompt(isSigning);
 
         // Update colors based on status
         const progressDiv = document.getElementById('binary-update-progress');
@@ -1550,15 +1797,29 @@
         if (!innerDiv) return;
 
         if (data.status === 'failed') {
+            showYubiKeyTouchPrompt(false);
             innerDiv.className = 'p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg';
             if (stepEl) stepEl.className = 'text-sm font-medium text-red-700 dark:text-red-300';
             if (percentEl) percentEl.className = 'text-xs text-red-600';
             if (messageEl) messageEl.className = 'text-xs text-red-600 dark:text-red-400 mt-2';
         } else if (data.status === 'completed') {
+            showYubiKeyTouchPrompt(false);
             innerDiv.className = 'p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg';
             if (stepEl) stepEl.className = 'text-sm font-medium text-green-700 dark:text-green-300';
             if (percentEl) percentEl.className = 'text-xs text-green-600';
             if (messageEl) messageEl.className = 'text-xs text-green-600 dark:text-green-400 mt-2';
+        } else if (data.status === 'syncing') {
+            // Amber styling during network sync
+            innerDiv.className = 'p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg';
+            if (stepEl) stepEl.className = 'text-sm font-medium text-amber-700 dark:text-amber-300';
+            if (percentEl) percentEl.className = 'text-xs text-amber-600';
+            if (messageEl) messageEl.className = 'text-xs text-amber-600 dark:text-amber-400 mt-2';
+        } else {
+            // Default blue styling
+            innerDiv.className = 'p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg';
+            if (stepEl) stepEl.className = 'text-sm font-medium text-blue-700 dark:text-blue-300';
+            if (percentEl) percentEl.className = 'text-xs text-blue-600';
+            if (messageEl) messageEl.className = 'text-xs text-blue-600 dark:text-blue-400 mt-2';
         }
     }
 
@@ -1572,6 +1833,9 @@
         if (icon) icon.classList.remove('hidden');
         if (spinner) spinner.classList.add('hidden');
         if (selector) selector.disabled = false;
+
+        // Hide YubiKey touch prompt
+        showYubiKeyTouchPrompt(false);
 
         // Re-enable button and update text based on selection
         updateUpdateButton();

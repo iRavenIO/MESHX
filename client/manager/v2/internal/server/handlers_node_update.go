@@ -19,6 +19,7 @@ import (
 // BinaryUpdateRequest is the API request for binary update.
 type BinaryUpdateRequest struct {
 	Version string `json:"version"` // e.g., "v1.1.0", "latest", "dev"
+	Pin     string `json:"pin"`     // YubiKey PIN for signing artifacts during network sync
 }
 
 // BinaryUpdateProgress tracks update progress for WebSocket.
@@ -93,6 +94,12 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 		req.Version = "latest"
 	}
 
+	// Validate PIN is provided for network sync
+	if req.Pin == "" {
+		apiError(w, http.StatusBadRequest, "YubiKey PIN is required for binary update with network sync")
+		return
+	}
+
 	// Get operator
 	operator := "api"
 	if session := auth.GetSessionFromContext(r.Context()); session != nil {
@@ -127,8 +134,30 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	// Set initial progress BEFORE starting goroutine to avoid race condition
+	// This ensures first poll/WebSocket sees "starting" not "idle"
+	initialProgress := &BinaryUpdateProgress{
+		NodeID:    nodeID,
+		NodeName:  node.Name,
+		Status:    "starting",
+		Step:      "initializing",
+		Message:   "Starting binary update...",
+		Progress:  0,
+		StartedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+
+	if s.updateManager != nil {
+		s.updateManager.SetProgress(nodeID, initialProgress)
+	}
+
+	// Broadcast initial state via WebSocket
+	if s.wsHub != nil {
+		s.wsHub.BroadcastJSON("binary_update", initialProgress)
+	}
+
 	// Start update in background
-	go s.performBinaryUpdate(node, req.Version, operator)
+	go s.performBinaryUpdate(node, req.Version, req.Pin, operator)
 
 	apiSuccess(w, map[string]string{
 		"message": "Binary update started",
@@ -138,7 +167,7 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 }
 
 // performBinaryUpdate performs the actual binary update.
-func (s *Server) performBinaryUpdate(node *store.Node, version string, operator string) {
+func (s *Server) performBinaryUpdate(node *store.Node, version string, pin string, operator string) {
 	nodeID := node.ID
 	ctx := context.Background()
 
@@ -233,8 +262,32 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, operator 
 	execCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	_, err = s.sshClient.ExecuteSteps(execCtx, node.IPAddress, 22, "root", preSteps, nil)
+	// Create progress callback for step-by-step logging
+	preUpdateCallback := func(result ssh.StepResult) {
+		status := "completed"
+		if !result.Success {
+			status = "FAILED"
+		}
+		fmt.Printf("[BinaryUpdate] %s: Step '%s' %s (%.1fs)\n", node.Name, result.Step, status, result.Elapsed.Seconds())
+	}
+
+	preResults, err := s.sshClient.ExecuteSteps(execCtx, node.IPAddress, 22, "root", preSteps, preUpdateCallback)
 	if err != nil {
+		// Log detailed error with all step results
+		fmt.Printf("[BinaryUpdate] %s: Pre-update FAILED: %v\n", node.Name, err)
+		for _, r := range preResults {
+			status := "OK"
+			errMsg := ""
+			if !r.Success {
+				status = "FAILED"
+				errMsg = fmt.Sprintf(" - %s", r.Error)
+			}
+			outputSnippet := ""
+			if r.Output != "" {
+				outputSnippet = fmt.Sprintf(" (output: %s)", truncateOutput(r.Output, 100))
+			}
+			fmt.Printf("[BinaryUpdate] %s:   - %s: %s%s%s\n", node.Name, r.Step, status, errMsg, outputSnippet)
+		}
 		updateProgress("failed", "pre_update", "Failed to prepare node", 35, err)
 		s.audit.LogFailure(operator, "binary_update", "node", nodeID, "Pre-update failed", err.Error())
 		return
@@ -267,9 +320,21 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, operator 
 	postCtx, postCancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer postCancel()
 
-	results, err := s.sshClient.ExecuteSteps(postCtx, node.IPAddress, 22, "root", postSteps, nil)
+	// Create progress callback for step-by-step logging
+	postUpdateCallback := func(result ssh.StepResult) {
+		status := "completed"
+		if !result.Success {
+			status = "FAILED"
+		}
+		fmt.Printf("[BinaryUpdate] %s: Step '%s' %s (%.1fs)\n", node.Name, result.Step, status, result.Elapsed.Seconds())
+	}
+
+	results, err := s.sshClient.ExecuteSteps(postCtx, node.IPAddress, 22, "root", postSteps, postUpdateCallback)
 	if err != nil {
-		updateProgress("failed", "post_update", "Failed to install binary", 70, err)
+		// Log detailed error with all step results
+		fmt.Printf("[BinaryUpdate] %s: Post-update FAILED: %v\n", node.Name, err)
+		logStepResults(node.Name, results)
+		updateProgress("failed", "post_update", fmt.Sprintf("Post-update failed: %v", err), 70, err)
 		s.audit.LogFailure(operator, "binary_update", "node", nodeID, "Post-update failed", err.Error())
 
 		// Try to rollback
@@ -277,10 +342,18 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, operator 
 		return
 	}
 
-	// Check all steps succeeded
+	// Check all steps succeeded (except health_check which we'll run after network sync)
 	for _, result := range results {
-		if !result.Success {
-			updateProgress("failed", result.Step, fmt.Sprintf("Step failed: %s", result.Step), 80, fmt.Errorf("%s", result.Error))
+		if !result.Success && result.Step != "health_check" {
+			// Log detailed error with all step results
+			fmt.Printf("[BinaryUpdate] %s: Post-update step '%s' FAILED\n", node.Name, result.Step)
+			logStepResults(node.Name, results)
+
+			errMsg := fmt.Sprintf("Step '%s' failed: %s", result.Step, result.Error)
+			if result.Output != "" {
+				errMsg += fmt.Sprintf(" (output: %s)", truncateOutput(result.Output, 200))
+			}
+			updateProgress("failed", result.Step, errMsg, 70, fmt.Errorf("%s", result.Error))
 			s.audit.LogFailure(operator, "binary_update", "node", nodeID, "Step failed: "+result.Step, result.Error)
 
 			// Try to rollback
@@ -289,8 +362,45 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, operator 
 		}
 	}
 
-	// Step 8: Update database
-	updateProgress("updating", "update_database", "Updating database...", 90, nil)
+	// Step 8: Network Sync - Deploy bootstrap bundle to help node discover peers
+	updateProgress("syncing", "network_sync", "Deploying network configuration...", 75, nil)
+
+	networkSyncSuccess := false
+	if err := s.performNetworkSync(ctx, node, pin, operator); err != nil {
+		// Log warning but continue - node may still connect via existing gossip
+		fmt.Printf("[BinaryUpdate] %s: Network sync failed (continuing anyway): %v\n", node.Name, err)
+		s.audit.LogFailure(operator, "binary_update_network_sync", "node", nodeID, "Network sync failed", err.Error())
+	} else {
+		networkSyncSuccess = true
+		fmt.Printf("[BinaryUpdate] %s: Network sync completed successfully\n", node.Name)
+	}
+
+	// Step 9: Wait for peer discovery
+	updateProgress("syncing", "peer_discovery", "Waiting for peer discovery...", 80, nil)
+
+	// Give the node time to process artifact and discover peers
+	if networkSyncSuccess {
+		time.Sleep(5 * time.Second) // Wait for artifact processing
+	}
+
+	// Step 10: Final health check - verify node is healthy with peers
+	updateProgress("verifying", "health_check", "Verifying node health...", 85, nil)
+
+	healthCheckErr := s.waitForNodeHealth(ctx, node, 10, 3*time.Second)
+	if healthCheckErr != nil {
+		fmt.Printf("[BinaryUpdate] %s: Health check FAILED after network sync: %v\n", node.Name, healthCheckErr)
+		updateProgress("failed", "health_check", fmt.Sprintf("Health check failed: %v", healthCheckErr), 85, healthCheckErr)
+		s.audit.LogFailure(operator, "binary_update", "node", nodeID, "Health check failed", healthCheckErr.Error())
+
+		// Try to rollback
+		s.attemptRollback(node, component, operator)
+		return
+	}
+
+	fmt.Printf("[BinaryUpdate] %s: Health check passed\n", node.Name)
+
+	// Step 11: Update database
+	updateProgress("updating", "update_database", "Updating database...", 95, nil)
 
 	if err := s.nodes.UpdateBinaryVersion(nodeID, version); err != nil {
 		updateProgress("failed", "update_database", "Failed to update database", 90, err)
@@ -312,6 +422,116 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, operator 
 	}()
 }
 
+// performNetworkSync deploys a bootstrap bundle to help the node discover peers.
+func (s *Server) performNetworkSync(ctx context.Context, node *store.Node, pin string, operator string) error {
+	// Create bootstrap bundle artifact
+	artifact, err := s.CreateBootstrapBundle()
+	if err != nil {
+		return fmt.Errorf("failed to create bootstrap bundle: %w", err)
+	}
+
+	// Sign with YubiKey
+	if err := s.SignArtifact(artifact, pin); err != nil {
+		return fmt.Errorf("failed to sign artifact: %w", err)
+	}
+
+	// Deploy to the node
+	deployCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	if err := s.DeployArtifact(deployCtx, node, artifact); err != nil {
+		return fmt.Errorf("failed to deploy artifact: %w", err)
+	}
+
+	return nil
+}
+
+// waitForNodeHealth polls the node's health endpoint until it reports healthy with peers.
+func (s *Server) waitForNodeHealth(ctx context.Context, node *store.Node, maxAttempts int, interval time.Duration) error {
+	sshKeyPath := s.getSSHKeyPathForNode(*node)
+	if sshKeyPath != "" {
+		s.sshClient.SetKeyPath(sshKeyPath)
+	}
+
+	var lastErr error
+	var lastOutput string
+
+	// Build the health check command
+	healthCmd := `curl -s http://127.0.0.1:8080/health 2>/dev/null || curl -s http://127.0.0.1:9091/health 2>/dev/null`
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		// Check health via SSH
+		checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+
+		steps := []ssh.ExecStep{{
+			Name:    "health_check",
+			Command: healthCmd,
+			Timeout: 10 * time.Second,
+		}}
+
+		results, err := s.sshClient.ExecuteSteps(checkCtx, node.IPAddress, 22, "root", steps, nil)
+		cancel()
+
+		if err != nil || len(results) == 0 {
+			lastErr = err
+			if err == nil {
+				lastErr = fmt.Errorf("no results returned")
+			}
+			fmt.Printf("[BinaryUpdate] %s: Health check attempt %d/%d failed: %v\n", node.Name, attempt, maxAttempts, lastErr)
+			time.Sleep(interval)
+			continue
+		}
+
+		result := results[0]
+		output := result.Output
+
+		if !result.Success {
+			lastErr = fmt.Errorf("health command failed: %s", result.Error)
+			lastOutput = output
+			fmt.Printf("[BinaryUpdate] %s: Health check attempt %d/%d failed: %v\n", node.Name, attempt, maxAttempts, lastErr)
+			time.Sleep(interval)
+			continue
+		}
+
+		// Parse response to check health status
+		// Expected: {"Status":"healthy","Healthy":true,"PeerCount":1,...}
+		// or: {"Status":"recovering","Healthy":false,"PeerCount":0,...}
+		if strings.Contains(output, `"Healthy":true`) || strings.Contains(output, `"PeerCount":`) {
+			// Check if PeerCount > 0
+			if strings.Contains(output, `"PeerCount":0`) {
+				lastErr = fmt.Errorf("node has no peers connected")
+				lastOutput = output
+				fmt.Printf("[BinaryUpdate] %s: Health check attempt %d/%d - no peers yet\n", node.Name, attempt, maxAttempts)
+				time.Sleep(interval)
+				continue
+			}
+			// Has peers, check if healthy
+			if strings.Contains(output, `"Healthy":true`) {
+				return nil // Success!
+			}
+		}
+
+		// Check for recovering status (acceptable if has peers)
+		if strings.Contains(output, `"Status":"recovering"`) && !strings.Contains(output, `"PeerCount":0`) {
+			// Recovering but has peers - this is acceptable
+			return nil
+		}
+
+		lastErr = fmt.Errorf("unhealthy response: %s", truncateOutput(output, 100))
+		lastOutput = output
+		fmt.Printf("[BinaryUpdate] %s: Health check attempt %d/%d - %s\n", node.Name, attempt, maxAttempts, truncateOutput(output, 50))
+		time.Sleep(interval)
+	}
+
+	return fmt.Errorf("health check failed after %d attempts: %v (last output: %s)", maxAttempts, lastErr, truncateOutput(lastOutput, 100))
+}
+
 // attemptRollback attempts to rollback a failed update.
 func (s *Server) attemptRollback(node *store.Node, component string, operator string) {
 	fmt.Printf("[BinaryUpdate] Attempting rollback for %s...\n", node.Name)
@@ -323,13 +543,39 @@ func (s *Server) attemptRollback(node *store.Node, component string, operator st
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	_, err := s.sshClient.ExecuteSteps(ctx, node.IPAddress, 22, "root", rollbackSteps, nil)
+	// Create progress callback for rollback step logging
+	rollbackCallback := func(result ssh.StepResult) {
+		status := "completed"
+		if !result.Success {
+			status = "FAILED"
+		}
+		fmt.Printf("[BinaryUpdate] %s: Rollback step '%s' %s (%.1fs)\n", node.Name, result.Step, status, result.Elapsed.Seconds())
+	}
+
+	results, err := s.sshClient.ExecuteSteps(ctx, node.IPAddress, 22, "root", rollbackSteps, rollbackCallback)
 	if err != nil {
 		fmt.Printf("[BinaryUpdate] Rollback failed for %s: %v\n", node.Name, err)
+		logStepResults(node.Name, results)
 		s.audit.LogFailure(operator, "binary_update_rollback", "node", node.ID, "Rollback failed", err.Error())
 	} else {
-		fmt.Printf("[BinaryUpdate] Rollback successful for %s\n", node.Name)
-		s.audit.LogSuccess(operator, "binary_update_rollback", "node", node.ID, "Rollback successful")
+		// Check if all steps succeeded
+		allSuccess := true
+		for _, r := range results {
+			if !r.Success {
+				allSuccess = false
+				fmt.Printf("[BinaryUpdate] %s: Rollback step '%s' failed: %s\n", node.Name, r.Step, r.Error)
+				if r.Output != "" {
+					fmt.Printf("[BinaryUpdate] %s:   Output: %s\n", node.Name, truncateOutput(r.Output, 200))
+				}
+			}
+		}
+		if allSuccess {
+			fmt.Printf("[BinaryUpdate] Rollback successful for %s\n", node.Name)
+			s.audit.LogSuccess(operator, "binary_update_rollback", "node", node.ID, "Rollback successful")
+		} else {
+			fmt.Printf("[BinaryUpdate] Rollback partially failed for %s\n", node.Name)
+			s.audit.LogFailure(operator, "binary_update_rollback", "node", node.ID, "Rollback partially failed", "Some steps failed")
+		}
 	}
 }
 
@@ -374,6 +620,7 @@ func (s *Server) handleAPIBatchUpdateBinary(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		NodeIDs []string `json:"node_ids"`
 		Version string   `json:"version"`
+		Pin     string   `json:"pin"` // YubiKey PIN for signing artifacts
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -388,6 +635,12 @@ func (s *Server) handleAPIBatchUpdateBinary(w http.ResponseWriter, r *http.Reque
 
 	if req.Version == "" {
 		req.Version = "latest"
+	}
+
+	// Validate PIN is provided for network sync
+	if req.Pin == "" {
+		apiError(w, http.StatusBadRequest, "YubiKey PIN is required for binary update with network sync")
+		return
 	}
 
 	// Get operator
@@ -429,7 +682,7 @@ func (s *Server) handleAPIBatchUpdateBinary(w http.ResponseWriter, r *http.Reque
 		}
 
 		// Start update in background
-		go s.performBinaryUpdate(node, req.Version, operator)
+		go s.performBinaryUpdate(node, req.Version, req.Pin, operator)
 		started = append(started, node.Name)
 	}
 
@@ -440,4 +693,41 @@ func (s *Server) handleAPIBatchUpdateBinary(w http.ResponseWriter, r *http.Reque
 		"errors":  errors,
 		"version": req.Version,
 	})
+}
+
+// logStepResults logs detailed information about all step results.
+func logStepResults(nodeName string, results []ssh.StepResult) {
+	for _, r := range results {
+		status := "OK"
+		errMsg := ""
+		if !r.Success {
+			status = "FAILED"
+			if r.Error != "" {
+				errMsg = fmt.Sprintf(" - %s", r.Error)
+			}
+		}
+		outputSnippet := ""
+		if r.Output != "" {
+			outputSnippet = fmt.Sprintf(" (output: %s)", truncateOutput(r.Output, 100))
+		}
+		fmt.Printf("[BinaryUpdate] %s:   - %s: %s (%.1fs)%s%s\n",
+			nodeName, r.Step, status, r.Elapsed.Seconds(), errMsg, outputSnippet)
+	}
+}
+
+// truncateOutput truncates a string to maxLen characters, adding "..." if truncated.
+func truncateOutput(s string, maxLen int) string {
+	// Remove newlines for cleaner output
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", "")
+	// Collapse multiple spaces
+	for strings.Contains(s, "  ") {
+		s = strings.ReplaceAll(s, "  ", " ")
+	}
+	s = strings.TrimSpace(s)
+
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen-3] + "..."
 }

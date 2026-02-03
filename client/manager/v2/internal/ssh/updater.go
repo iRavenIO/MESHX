@@ -175,6 +175,24 @@ func GetPostUpdateSteps(cfg BinaryUpdateConfig) []ExecStep {
 		})
 	}
 
+	// Build initial health check command - just verify process is running and responds
+	// Full health check with peer verification happens later in Go code after network sync
+	processName := "meshx-" + cfg.Role
+	healthCheckCmd := fmt.Sprintf(`sleep 5 && \
+if ! pgrep -x %s >/dev/null 2>&1; then \
+  echo "ERROR: Process %s not running"; exit 1; \
+fi && \
+for i in 1 2 3; do \
+  resp=$(curl -s http://127.0.0.1:8080/health 2>/dev/null || curl -s http://127.0.0.1:9091/health 2>/dev/null); \
+  if [ -n "$resp" ]; then \
+    echo "Service responding: $resp"; \
+    exit 0; \
+  fi; \
+  echo "Health check attempt $i - waiting for service..."; \
+  sleep 2; \
+done; \
+echo "ERROR: Service not responding after startup"; exit 1`, processName, processName)
+
 	steps = append(steps, []ExecStep{
 		{
 			Name:    "install_binary",
@@ -188,8 +206,8 @@ func GetPostUpdateSteps(cfg BinaryUpdateConfig) []ExecStep {
 		},
 		{
 			Name:    "health_check",
-			Command: "sleep 5 && (curl -sf http://127.0.0.1:9091/health || curl -sf http://127.0.0.1:8080/health)",
-			Timeout: 120 * time.Second,
+			Command: healthCheckCmd,
+			Timeout: 60 * time.Second,
 		},
 	}...)
 
