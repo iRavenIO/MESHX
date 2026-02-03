@@ -26,9 +26,9 @@ type BinaryUpdateRequest struct {
 type BinaryUpdateProgress struct {
 	NodeID    string    `json:"node_id"`
 	NodeName  string    `json:"node_name"`
-	Status    string    `json:"status"`   // starting, downloading, uploading, updating, completed, failed, rolling_back
-	Step      string    `json:"step"`     // Current step name
-	Message   string    `json:"message"`  // Human-readable message
+	Status    string    `json:"status"`  // starting, downloading, uploading, updating, completed, failed, rolling_back
+	Step      string    `json:"step"`    // Current step name
+	Message   string    `json:"message"` // Human-readable message
 	Error     string    `json:"error,omitempty"`
 	Progress  int       `json:"progress"` // 0-100
 	StartedAt time.Time `json:"started_at"`
@@ -133,6 +133,43 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
+
+	// Validate YubiKey PIN upfront by performing a test signature
+	// This ensures the PIN is correct and YubiKey is ready before starting the long update process
+	if s.pivAuth == nil {
+		apiError(w, http.StatusInternalServerError, "YubiKey PIV auth not configured")
+		return
+	}
+
+	// Perform a challenge-response to validate PIN and require touch NOW
+	challengeResult, err := s.pivAuth.AuthorityChallenge(req.Pin)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "YubiKey validation failed: "+err.Error())
+		return
+	}
+	if !challengeResult.Success {
+		// Provide user-friendly error messages for common YubiKey errors
+		errMsg := challengeResult.Error
+		switch challengeResult.FailureReason {
+		case "PIN_INVALID":
+			errMsg = "Invalid YubiKey PIN. Please check and try again."
+		case "PIN_LOCKED":
+			errMsg = "YubiKey PIN is locked. Use YubiKey Manager to unlock."
+		case "PIN_BLOCKED_CACHED":
+			errMsg = "YubiKey state is stale. Please run 'sudo pkill pcscd', unplug and reinsert YubiKey, then try again."
+		case "TOUCH_TIMEOUT":
+			errMsg = "YubiKey touch timeout. Please touch your YubiKey when prompted."
+		case "NO_DEVICE":
+			errMsg = "No YubiKey detected. Please insert your YubiKey."
+		case "NO_KEY":
+			errMsg = "No signing key found on YubiKey slot 9A or 9C."
+		}
+		apiError(w, http.StatusUnauthorized, errMsg)
+		return
+	}
+
+	// PIN validated successfully - YubiKey is ready for signing
+	fmt.Printf("[BinaryUpdate] %s: YubiKey PIN validated, key=%s\n", node.Name, challengeResult.KeyInfo.Algorithm)
 
 	// Set initial progress BEFORE starting goroutine to avoid race condition
 	// This ensures first poll/WebSocket sees "starting" not "idle"

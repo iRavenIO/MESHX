@@ -1675,13 +1675,21 @@
 
         if (!btn || !selector) return;
 
-        // Show loading state
+        // Show loading state with YubiKey touch prompt IMMEDIATELY
+        // The API validates PIN and requires touch before starting the update
         btn.disabled = true;
         selector.disabled = true;
         icon.classList.add('hidden');
         spinner.classList.remove('hidden');
-        text.textContent = 'Starting...';
+        text.textContent = 'Touch YubiKey now...';
+        text.classList.add('text-amber-500');
         progressDiv.classList.remove('hidden');
+
+        // Update progress bar to show we're waiting for YubiKey
+        const progressMessage = document.getElementById('update-progress-message');
+        if (progressMessage) {
+            progressMessage.textContent = 'Validating YubiKey PIN and waiting for touch...';
+        }
 
         // Connect to WebSocket for real-time updates
         connectUpdateWebSocket();
@@ -1693,23 +1701,36 @@
         })
         .then(response => response.json())
         .then(data => {
+            // Remove touch prompt styling
+            text.classList.remove('text-amber-500');
+            
             if (data.error) {
                 throw new Error(data.error);
             }
-            // Start polling for progress (fallback for WebSocket)
+            // YubiKey validated successfully, update is now starting
             text.textContent = 'Updating to ' + version + '...';
             startUpdatePolling();
         })
         .catch(error => {
             disconnectUpdateWebSocket();
             resetUpdateButton();
-            // Check for specific PIN errors
-            if (error.message.includes('PIN')) {
-                showToast('PIN error: ' + error.message, 'error');
-            } else if (error.message.includes('touch')) {
-                showToast('YubiKey touch timeout', 'error');
+            // Remove touch prompt styling
+            text.classList.remove('text-amber-500');
+            
+            // Show user-friendly error messages
+            const errMsg = error.message;
+            if (errMsg.includes('Invalid YubiKey PIN')) {
+                showToast('Invalid YubiKey PIN. Please check and try again.', 'error');
+            } else if (errMsg.includes('PIN is locked')) {
+                showToast('YubiKey PIN is locked. Use YubiKey Manager to unlock.', 'error');
+            } else if (errMsg.includes('touch timeout') || errMsg.includes('Touch')) {
+                showToast('YubiKey touch timeout. Please try again and touch your YubiKey when prompted.', 'error');
+            } else if (errMsg.includes('No YubiKey')) {
+                showToast('No YubiKey detected. Please insert your YubiKey and try again.', 'error');
+            } else if (errMsg.includes('stale')) {
+                showToast('YubiKey state is stale. Run "sudo pkill pcscd", reinsert YubiKey, and try again.', 'error');
             } else {
-                showToast('Error: ' + error.message, 'error');
+                showToast('Error: ' + errMsg, 'error');
             }
         });
     }
