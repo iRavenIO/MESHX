@@ -2,11 +2,15 @@ package admin
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/sha256"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"sync"
 	"time"
 )
@@ -155,9 +159,10 @@ func (p *ActionPipeline) AuditLog() []ActionAuditEntry {
 //  1. Payload matches intent hash (tamper detection)
 //  2. Signature is valid for the declared signer public key
 //
+// Supports both Ed25519 (32-byte key) and ECDSA-P256 (65-byte uncompressed key) signatures.
 // If verifierPubKey is provided (non-nil), it must match the artifact's declared key.
 // This can be run independently — no network or runtime access needed.
-func VerifyArtifact(artifact *SignedArtifact, verifierPubKey ed25519.PublicKey) error {
+func VerifyArtifact(artifact *SignedArtifact, verifierPubKey []byte) error {
 	if artifact == nil {
 		return fmt.Errorf("artifact is nil")
 	}
@@ -192,14 +197,45 @@ func VerifyArtifact(artifact *SignedArtifact, verifierPubKey ed25519.PublicKey) 
 		return fmt.Errorf("invalid signature encoding: %w", err)
 	}
 
-	// Verify Ed25519 signature over the intent hash bytes
+	// Get the data that was signed (intent hash bytes)
 	hashBytes, err := hex.DecodeString(artifact.IntentHash)
 	if err != nil {
 		return fmt.Errorf("invalid intent hash encoding: %w", err)
 	}
 
-	if !ed25519.Verify(declaredPub, hashBytes, sig) {
-		return fmt.Errorf("Ed25519 signature verification failed")
+	// Detect algorithm by key size and verify
+	switch len(declaredPub) {
+	case 32: // Ed25519
+		if !ed25519.Verify(declaredPub, hashBytes, sig) {
+			return fmt.Errorf("Ed25519 signature verification failed")
+		}
+	case 65: // ECDSA-P256 (uncompressed with 0x04 prefix)
+		if declaredPub[0] != 0x04 {
+			return fmt.Errorf("invalid ECDSA-P256 key format: expected 0x04 prefix")
+		}
+		x := new(big.Int).SetBytes(declaredPub[1:33])
+		y := new(big.Int).SetBytes(declaredPub[33:65])
+		pubKey := &ecdsa.PublicKey{
+			Curve: elliptic.P256(),
+			X:     x,
+			Y:     y,
+		}
+
+		// Parse ASN.1 DER signature
+		var ecdsaSig struct {
+			R, S *big.Int
+		}
+		if _, err := asn1.Unmarshal(sig, &ecdsaSig); err != nil {
+			return fmt.Errorf("invalid ECDSA signature format: %w", err)
+		}
+
+		// ECDSA signs the hash of the data
+		digest := sha256.Sum256(hashBytes)
+		if !ecdsa.Verify(pubKey, digest[:], ecdsaSig.R, ecdsaSig.S) {
+			return fmt.Errorf("ECDSA-P256 signature verification failed")
+		}
+	default:
+		return fmt.Errorf("unsupported public key size: %d bytes (expected 32 for Ed25519 or 65 for ECDSA-P256)", len(declaredPub))
 	}
 
 	return nil

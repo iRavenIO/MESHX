@@ -1,13 +1,13 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"flag"
 	"fmt"
 	"os"
 	"runtime"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/bootstrap"
 )
 
@@ -65,17 +65,29 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Parse admin public key
+	// Parse admin public key (supports both Ed25519 and ECDSA-P256)
 	adminPubKeyBytes, err := base64.StdEncoding.DecodeString(*adminPubKeyB64)
 	if err != nil {
 		fmt.Printf("ERROR: Invalid admin public key: %v\n", err)
 		os.Exit(1)
 	}
-	if len(adminPubKeyBytes) != ed25519.PublicKeySize {
-		fmt.Printf("ERROR: Admin public key must be %d bytes, got %d\n", ed25519.PublicKeySize, len(adminPubKeyBytes))
+
+	// Detect algorithm by key size
+	var adminPubKey *core.AdminPublicKey
+	switch len(adminPubKeyBytes) {
+	case 32: // Ed25519
+		adminPubKey, err = core.NewAdminPublicKey(adminPubKeyBytes, core.KeyAlgorithmEd25519)
+	case 65: // ECDSA-P256 (uncompressed with 0x04 prefix)
+		adminPubKey, err = core.NewAdminPublicKey(adminPubKeyBytes, core.KeyAlgorithmECDSA_P256)
+	default:
+		fmt.Printf("ERROR: Invalid admin public key size: %d bytes (expected 32 for Ed25519 or 65 for ECDSA-P256)\n", len(adminPubKeyBytes))
 		os.Exit(1)
 	}
-	adminPubKey := ed25519.PublicKey(adminPubKeyBytes)
+	if err != nil {
+		fmt.Printf("ERROR: Invalid admin public key: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Using %s admin public key: %s\n", adminPubKey.Algorithm(), adminPubKey.KeyID())
 
 	// Bootstrap configuration
 	config := bootstrap.BootstrapConfig{

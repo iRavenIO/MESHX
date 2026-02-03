@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/iRavenIO/MESHX/admin/core"
 )
 
 // EnrollmentBundle represents an admin-issued identity package for a new client.
@@ -120,7 +121,12 @@ func validateBundleStructure(bundle *EnrollmentBundle) error {
 
 // VerifyBundleSignature verifies the admin signature over the bundle.
 // Signature covers: version, identity payload, and seeds.
-func VerifyBundleSignature(bundle *EnrollmentBundle, adminPublicKey ed25519.PublicKey) error {
+// Supports both Ed25519 and ECDSA-P256 signatures via the algorithm-aware AdminPublicKey.
+func VerifyBundleSignature(bundle *EnrollmentBundle, adminPublicKey *core.AdminPublicKey) error {
+	if adminPublicKey == nil {
+		return fmt.Errorf("admin public key is nil")
+	}
+
 	// Canonical encoding for signature verification
 	canonical, err := canonicalizeBundle(bundle)
 	if err != nil {
@@ -133,8 +139,8 @@ func VerifyBundleSignature(bundle *EnrollmentBundle, adminPublicKey ed25519.Publ
 		return fmt.Errorf("invalid admin signature encoding: %w", err)
 	}
 
-	// Verify signature
-	if !ed25519.Verify(adminPublicKey, canonical, sigBytes) {
+	// Verify signature using algorithm-aware method (supports Ed25519 and ECDSA-P256)
+	if !adminPublicKey.Verify(canonical, sigBytes) {
 		return ErrInvalidSignature
 	}
 

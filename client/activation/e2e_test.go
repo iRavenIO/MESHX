@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/admin"
 )
 
@@ -31,7 +32,8 @@ func TestE2E_FullLifecycle_BootstrapIssueIngestStageActivate(t *testing.T) {
 	// Step 1: Bootstrap — establish trusted signer
 	adminPub, adminPriv := testKey("e2e-admin")
 	trusted := NewTrustedSignerSet()
-	trusted.Add(adminPub)
+	adminKey, _ := core.NewAdminPublicKey(adminPub, core.KeyAlgorithmEd25519)
+	trusted.Add(adminKey)
 
 	store := NewStagingStore()
 	pipeline := NewIngestionPipeline(trusted, store, 0)
@@ -121,7 +123,8 @@ func TestE2E_AllActionTypes_FullLifecycle(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			trusted := NewTrustedSignerSet()
-			trusted.Add(adminPub)
+			adminKey, _ := core.NewAdminPublicKey(adminPub, core.KeyAlgorithmEd25519)
+			trusted.Add(adminKey)
 			store := NewStagingStore()
 			ingestPipeline := NewIngestionPipeline(trusted, store, 0)
 			actionPipeline := testPipeline(adminPriv)
@@ -159,7 +162,8 @@ func TestE2E_BadArtifact_AllRejectionPaths(t *testing.T) {
 	untrustedPub, untrustedPriv := testKey("e2e-untrusted")
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(adminPub)
+	adminKey, _ := core.NewAdminPublicKey(adminPub, core.KeyAlgorithmEd25519)
+	trusted.Add(adminKey)
 	store := NewStagingStore()
 	pipeline := NewIngestionPipeline(trusted, store, 1*time.Hour)
 
@@ -230,7 +234,8 @@ func TestE2E_ExpiredKey_RotationLifecycle(t *testing.T) {
 
 	// Step 1: Start with old key trusted
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	// Step 2: Produce artifact with old key
 	actionPipeline := testPipeline(oldPriv)
@@ -338,7 +343,8 @@ func TestE2E_PartialDistribution_DifferentTrustSets(t *testing.T) {
 
 	// Node A: trusts adminPub → accepts
 	trustedA := NewTrustedSignerSet()
-	trustedA.Add(adminPub)
+	adminKey, _ := core.NewAdminPublicKey(adminPub, core.KeyAlgorithmEd25519)
+	trustedA.Add(adminKey)
 	storeA := NewStagingStore()
 	pipelineA := NewIngestionPipeline(trustedA, storeA, 0)
 
@@ -349,7 +355,8 @@ func TestE2E_PartialDistribution_DifferentTrustSets(t *testing.T) {
 
 	// Node B: trusts otherPub only → rejects
 	trustedB := NewTrustedSignerSet()
-	trustedB.Add(otherPub)
+	otherKey, _ := core.NewAdminPublicKey(otherPub, core.KeyAlgorithmEd25519)
+	trustedB.Add(otherKey)
 	storeB := NewStagingStore()
 	pipelineB := NewIngestionPipeline(trustedB, storeB, 0)
 
@@ -412,7 +419,8 @@ func BenchmarkIngestionPipeline(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		trusted := NewTrustedSignerSet()
-		trusted.Add(pub)
+		adminKey, _ := core.NewAdminPublicKey(pub, core.KeyAlgorithmEd25519)
+		trusted.Add(adminKey)
 		store := NewStagingStore()
 		pipeline := NewIngestionPipeline(trusted, store, 0)
 		pipeline.Ingest(artifact)

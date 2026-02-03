@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/admin"
 )
 
@@ -254,8 +255,22 @@ func ApplyRotation(bridge *DualSignatureBridge, trustedSet *TrustedSignerSet) (*
 		return nil, ErrNewKeyAlreadyTrusted
 	}
 
+	// Create AdminPublicKey with algorithm detection by size
+	var newAdminKey *core.AdminPublicKey
+	switch len(newPubBytes) {
+	case 32: // Ed25519
+		newAdminKey, err = core.NewAdminPublicKey(newPubBytes, core.KeyAlgorithmEd25519)
+	case 65: // ECDSA-P256
+		newAdminKey, err = core.NewAdminPublicKey(newPubBytes, core.KeyAlgorithmECDSA_P256)
+	default:
+		return nil, fmt.Errorf("invalid new key size: %d bytes (expected 32 for Ed25519 or 65 for ECDSA-P256)", len(newPubBytes))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to create admin key: %w", err)
+	}
+
 	// Add new key to trusted set
-	trustedSet.Add(ed25519.PublicKey(newPubBytes))
+	trustedSet.Add(newAdminKey)
 
 	gracePeriod := time.Duration(bridge.GracePeriodNS)
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/admin"
 )
 
@@ -133,7 +134,8 @@ func TestDualSignatureBridge_ValidRoundtrip(t *testing.T) {
 
 	// Verify bridge with old key as trusted
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	if err := VerifyDualSignatureBridge(bridge, trusted); err != nil {
 		t.Fatalf("valid bridge should verify: %v", err)
@@ -174,7 +176,8 @@ func TestDualSignatureBridge_WrongNewKeyRejected(t *testing.T) {
 	}
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	err := VerifyDualSignatureBridge(bridge, trusted)
 	if err == nil {
@@ -213,7 +216,8 @@ func TestDualSignatureBridge_UntrustedOldKeyRejected(t *testing.T) {
 
 	// Trusted set contains otherPub, NOT oldPub
 	trusted := NewTrustedSignerSet()
-	trusted.Add(otherPub)
+	otherAdminKey, _ := core.NewAdminPublicKey(otherPub, core.KeyAlgorithmEd25519)
+	trusted.Add(otherAdminKey)
 	_ = newPub // used indirectly via bridge
 
 	err = VerifyDualSignatureBridge(bridge, trusted)
@@ -255,7 +259,8 @@ func TestDualSignatureBridge_ExpiredBridgeRejected(t *testing.T) {
 	_ = newPub
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	err = VerifyDualSignatureBridge(bridge, trusted)
 	if err == nil {
@@ -296,7 +301,8 @@ func TestDualSignatureBridge_MissingNewSignatureRejected(t *testing.T) {
 	}
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	err := VerifyDualSignatureBridge(bridge, trusted)
 	if err == nil {
@@ -332,7 +338,8 @@ func TestApplyRotation_AddsNewKeyToTrustedSet(t *testing.T) {
 	bridge, _ := SignWithNewKey(base, newPriv, 72*time.Hour, "test-op")
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	record, err := ApplyRotation(bridge, trusted)
 	if err != nil {
@@ -385,8 +392,10 @@ func TestApplyRotation_RejectsAlreadyTrustedNewKey(t *testing.T) {
 
 	// Both keys already trusted
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
-	trusted.Add(newPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	newAdminKey, _ := core.NewAdminPublicKey(newPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
+	trusted.Add(newAdminKey)
 
 	_, err := ApplyRotation(bridge, trusted)
 	if err == nil {
@@ -402,7 +411,8 @@ func TestApplyRotation_RejectsAlreadyTrustedNewKey(t *testing.T) {
 func TestRemoveOldKey_ExplicitlyRemovesKey(t *testing.T) {
 	pub, _ := testKey("remove-key")
 	trusted := NewTrustedSignerSet()
-	trusted.Add(pub)
+	adminKey, _ := core.NewAdminPublicKey(pub, core.KeyAlgorithmEd25519)
+	trusted.Add(adminKey)
 
 	hexPub := hex.EncodeToString(pub)
 	if err := RemoveOldKey(hexPub, trusted); err != nil {
@@ -467,7 +477,8 @@ func TestRotation_DowngradeAttackPrevented(t *testing.T) {
 	}
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 	_ = oldPriv // attacker doesn't have this
 
 	err := VerifyDualSignatureBridge(bridge, trusted)
@@ -510,7 +521,8 @@ func TestRotation_ReplayAttackPrevented(t *testing.T) {
 	bridge.CreatedAt = time.Now().Add(-2 * time.Hour)
 
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	err := VerifyDualSignatureBridge(bridge, trusted)
 	if err == nil {
@@ -566,7 +578,8 @@ func TestRotation_FullLifecycle(t *testing.T) {
 
 	// Step 4: Verify bridge
 	trusted := NewTrustedSignerSet()
-	trusted.Add(oldPub)
+	oldAdminKey, _ := core.NewAdminPublicKey(oldPub, core.KeyAlgorithmEd25519)
+	trusted.Add(oldAdminKey)
 
 	if err := VerifyDualSignatureBridge(bridge, trusted); err != nil {
 		t.Fatalf("bridge verification failed: %v", err)

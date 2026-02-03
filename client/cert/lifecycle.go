@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/iRavenIO/MESHX/admin/core"
 )
 
 // MembershipCertificate represents a client's authorization certificate.
@@ -84,11 +86,12 @@ func ParseCertificate(pemData string) (*MembershipCertificate, error) {
 
 // ValidateCertificate performs comprehensive validation of a certificate.
 // Checks: expiry, role, platform, and signature.
+// Supports both Ed25519 and ECDSA-P256 signatures via the algorithm-aware AdminPublicKey.
 func ValidateCertificate(
 	cert *MembershipCertificate,
 	expectedRole string,
 	expectedPlatform string,
-	adminPublicKey ed25519.PublicKey,
+	adminPublicKey *core.AdminPublicKey,
 ) error {
 	now := time.Now()
 
@@ -156,7 +159,12 @@ func ShouldWarnExpiry(cert *MembershipCertificate) bool {
 
 // verifyCertificateSignature verifies the admin signature on a certificate.
 // Signature covers: nodeID, publicKey, role, platform, notBefore, notAfter.
-func verifyCertificateSignature(cert *MembershipCertificate, adminPublicKey ed25519.PublicKey) error {
+// Supports both Ed25519 and ECDSA-P256 signatures via the algorithm-aware AdminPublicKey.
+func verifyCertificateSignature(cert *MembershipCertificate, adminPublicKey *core.AdminPublicKey) error {
+	if adminPublicKey == nil {
+		return fmt.Errorf("admin public key is nil")
+	}
+
 	// Canonical message for signature (matches Phase 8 signing)
 	message := fmt.Sprintf(
 		"cert|%s|%s|%s|%s|%d|%d",
@@ -168,8 +176,8 @@ func verifyCertificateSignature(cert *MembershipCertificate, adminPublicKey ed25
 		cert.NotAfter.Unix(),
 	)
 
-	// Verify signature
-	if !ed25519.Verify(adminPublicKey, []byte(message), cert.AdminSig) {
+	// Verify signature using algorithm-aware method (supports Ed25519 and ECDSA-P256)
+	if !adminPublicKey.Verify([]byte(message), cert.AdminSig) {
 		return ErrInvalidSignature
 	}
 

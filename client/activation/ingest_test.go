@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/admin"
 )
 
@@ -47,7 +48,8 @@ func buildValidArtifact(pub ed25519.PublicKey, priv ed25519.PrivateKey, actionTy
 // newTrustedPipeline creates an ingestion pipeline with a single trusted key and no expiry.
 func newTrustedPipeline(pub ed25519.PublicKey) (*IngestionPipeline, *StagingStore) {
 	trusted := NewTrustedSignerSet()
-	trusted.Add(pub)
+	adminKey, _ := core.NewAdminPublicKey(pub, core.KeyAlgorithmEd25519)
+	trusted.Add(adminKey)
 	store := NewStagingStore()
 	return NewIngestionPipeline(trusted, store, 0), store
 }
@@ -231,7 +233,8 @@ func TestIngest_UntrustedSignerRejected(t *testing.T) {
 func TestIngest_ExpiredArtifactRejected(t *testing.T) {
 	pub, priv := testKey("expiry-old")
 	trusted := NewTrustedSignerSet()
-	trusted.Add(pub)
+	adminKey, _ := core.NewAdminPublicKey(pub, core.KeyAlgorithmEd25519)
+	trusted.Add(adminKey)
 	store := NewStagingStore()
 
 	// Pipeline with 1-hour maxAge
@@ -495,7 +498,8 @@ func TestTrustedSignerSet_AddAndContains(t *testing.T) {
 	}
 
 	pub, _ := testKey("trusted-set")
-	set.Add(pub)
+	adminKey, _ := core.NewAdminPublicKey(pub, core.KeyAlgorithmEd25519)
+	set.Add(adminKey)
 
 	if set.Size() != 1 {
 		t.Fatalf("expected size 1, got %d", set.Size())
@@ -513,10 +517,11 @@ func TestTrustedSignerSet_AddAndContains(t *testing.T) {
 func TestTrustedSignerSet_DuplicateAddIdempotent(t *testing.T) {
 	set := NewTrustedSignerSet()
 	pub, _ := testKey("trusted-dup")
+	adminKey, _ := core.NewAdminPublicKey(pub, core.KeyAlgorithmEd25519)
 
-	set.Add(pub)
-	set.Add(pub)
-	set.Add(pub)
+	set.Add(adminKey)
+	set.Add(adminKey)
+	set.Add(adminKey)
 
 	if set.Size() != 1 {
 		t.Fatalf("duplicate adds should be idempotent: got size %d", set.Size())

@@ -1,7 +1,6 @@
 package activation
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/admin"
 )
 
@@ -29,25 +29,29 @@ var (
 	ErrUnparsablePayload = errors.New("artifact payload is not valid JSON")
 )
 
-// TrustedSignerSet is the set of Ed25519 public keys the ingestion pipeline trusts.
+// TrustedSignerSet is the set of admin public keys the ingestion pipeline trusts.
 // Artifacts signed by keys outside this set are rejected as untrusted.
+// Supports both Ed25519 and ECDSA-P256 keys.
 //
 // In production, this set is populated from the bootstrap state (admin public keys).
 // In tests, it is populated explicitly.
 type TrustedSignerSet struct {
-	keys map[string]ed25519.PublicKey // hex-encoded public key → raw bytes
+	keys map[string]*core.AdminPublicKey // hex-encoded public key → admin key (with algorithm)
 }
 
 // NewTrustedSignerSet creates an empty trusted signer set.
 func NewTrustedSignerSet() *TrustedSignerSet {
 	return &TrustedSignerSet{
-		keys: make(map[string]ed25519.PublicKey),
+		keys: make(map[string]*core.AdminPublicKey),
 	}
 }
 
 // Add registers a public key as trusted. Duplicate adds are idempotent.
-func (t *TrustedSignerSet) Add(pub ed25519.PublicKey) {
-	h := hex.EncodeToString(pub)
+func (t *TrustedSignerSet) Add(pub *core.AdminPublicKey) {
+	if pub == nil {
+		return
+	}
+	h := hex.EncodeToString(pub.Bytes())
 	t.keys[h] = pub
 }
 
@@ -55,6 +59,11 @@ func (t *TrustedSignerSet) Add(pub ed25519.PublicKey) {
 func (t *TrustedSignerSet) Contains(hexPub string) bool {
 	_, exists := t.keys[hexPub]
 	return exists
+}
+
+// Get returns the AdminPublicKey for the given hex-encoded public key, or nil if not found.
+func (t *TrustedSignerSet) Get(hexPub string) *core.AdminPublicKey {
+	return t.keys[hexPub]
 }
 
 // Size returns the number of trusted keys.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/cert"
 	"github.com/iRavenIO/MESHX/client/keystore"
 	"golang.org/x/crypto/pbkdf2"
@@ -54,7 +55,7 @@ type BootstrapConfig struct {
 	BundlePath       string              // Path to enrollment bundle
 	KeystorePath     string              // Path to encrypted keystore
 	Passphrase       string              // Keystore passphrase
-	AdminPublicKey   ed25519.PublicKey   // Admin public key for signature verification
+	AdminPublicKey   *core.AdminPublicKey // Admin public key for signature verification (Ed25519 or ECDSA-P256)
 	ExpectedRole     string              // Expected certificate role (e.g., "client")
 	ExpectedPlatform string              // Expected platform (e.g., "linux")
 	JoinTimeout      time.Duration       // Timeout for network join (default: 30s)

@@ -22,7 +22,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -30,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/activation"
 	"github.com/iRavenIO/MESHX/client/admin"
 )
@@ -99,7 +99,21 @@ func initStore(trustedKeyHex string) error {
 		if err != nil {
 			return fmt.Errorf("--trusted_key: invalid hex: %w", err)
 		}
-		trustedSigners.Add(ed25519.PublicKey(keyBytes))
+
+		// Detect algorithm by key size
+		var adminKey *core.AdminPublicKey
+		switch len(keyBytes) {
+		case 32: // Ed25519
+			adminKey, err = core.NewAdminPublicKey(keyBytes, core.KeyAlgorithmEd25519)
+		case 65: // ECDSA-P256
+			adminKey, err = core.NewAdminPublicKey(keyBytes, core.KeyAlgorithmECDSA_P256)
+		default:
+			return fmt.Errorf("--trusted_key: invalid key size: %d bytes (expected 32 for Ed25519 or 65 for ECDSA-P256)", len(keyBytes))
+		}
+		if err != nil {
+			return fmt.Errorf("--trusted_key: failed to create admin key: %w", err)
+		}
+		trustedSigners.Add(adminKey)
 	}
 
 	stagingStore = activation.NewStagingStore()
@@ -263,13 +277,13 @@ func cmdVerify(cfg *CLIConfig) error {
 	}
 
 	// Optional: verify against a specific trusted key.
-	var trustedKey ed25519.PublicKey
+	var trustedKey []byte
 	if keyHex, ok := cfg.Args["trusted_key"]; ok && keyHex != "" {
 		keyBytes, err := hex.DecodeString(keyHex)
 		if err != nil {
 			return fmt.Errorf("--trusted_key: invalid hex: %w", err)
 		}
-		trustedKey = ed25519.PublicKey(keyBytes)
+		trustedKey = keyBytes
 	}
 
 	verifyErr := admin.VerifyArtifact(&artifact, trustedKey)
