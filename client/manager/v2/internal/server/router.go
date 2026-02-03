@@ -105,25 +105,65 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // findHandler finds a handler for a method and path.
+// It prefers more specific patterns over less specific ones.
 func (rt *Router) findHandler(method, path string) HandlerFunc {
 	routes := rt.routes[method]
 	if routes == nil {
 		return nil
 	}
 
-	// Exact match
+	// Exact match - highest priority
 	if handler, ok := routes[path]; ok {
 		return handler
 	}
 
-	// Wildcard match
+	// Collect all matching wildcard patterns and choose the most specific
+	var bestPattern string
+	var bestHandler HandlerFunc
+	bestScore := -1
+
 	for pattern, handler := range routes {
 		if matchWildcard(pattern, path) {
-			return handler
+			score := patternSpecificity(pattern, path)
+			if score > bestScore {
+				bestScore = score
+				bestPattern = pattern
+				bestHandler = handler
+			}
 		}
 	}
 
-	return nil
+	_ = bestPattern // Suppress unused variable warning (useful for debugging)
+	return bestHandler
+}
+
+// patternSpecificity returns a score indicating how specific a pattern is for a path.
+// Higher score = more specific match.
+// - Patterns with exact segment count get higher scores than trailing wildcard patterns
+// - Patterns with more literal (non-wildcard) segments get higher scores
+func patternSpecificity(pattern, path string) int {
+	patternParts := strings.Split(pattern, "/")
+	pathParts := strings.Split(path, "/")
+
+	score := 0
+
+	// Patterns that match exact segment count are more specific
+	// than patterns ending with /* that match any trailing segments
+	if !strings.HasSuffix(pattern, "/*") && len(patternParts) == len(pathParts) {
+		score += 1000 // Big bonus for exact segment count match
+	}
+
+	// Count literal (non-wildcard) segments - more literals = more specific
+	for _, part := range patternParts {
+		if part != "*" && part != "" {
+			score += 10
+		}
+	}
+
+	// Longer patterns (more segments) are generally more specific
+	score += len(patternParts)
+
+	return score
 }
 
 // matchWildcard checks if a path matches a pattern with wildcards.

@@ -106,6 +106,15 @@
     <span x-show="sidebarOpen" class="ml-3">Admin Audit</span>
 </a>
 
+<!-- Applied Configs -->
+<a href="/admin/applied-configs" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "admin-applied-configs"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Applied Configs</span>
+</a>
+
 <div class="pt-4 pb-2" x-show="sidebarOpen">
     <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">System</p>
 </div>

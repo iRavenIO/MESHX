@@ -505,3 +505,76 @@ func (c *Client) GetKeyPath() string {
 	defer c.mu.Unlock()
 	return c.config.KeyPath
 }
+
+// WriteFile writes content to a remote file via SSH.
+// Creates parent directories if they don't exist.
+func (c *Client) WriteFile(ctx context.Context, host string, port int, user string,
+	remotePath string, content []byte, mode os.FileMode) error {
+	if mode == 0 {
+		mode = 0644
+	}
+
+	// Connect
+	client, err := c.connect(ctx, host, port, user)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer client.Close()
+
+	// Create parent directory
+	parentDir := filepath.Dir(remotePath)
+	mkdirSession, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("mkdir session: %w", err)
+	}
+
+	mkdirCmd := fmt.Sprintf("mkdir -p %s", parentDir)
+	if err := mkdirSession.Run(mkdirCmd); err != nil {
+		mkdirSession.Close()
+		return fmt.Errorf("create parent directory: %w", err)
+	}
+	mkdirSession.Close()
+
+	// Write file using cat
+	writeSession, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("write session: %w", err)
+	}
+	defer writeSession.Close()
+
+	// Create a pipe for stdin
+	stdin, err := writeSession.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("stdin pipe: %w", err)
+	}
+
+	// Start the command
+	cmd := fmt.Sprintf("cat > %s && chmod %o %s", remotePath, mode, remotePath)
+	if err := writeSession.Start(cmd); err != nil {
+		return fmt.Errorf("start write command: %w", err)
+	}
+
+	// Write content
+	done := make(chan error, 1)
+	go func() {
+		_, writeErr := stdin.Write(content)
+		stdin.Close()
+		if writeErr != nil {
+			done <- writeErr
+			return
+		}
+		done <- writeSession.Wait()
+	}()
+
+	// Wait with timeout
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("write file: %w", err)
+		}
+	}
+
+	return nil
+}

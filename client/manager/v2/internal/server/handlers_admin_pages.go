@@ -43,3 +43,15 @@ func (s *Server) handleAdminAuditPage(w http.ResponseWriter, r *http.Request) {
 		Theme:     "dark",
 	})
 }
+
+// handleAdminAppliedConfigsPage renders the applied configurations page.
+func (s *Server) handleAdminAppliedConfigsPage(w http.ResponseWriter, r *http.Request) {
+	operator := auth.GetOperatorFromContext(r.Context())
+
+	s.renderPageWithFlash(w, r, "pages/admin-applied-configs", web.PageData{
+		Title:     "Applied Configs",
+		Operator:  operator,
+		ActiveNav: "admin-applied-configs",
+		Theme:     "dark",
+	})
+}

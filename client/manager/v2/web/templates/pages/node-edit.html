@@ -90,6 +90,44 @@
             <p class="mt-1 text-xs text-slate-500">Optional geographic region identifier.</p>
         </div>
 
+        <!-- IP Address -->
+        <div>
+            <label for="ip_address" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+                IP Address
+            </label>
+            <input
+                type="text"
+                id="ip_address"
+                name="ip_address"
+                value="{{.Node.IPAddress}}"
+                placeholder="e.g., 192.168.1.100 or 2001:db8::1"
+                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
+            >
+            <p class="mt-1 text-xs text-slate-500">Public IP address for seed nodes. Required for relay/exit nodes to be included in client seeds.</p>
+        </div>
+
+        <!-- Public Key (for relay/exit nodes) -->
+        {{if or (eq .Node.Role "relay") (eq .Node.Role "exit")}}
+        <div>
+            <label for="public_key" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+                Public Key
+            </label>
+            <input
+                type="text"
+                id="public_key"
+                name="public_key"
+                value="{{.Node.PublicKey}}"
+                placeholder="64 hex characters (ed25519 public key)"
+                maxlength="64"
+                class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 font-mono text-sm"
+            >
+            <p class="mt-1 text-xs text-slate-500">
+                Node's ed25519 public key (64 hex chars). For cloud nodes, this is retrieved automatically after activation.
+                For external nodes, retrieve it from the node: <code class="bg-slate-200 dark:bg-slate-700 px-1 rounded">xxd -p /var/lib/meshx/identity.key | tail -c 64</code>
+            </p>
+        </div>
+        {{end}}
+
         <!-- Group (optional) -->
         {{if .Groups}}
         <div>

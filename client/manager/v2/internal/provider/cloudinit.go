@@ -7,17 +7,20 @@ import (
 )
 
 // DefaultS3BaseURL is the default S3 URL for binary downloads.
-const DefaultS3BaseURL = "https://bhotnanemjajekruvgpl.supabase.co/storage/v1/object/public/MeshX"
+const DefaultS3BaseURL = "https://bhotnanemjajekruvgpl.supabase.co/storage/v1/object/public/MeshX/binaries"
 
 // CloudInitConfig contains the configuration for generating a cloud-init script.
 type CloudInitConfig struct {
-	NodeName      string // Name of the node (e.g., "meshx-do-prod-nyc3-exit-1")
-	NodeRole      string // Role: "exit" or "relay"
-	Region        string // Cloud provider region
-	BinaryVersion string // Binary version: "dev", "latest", "v1.0.0"
-	S3BaseURL     string // S3 base URL for binary downloads
-	HealthAddr    string // Health endpoint address (default: "127.0.0.1:8080")
-	MetricsAddr   string // Metrics endpoint address (default: "127.0.0.1:9090")
+	NodeName      string   // Name of the node (e.g., "meshx-do-prod-nyc3-exit-1")
+	NodeRole      string   // Role: "exit" or "relay"
+	Region        string   // Cloud provider region
+	BinaryVersion string   // Binary version: "dev", "latest", "v1.0.0"
+	S3BaseURL     string   // S3 base URL for binary downloads
+	ListenAddr    string   // QUIC listen address (default: "0.0.0.0:4433")
+	HealthAddr    string   // Health endpoint address (default: "127.0.0.1:8080")
+	MetricsAddr   string   // Metrics endpoint address (default: "127.0.0.1:9090")
+	IdentityPath  string   // Identity key file path (default: "/var/lib/meshx/identity.key")
+	Seeds         []string // Seed endpoints for gossip bootstrap (format: nodeid@host:port)
 }
 
 // setDefaults fills in default values for optional fields.
@@ -28,11 +31,17 @@ func (c *CloudInitConfig) setDefaults() {
 	if c.S3BaseURL == "" {
 		c.S3BaseURL = DefaultS3BaseURL
 	}
+	if c.ListenAddr == "" {
+		c.ListenAddr = "0.0.0.0:4433"
+	}
 	if c.HealthAddr == "" {
 		c.HealthAddr = "127.0.0.1:8080"
 	}
 	if c.MetricsAddr == "" {
 		c.MetricsAddr = "127.0.0.1:9090"
+	}
+	if c.IdentityPath == "" {
+		c.IdentityPath = "/var/lib/meshx/identity.key"
 	}
 }
 
@@ -110,12 +119,19 @@ runcmd:
       role: %s
       region: %s
 
+    # Identity key path (generated on first start)
+    identity_key: %s
+
     # Health and metrics endpoints (localhost only for SSH tunneling)
     health:
       addr: %s
 
     metrics:
       addr: %s
+
+    # Gossip bootstrap seeds (populated during enrollment)
+    # Format: nodeid@host:port
+    seeds: %s
 
     # Node is disabled until enrollment artifact is deployed
     waiting_for_activation: true
@@ -136,6 +152,9 @@ runcmd:
     User=root
     ExecStart=/usr/local/bin/meshx-%s \
       --config /etc/meshx/config.yaml \
+      --listen %s \
+      --identity %s \
+      --admin-pub /etc/meshx/admin.pub \
       --health %s \
       --metrics %s
     Restart=always
@@ -161,16 +180,86 @@ runcmd:
   # DO NOT enable or start the service - it will be activated after enrollment
   - echo "MESHX cloud-init complete. Node is waiting for enrollment artifact."
 
-  # Create marker file to indicate cloud-init is complete
+  # Enable IP forwarding for relay/exit operation (required for packet routing)
+  - |
+    echo "Enabling IP forwarding..."
+    cat > /etc/sysctl.d/99-meshx.conf << 'SYSCTL_EOF'
+    # MESHX Network Configuration
+    # Enable IPv4 forwarding (required for relay/exit nodes)
+    net.ipv4.ip_forward = 1
+    # Enable IPv6 forwarding
+    net.ipv6.conf.all.forwarding = 1
+    # Increase connection tracking table size for high throughput
+    net.netfilter.nf_conntrack_max = 262144
+    # TCP congestion control (BBR recommended)
+    net.core.default_qdisc = fq
+    net.ipv4.tcp_congestion_control = bbr
+    SYSCTL_EOF
+    sysctl -p /etc/sysctl.d/99-meshx.conf
+
+  # Configure NAT for exit nodes only (MASQUERADE for internet egress)
+  - |
+    if [ "%s" = "exit" ]; then
+      echo "Configuring NAT for exit node..."
+
+      # Detect primary network interface
+      PRIMARY_IF=$(ip route | grep default | awk '{print $5}' | head -1)
+      echo "Primary interface detected: $PRIMARY_IF"
+
+      # Add MASQUERADE rule for internet egress
+      iptables -t nat -A POSTROUTING -o $PRIMARY_IF -j MASQUERADE
+
+      # Install iptables-persistent to save rules across reboots
+      echo "Installing iptables-persistent..."
+      DEBIAN_FRONTEND=noninteractive apt-get install -y iptables-persistent
+
+      # Save current rules
+      netfilter-persistent save
+
+      echo "NAT configuration complete"
+      iptables -t nat -L -n -v
+    else
+      echo "Relay node - skipping NAT configuration"
+    fi
+
+  # Configure journald for persistent logging
+  - |
+    echo "Configuring systemd-journald..."
+    mkdir -p /var/log/journal
+    systemctl restart systemd-journald
+    echo "Journald configured for persistent logging"
+
+  # Create marker files to indicate cloud-init and network config are complete
   - touch /var/lib/meshx/.cloud-init-complete
+  - touch /var/lib/meshx/.network-configured
 
 final_message: "MESHX node provisioned successfully. Cloud-init completed in $UPTIME seconds."
 `, cfg.NodeName, cfg.NodeRole, cfg.BinaryVersion,
 		binaryName, cfg.BinaryVersion, cfg.S3BaseURL,
 		cfg.NodeRole, cfg.NodeRole, cfg.NodeRole, cfg.NodeRole,
 		cfg.NodeName, cfg.NodeRole, cfg.Region,
+		cfg.IdentityPath,
 		cfg.HealthAddr, cfg.MetricsAddr,
-		roleTitle, cfg.NodeRole, cfg.HealthAddr, cfg.MetricsAddr)
+		formatSeedsYAML(cfg.Seeds),
+		roleTitle, cfg.NodeRole, cfg.ListenAddr, cfg.IdentityPath, cfg.HealthAddr, cfg.MetricsAddr,
+		cfg.NodeRole) // Added for NAT configuration role check
+}
+
+// formatSeedsYAML formats seed list as YAML array for config file.
+func formatSeedsYAML(seeds []string) string {
+	if len(seeds) == 0 {
+		return "[]"
+	}
+	// Format as YAML inline array
+	result := "["
+	for i, seed := range seeds {
+		if i > 0 {
+			result += ", "
+		}
+		result += "\"" + seed + "\""
+	}
+	result += "]"
+	return result
 }
 
 // GenerateCloudInitWithCustomScript combines the MESHX cloud-init with a custom user script.

@@ -1,0 +1,631 @@
+{{define "pages/admin-applied-configs"}}
+<div x-data="appliedConfigsPage()" x-init="init()" class="space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-lg font-semibold">Applied Configurations</h2>
+            <p class="text-sm text-slate-500">Crisis response runtime configuration management</p>
+        </div>
+        <div class="flex space-x-2">
+            <button
+                @click="showCreateModal = true"
+                class="inline-flex items-center px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition-colors"
+            >
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+                </svg>
+                New Config
+            </button>
+        </div>
+    </div>
+
+    <!-- Error/Success Alerts -->
+    <template x-if="error">
+        <div class="bg-red-100 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg p-4 text-red-700 dark:text-red-400">
+            <span x-text="error"></span>
+            <button @click="error = ''" class="float-right text-red-500 hover:text-red-700">&times;</button>
+        </div>
+    </template>
+    <template x-if="success">
+        <div class="bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg p-4 text-green-700 dark:text-green-400">
+            <span x-text="success"></span>
+            <button @click="success = ''" class="float-right text-green-500 hover:text-green-700">&times;</button>
+        </div>
+    </template>
+
+    <!-- Active Configs Summary -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <p class="text-sm text-slate-500">Total Configs</p>
+            <p class="text-2xl font-bold" x-text="configs.length"></p>
+        </div>
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <p class="text-sm text-slate-500">Active</p>
+            <p class="text-2xl font-bold text-green-600" x-text="configs.filter(c => c.status === 'active').length"></p>
+        </div>
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <p class="text-sm text-slate-500">Pending</p>
+            <p class="text-2xl font-bold text-amber-600" x-text="configs.filter(c => c.status === 'pending' || c.status === 'distributing').length"></p>
+        </div>
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <p class="text-sm text-slate-500">Expired/Revoked</p>
+            <p class="text-2xl font-bold text-slate-400" x-text="configs.filter(c => c.status === 'expired' || c.status === 'revoked' || c.status === 'rolled_back').length"></p>
+        </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <div class="flex flex-wrap gap-4">
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                <select x-model="filters.status" @change="loadConfigs()" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm">
+                    <option value="">All Status</option>
+                    <option value="pending">Pending</option>
+                    <option value="distributing">Distributing</option>
+                    <option value="active">Active</option>
+                    <option value="expired">Expired</option>
+                    <option value="revoked">Revoked</option>
+                    <option value="rolled_back">Rolled Back</option>
+                </select>
+            </div>
+            <div class="flex items-end">
+                <label class="flex items-center">
+                    <input type="checkbox" x-model="filters.activeOnly" @change="loadConfigs()" class="w-4 h-4 text-primary-600 rounded">
+                    <span class="ml-2 text-sm">Active Only</span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- Configs Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="overflow-x-auto">
+            <template x-if="loading">
+                <div class="p-8 text-center text-slate-500">
+                    <svg class="animate-spin h-6 w-6 mx-auto mb-2" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    Loading configs...
+                </div>
+            </template>
+            <template x-if="!loading && configs.length === 0">
+                <div class="p-8 text-center text-slate-500">
+                    No applied configurations found. Create one to push runtime changes to nodes.
+                </div>
+            </template>
+            <template x-if="!loading && configs.length > 0">
+                <table class="w-full">
+                    <thead class="bg-slate-50 dark:bg-slate-900/50">
+                        <tr>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Rationale</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Targets</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Progress</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Expires</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                        <template x-for="config in configs" :key="config.id">
+                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                                <td class="px-4 py-3">
+                                    <span
+                                        class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium"
+                                        :class="getStatusClass(config.status)"
+                                        x-text="config.status"
+                                    ></span>
+                                </td>
+                                <td class="px-4 py-3 text-sm max-w-[200px] truncate" :title="config.rationale" x-text="config.rationale"></td>
+                                <td class="px-4 py-3 text-xs">
+                                    <template x-if="config.targets.roles && config.targets.roles.length > 0">
+                                        <span class="block text-slate-600 dark:text-slate-400">Roles: <span x-text="config.targets.roles.join(', ')"></span></span>
+                                    </template>
+                                    <template x-if="config.targets.regions && config.targets.regions.length > 0">
+                                        <span class="block text-slate-600 dark:text-slate-400">Regions: <span x-text="config.targets.regions.join(', ')"></span></span>
+                                    </template>
+                                    <template x-if="config.targets.node_ids && config.targets.node_ids.length > 0">
+                                        <span class="block text-slate-600 dark:text-slate-400">Nodes: <span x-text="config.targets.node_ids.length"></span></span>
+                                    </template>
+                                </td>
+                                <td class="px-4 py-3 text-xs">
+                                    <span class="text-slate-600 dark:text-slate-400" x-text="config.actions.length + ' action(s)'"></span>
+                                </td>
+                                <td class="px-4 py-3 text-sm">
+                                    <span class="font-mono" x-text="config.applied_nodes + '/' + config.expected_nodes"></span>
+                                </td>
+                                <td class="px-4 py-3 text-xs text-slate-500">
+                                    <span x-text="new Date(config.expires_at).toLocaleString()"></span>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <div class="flex space-x-2">
+                                        <button @click="viewDetails(config)" class="text-xs text-primary-500 hover:text-primary-600">View</button>
+                                        <template x-if="config.status === 'pending'">
+                                            <button @click="broadcastConfig(config.id)" class="text-xs text-green-500 hover:text-green-600">Broadcast</button>
+                                        </template>
+                                        <template x-if="config.status === 'active' || config.status === 'pending' || config.status === 'distributing'">
+                                            <button @click="revokeConfig(config.id)" class="text-xs text-red-500 hover:text-red-600">Revoke</button>
+                                        </template>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </template>
+        </div>
+    </div>
+
+    <!-- Create Config Modal -->
+    <div x-show="showCreateModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="showCreateModal = false" class="fixed inset-0 bg-black/50"></div>
+        <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
+            <h3 class="text-lg font-medium mb-4">Create Applied Configuration</h3>
+            <form @submit.prevent="createConfig()">
+                <div class="space-y-4">
+                    <!-- Rationale -->
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Rationale</label>
+                        <textarea
+                            x-model="createForm.rationale"
+                            required
+                            rows="2"
+                            placeholder="Why is this configuration change needed?"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        ></textarea>
+                    </div>
+
+                    <!-- Duration -->
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Duration</label>
+                        <div class="flex space-x-2">
+                            <input
+                                type="number"
+                                x-model.number="createForm.durationValue"
+                                required
+                                min="1"
+                                placeholder="1"
+                                class="w-24 px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            >
+                            <select x-model="createForm.durationUnit" class="px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg">
+                                <option value="60">Minutes</option>
+                                <option value="3600">Hours</option>
+                                <option value="86400">Days</option>
+                            </select>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-1">Config will auto-expire after this duration</p>
+                    </div>
+
+                    <!-- Targets -->
+                    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                        <h4 class="font-medium mb-3">Target Nodes</h4>
+
+                        <div class="space-y-3">
+                            <div>
+                                <label class="block text-sm font-medium mb-1">Target Roles</label>
+                                <div class="flex flex-wrap gap-2">
+                                    <label class="inline-flex items-center">
+                                        <input type="checkbox" x-model="createForm.targets.roles" value="exit" class="w-4 h-4 text-primary-600 rounded">
+                                        <span class="ml-2 text-sm">Exit</span>
+                                    </label>
+                                    <label class="inline-flex items-center">
+                                        <input type="checkbox" x-model="createForm.targets.roles" value="relay" class="w-4 h-4 text-primary-600 rounded">
+                                        <span class="ml-2 text-sm">Relay</span>
+                                    </label>
+                                    <label class="inline-flex items-center">
+                                        <input type="checkbox" x-model="createForm.targets.roles" value="client" class="w-4 h-4 text-primary-600 rounded">
+                                        <span class="ml-2 text-sm">Client</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium mb-1">Target Regions (comma-separated)</label>
+                                <input
+                                    type="text"
+                                    x-model="createForm.regionsInput"
+                                    placeholder="e.g., us-east, eu-west"
+                                    class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                                >
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium mb-1">Specific Node IDs (comma-separated)</label>
+                                <textarea
+                                    x-model="createForm.nodeIdsInput"
+                                    rows="2"
+                                    placeholder="Leave empty to target all nodes matching roles/regions"
+                                    class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-xs"
+                                ></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                        <div class="flex items-center justify-between mb-3">
+                            <h4 class="font-medium">Configuration Actions</h4>
+                            <button type="button" @click="addAction()" class="text-sm text-primary-500 hover:text-primary-600">+ Add Action</button>
+                        </div>
+
+                        <div class="space-y-3">
+                            <template x-for="(action, index) in createForm.actions" :key="index">
+                                <div class="flex items-start space-x-2 bg-slate-50 dark:bg-slate-900 p-3 rounded-lg">
+                                    <div class="flex-1 space-y-2">
+                                        <select x-model="action.action" class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm">
+                                            <option value="">Select action...</option>
+                                            <option value="set_rate_limit">Set Rate Limit</option>
+                                            <option value="enable_circuit_breaker">Enable Circuit Breaker</option>
+                                            <option value="disable_circuit_breaker">Disable Circuit Breaker</option>
+                                            <option value="set_max_connections">Set Max Connections</option>
+                                            <option value="enable_maintenance_mode">Enable Maintenance Mode</option>
+                                            <option value="disable_maintenance_mode">Disable Maintenance Mode</option>
+                                            <option value="update_blocklist">Update Blocklist</option>
+                                            <option value="set_log_level">Set Log Level</option>
+                                            <option value="restart_service">Restart Service</option>
+                                            <option value="custom">Custom Action</option>
+                                        </select>
+                                        <template x-if="action.action === 'custom'">
+                                            <input
+                                                type="text"
+                                                x-model="action.customAction"
+                                                placeholder="Custom action name..."
+                                                class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm"
+                                            >
+                                        </template>
+                                        <input
+                                            type="text"
+                                            x-model="action.value"
+                                            :placeholder="getActionValuePlaceholder(action.action)"
+                                            class="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-sm"
+                                        >
+                                    </div>
+                                    <button type="button" @click="removeAction(index)" class="text-red-500 hover:text-red-600 p-1">
+                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </template>
+                        </div>
+
+                        <template x-if="createForm.actions.length === 0">
+                            <p class="text-sm text-slate-500 text-center py-4">No actions added. Click "+ Add Action" to define configuration changes.</p>
+                        </template>
+                    </div>
+
+                    <!-- Broadcast Option -->
+                    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                        <label class="flex items-start">
+                            <input type="checkbox" x-model="createForm.broadcast" class="mt-1 w-4 h-4 text-primary-600 rounded">
+                            <span class="ml-2">
+                                <span class="font-medium text-sm">Broadcast Immediately</span>
+                                <p class="text-xs text-slate-500">Deploy to targeted nodes right after creation</p>
+                            </span>
+                        </label>
+                    </div>
+
+                    <!-- PIN -->
+                    <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+                        <label class="block text-sm font-medium mb-1">YubiKey PIN</label>
+                        <input
+                            type="password"
+                            x-model="createForm.pin"
+                            required
+                            placeholder="Enter your YubiKey PIN to sign"
+                            class="w-full px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                    </div>
+                </div>
+
+                <div class="flex justify-end space-x-3 mt-6">
+                    <button type="button" @click="showCreateModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Cancel</button>
+                    <button type="submit" :disabled="submitting || createForm.actions.length === 0" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-600 text-white text-sm font-medium rounded-lg">
+                        <span x-show="!submitting">Create Config</span>
+                        <span x-show="submitting">Signing...</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- View Details Modal -->
+    <div x-show="showDetailsModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="showDetailsModal = false" class="fixed inset-0 bg-black/50"></div>
+        <div class="relative bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
+            <h3 class="text-lg font-medium mb-4">Configuration Details</h3>
+            <template x-if="selectedConfig">
+                <div class="space-y-4">
+                    <!-- Status and Times -->
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <p class="text-sm text-slate-500">Status</p>
+                            <span
+                                class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium"
+                                :class="getStatusClass(selectedConfig.status)"
+                                x-text="selectedConfig.status"
+                            ></span>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Progress</p>
+                            <p class="font-mono" x-text="selectedConfig.applied_nodes + '/' + selectedConfig.expected_nodes + ' nodes'"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Created</p>
+                            <p class="text-sm" x-text="new Date(selectedConfig.created_at).toLocaleString()"></p>
+                        </div>
+                        <div>
+                            <p class="text-sm text-slate-500">Expires</p>
+                            <p class="text-sm" x-text="new Date(selectedConfig.expires_at).toLocaleString()"></p>
+                        </div>
+                    </div>
+
+                    <!-- Rationale -->
+                    <div>
+                        <p class="text-sm text-slate-500">Rationale</p>
+                        <p class="mt-1" x-text="selectedConfig.rationale"></p>
+                    </div>
+
+                    <!-- Targets -->
+                    <div>
+                        <p class="text-sm text-slate-500 mb-2">Targets</p>
+                        <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-3 space-y-1">
+                            <template x-if="selectedConfig.targets.roles && selectedConfig.targets.roles.length > 0">
+                                <p class="text-sm"><span class="text-slate-500">Roles:</span> <span x-text="selectedConfig.targets.roles.join(', ')"></span></p>
+                            </template>
+                            <template x-if="selectedConfig.targets.regions && selectedConfig.targets.regions.length > 0">
+                                <p class="text-sm"><span class="text-slate-500">Regions:</span> <span x-text="selectedConfig.targets.regions.join(', ')"></span></p>
+                            </template>
+                            <template x-if="selectedConfig.targets.node_ids && selectedConfig.targets.node_ids.length > 0">
+                                <p class="text-sm"><span class="text-slate-500">Node IDs:</span> <span x-text="selectedConfig.targets.node_ids.length + ' specific nodes'"></span></p>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Actions -->
+                    <div>
+                        <p class="text-sm text-slate-500 mb-2">Actions</p>
+                        <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-3 space-y-2">
+                            <template x-for="action in selectedConfig.actions" :key="action.action">
+                                <div class="flex justify-between text-sm">
+                                    <span class="font-medium" x-text="action.action"></span>
+                                    <span class="font-mono text-slate-600 dark:text-slate-400" x-text="JSON.stringify(action.value)"></span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Signer -->
+                    <div>
+                        <p class="text-sm text-slate-500">Signer Key</p>
+                        <p class="font-mono text-xs truncate" x-text="selectedConfig.signer_key_id"></p>
+                    </div>
+
+                    <!-- ID -->
+                    <div>
+                        <p class="text-sm text-slate-500">Config ID</p>
+                        <p class="font-mono text-xs break-all" x-text="selectedConfig.id"></p>
+                    </div>
+                </div>
+            </template>
+            <div class="flex justify-end mt-6">
+                <button @click="showDetailsModal = false" class="px-4 py-2 text-sm text-slate-600 dark:text-slate-400">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function appliedConfigsPage() {
+    return {
+        // State
+        configs: [],
+        loading: false,
+        submitting: false,
+        error: '',
+        success: '',
+
+        // Filters
+        filters: { status: '', activeOnly: false },
+
+        // Modals
+        showCreateModal: false,
+        showDetailsModal: false,
+        selectedConfig: null,
+
+        // Create form
+        createForm: {
+            rationale: '',
+            durationValue: 1,
+            durationUnit: 3600, // hours
+            targets: { roles: [], regions: [], node_ids: [] },
+            regionsInput: '',
+            nodeIdsInput: '',
+            actions: [],
+            broadcast: true,
+            pin: ''
+        },
+
+        async init() {
+            await this.loadConfigs();
+        },
+
+        async loadConfigs() {
+            this.loading = true;
+            try {
+                let url = '/api/admin/applied-configs?';
+                if (this.filters.status) url += 'status=' + this.filters.status + '&';
+                if (this.filters.activeOnly) url += 'active_only=true&';
+
+                const res = await fetch(url);
+                const data = await res.json();
+                if (data.success) {
+                    this.configs = data.data.configs || [];
+                } else {
+                    this.error = data.error || 'Failed to load configs';
+                }
+            } catch (e) {
+                this.error = 'Failed to load configs: ' + e.message;
+            }
+            this.loading = false;
+        },
+
+        getStatusClass(status) {
+            switch (status) {
+                case 'active': return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400';
+                case 'pending': return 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400';
+                case 'distributing': return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400';
+                case 'expired': return 'bg-slate-100 dark:bg-slate-700/30 text-slate-600 dark:text-slate-400';
+                case 'revoked': return 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400';
+                case 'rolled_back': return 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400';
+                default: return 'bg-slate-100 dark:bg-slate-700/30 text-slate-600 dark:text-slate-400';
+            }
+        },
+
+        addAction() {
+            this.createForm.actions.push({ action: '', value: '', customAction: '' });
+        },
+
+        removeAction(index) {
+            this.createForm.actions.splice(index, 1);
+        },
+
+        getActionValuePlaceholder(action) {
+            switch (action) {
+                case 'set_rate_limit': return 'e.g., 1000 (requests/sec)';
+                case 'set_max_connections': return 'e.g., 5000';
+                case 'set_log_level': return 'e.g., debug, info, warn, error';
+                case 'update_blocklist': return 'e.g., +1.2.3.4, -5.6.7.8 (+ to add, - to remove)';
+                case 'enable_circuit_breaker':
+                case 'disable_circuit_breaker':
+                case 'enable_maintenance_mode':
+                case 'disable_maintenance_mode':
+                case 'restart_service':
+                    return '(no value needed)';
+                default: return 'Value for this action...';
+            }
+        },
+
+        async createConfig() {
+            this.submitting = true;
+            this.error = '';
+
+            try {
+                // Parse regions
+                const regions = this.createForm.regionsInput
+                    ? this.createForm.regionsInput.split(',').map(r => r.trim()).filter(r => r)
+                    : [];
+
+                // Parse node IDs
+                const nodeIds = this.createForm.nodeIdsInput
+                    ? this.createForm.nodeIdsInput.split(',').map(n => n.trim()).filter(n => n)
+                    : [];
+
+                // Build actions
+                const actions = this.createForm.actions.map(a => ({
+                    action: a.action === 'custom' ? a.customAction : a.action,
+                    value: a.value
+                })).filter(a => a.action);
+
+                if (actions.length === 0) {
+                    this.error = 'At least one action is required';
+                    this.submitting = false;
+                    return;
+                }
+
+                const res = await fetch('/api/admin/applied-configs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        targets: {
+                            roles: this.createForm.targets.roles,
+                            regions: regions,
+                            node_ids: nodeIds
+                        },
+                        actions: actions,
+                        duration_seconds: this.createForm.durationValue * this.createForm.durationUnit,
+                        rationale: this.createForm.rationale,
+                        pin: this.createForm.pin,
+                        broadcast: this.createForm.broadcast
+                    })
+                });
+
+                const data = await res.json();
+                if (data.success) {
+                    const broadcastInfo = data.data.broadcast
+                        ? ` Broadcast to ${data.data.broadcast.success_count}/${data.data.broadcast.total_nodes} nodes.`
+                        : '';
+                    this.success = 'Configuration created successfully.' + broadcastInfo;
+                    this.showCreateModal = false;
+                    this.resetCreateForm();
+                    await this.loadConfigs();
+                } else {
+                    this.error = data.error || 'Failed to create config';
+                }
+            } catch (e) {
+                this.error = 'Failed to create config: ' + e.message;
+            }
+            this.submitting = false;
+        },
+
+        resetCreateForm() {
+            this.createForm = {
+                rationale: '',
+                durationValue: 1,
+                durationUnit: 3600,
+                targets: { roles: [], regions: [], node_ids: [] },
+                regionsInput: '',
+                nodeIdsInput: '',
+                actions: [],
+                broadcast: true,
+                pin: ''
+            };
+        },
+
+        async broadcastConfig(configId) {
+            try {
+                const res = await fetch('/api/admin/applied-configs/' + configId + '/broadcast', {
+                    method: 'POST'
+                });
+                const data = await res.json();
+                if (data.success) {
+                    this.success = `Broadcast complete: ${data.data.success_count}/${data.data.total_nodes} nodes`;
+                    await this.loadConfigs();
+                } else {
+                    this.error = data.error || 'Failed to broadcast config';
+                }
+            } catch (e) {
+                this.error = 'Failed to broadcast config: ' + e.message;
+            }
+        },
+
+        async revokeConfig(configId) {
+            if (!confirm('Are you sure you want to revoke this configuration? This will remove it from all nodes.')) {
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/admin/applied-configs/' + configId + '/revoke', {
+                    method: 'POST'
+                });
+                const data = await res.json();
+                if (data.success) {
+                    this.success = 'Configuration revoked successfully';
+                    await this.loadConfigs();
+                } else {
+                    this.error = data.error || 'Failed to revoke config';
+                }
+            } catch (e) {
+                this.error = 'Failed to revoke config: ' + e.message;
+            }
+        },
+
+        viewDetails(config) {
+            this.selectedConfig = config;
+            this.showDetailsModal = true;
+        }
+    };
+}
+</script>
+{{end}}

@@ -69,7 +69,7 @@ func NewBinaryStore(baseURL, downloadDir string) *BinaryStore {
 }
 
 // DefaultBinaryBaseURL is the default S3 URL for binaries.
-const DefaultBinaryBaseURL = "https://your-project.supabase.co/storage/v1/object/public/meshx-binaries/binaries"
+const DefaultBinaryBaseURL = "https://bhotnanemjajekruvgpl.supabase.co/storage/v1/object/public/MeshX/binaries"
 
 // FetchManifest fetches the manifest from S3.
 func (s *BinaryStore) FetchManifest(ctx context.Context, version string) (*BinaryManifest, error) {
@@ -255,43 +255,77 @@ func (s *BinaryStore) GetBinaryForNode(ctx context.Context, version, component, 
 }
 
 // ListVersions returns available binary versions from S3.
-// It checks for known version prefixes and validates each by checking for manifest.json.
+// It first tries to fetch versions.json, then falls back to checking known versions.
 func (s *BinaryStore) ListVersions(ctx context.Context) ([]string, error) {
-	// Known version directories to check
-	// In a production system, you'd use S3 ListObjects API
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	// First, try to fetch versions.json from the bucket root
+	versionsURL := fmt.Sprintf("%s/versions.json", s.baseURL)
+	req, err := http.NewRequestWithContext(ctx, "GET", versionsURL, nil)
+	if err == nil {
+		resp, err := client.Do(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			defer resp.Body.Close()
+			var versionsData struct {
+				Versions []string `json:"versions"`
+			}
+			if json.NewDecoder(resp.Body).Decode(&versionsData) == nil && len(versionsData.Versions) > 0 {
+				sortVersions(versionsData.Versions)
+				return versionsData.Versions, nil
+			}
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+	}
+
+	// Fallback: Check known version directories
 	knownVersions := []string{"dev", "latest"}
 
-	// Also check for semver versions (v1.0.0, v1.0.1, etc.)
-	// For now, we'll check a range of potential versions
-	for major := 1; major <= 2; major++ {
-		for minor := 0; minor <= 10; minor++ {
-			for patch := 0; patch <= 10; patch++ {
+	// Check a limited set of common semver versions
+	for major := 0; major <= 2; major++ {
+		for minor := 0; minor <= 20; minor++ {
+			for patch := 0; patch <= 5; patch++ {
 				knownVersions = append(knownVersions, fmt.Sprintf("v%d.%d.%d", major, minor, patch))
 			}
 		}
 	}
 
 	var validVersions []string
-	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Check each version for a valid manifest
+	// Use a semaphore to limit concurrent requests
+	sem := make(chan struct{}, 10)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
 	for _, version := range knownVersions {
-		url := fmt.Sprintf("%s/%s/manifest.json", s.baseURL, version)
-		req, err := http.NewRequestWithContext(ctx, "HEAD", url, nil)
-		if err != nil {
-			continue
-		}
+		wg.Add(1)
+		go func(v string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 
-		resp, err := client.Do(req)
-		if err != nil {
-			continue
-		}
-		resp.Body.Close()
+			url := fmt.Sprintf("%s/%s/manifest.json", s.baseURL, v)
+			req, err := http.NewRequestWithContext(ctx, "HEAD", url, nil)
+			if err != nil {
+				return
+			}
 
-		if resp.StatusCode == http.StatusOK {
-			validVersions = append(validVersions, version)
-		}
+			resp, err := client.Do(req)
+			if err != nil {
+				return
+			}
+			resp.Body.Close()
+
+			if resp.StatusCode == http.StatusOK {
+				mu.Lock()
+				validVersions = append(validVersions, v)
+				mu.Unlock()
+			}
+		}(version)
 	}
+
+	wg.Wait()
 
 	// Sort: dev first, then latest, then semver in reverse order
 	sortVersions(validVersions)

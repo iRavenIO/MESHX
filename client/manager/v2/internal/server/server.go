@@ -39,15 +39,16 @@ type Server struct {
 	db *store.DB
 
 	// Stores
-	nodes       *store.NodeStore
-	groups      *store.GroupStore
-	audit       *store.AuditStore
-	sessions    *store.SessionStore
-	tokens      *store.APITokenStore
-	settings    *store.SettingsStore
-	providers   *store.ProviderAccountStore
-	artifacts   *store.ArtifactStore
-	credentials *store.CredentialStore
+	nodes          *store.NodeStore
+	groups         *store.GroupStore
+	audit          *store.AuditStore
+	sessions       *store.SessionStore
+	tokens         *store.APITokenStore
+	settings       *store.SettingsStore
+	providers      *store.ProviderAccountStore
+	artifacts      *store.ArtifactStore
+	credentials    *store.CredentialStore
+	appliedConfigs *store.AppliedConfigStore
 
 	// Provider registry
 	providerRegistry *provider.Registry
@@ -85,6 +86,15 @@ type Server struct {
 
 	// Activation manager for auto-activation flow
 	activationManager *ActivationManager
+
+	// Observability cache for pulled node data
+	obsCache *ObservabilityCache
+
+	// Background health poller for automatic node status updates
+	healthPoller *NodeHealthPoller
+
+	// Binary update manager for tracking update progress
+	updateManager *BinaryUpdateManager
 }
 
 // New creates a new Server instance.
@@ -112,6 +122,7 @@ func New(cfg config.Config) (*Server, error) {
 	settingsStore := store.NewSettingsStore(db)
 	providerAccounts := store.NewProviderAccountStore(db)
 	artifacts := store.NewArtifactStore(db)
+	appliedConfigs := store.NewAppliedConfigStore(db)
 
 	// Initialize credential store
 	credentials, err := store.NewCredentialStore(cfg.DataDir)
@@ -160,9 +171,11 @@ func New(cfg config.Config) (*Server, error) {
 	// Initialize enrollment generator
 	enrollGen := enrollment.NewGenerator(artifacts, nodes, auditStore, pivAuth)
 
-	// Initialize admin key store and set it on enrollment generator
+	// Initialize admin key store and admin artifact store, set them on enrollment generator
 	adminKeyStore := store.NewAdminKeyStore(db)
+	adminArtifactStore := store.NewAdminArtifactStore(db)
 	enrollGen.SetAdminKeyStore(adminKeyStore)
+	enrollGen.SetAdminArtifactStore(adminArtifactStore)
 
 	// Initialize cleanup scanner (project dir is parent of data dir)
 	projectDir := filepath.Dir(filepath.Dir(cfg.DataDir)) // Go up from v2/data to client
@@ -202,6 +215,7 @@ func New(cfg config.Config) (*Server, error) {
 		providers:           providerAccounts,
 		artifacts:           artifacts,
 		credentials:         credentials,
+		appliedConfigs:      appliedConfigs,
 		providerRegistry:    providerRegistry,
 		authenticator:       authenticator,
 		authMW:              authMW,
@@ -228,6 +242,19 @@ func New(cfg config.Config) (*Server, error) {
 
 	// Initialize activation manager for auto-activation flow
 	s.activationManager = NewActivationManager(s)
+
+	// Initialize observability cache (30 second TTL)
+	s.obsCache = NewObservabilityCache(30 * time.Second)
+
+	// Initialize background health poller for automatic node status updates
+	s.healthPoller = NewNodeHealthPoller(nodes, networkObs, NodeHealthPollerConfig{
+		Interval:    15 * time.Second,
+		Timeout:     5 * time.Second,
+		MaxParallel: 10,
+	})
+
+	// Initialize binary update manager
+	s.updateManager = NewBinaryUpdateManager()
 
 	s.setupRoutes()
 
@@ -302,6 +329,7 @@ func (s *Server) setupRoutes() {
 	s.router.Get("/admin/keys", s.authMW.RequireSession(s.handleAdminKeysPage))
 	s.router.Get("/admin/artifacts", s.authMW.RequireSession(s.handleAdminArtifactsPage))
 	s.router.Get("/admin/audit", s.authMW.RequireSession(s.handleAdminAuditPage))
+	s.router.Get("/admin/applied-configs", s.authMW.RequireSession(s.handleAdminAppliedConfigsPage))
 
 	// Binaries Page
 	s.router.Get("/binaries", s.authMW.RequireSession(s.handleBinariesPage))
@@ -361,6 +389,7 @@ func (s *Server) setupRoutes() {
 
 	// Provision API (complete flow)
 	api.Post("/provision/cloud", s.authMW.RequireAuth(s.handleAPIProvisionCloud))
+	api.Post("/provision/cloud-with-activation", s.authMW.RequireAuth(s.handleAPIProvisionCloudWithActivation))
 
 	// Replace node API
 	api.Post("/nodes/*/replace", s.authMW.RequireAuth(s.handleAPINodeReplace))
@@ -372,6 +401,22 @@ func (s *Server) setupRoutes() {
 	api.Get("/nodes/*/verify", s.authMW.RequireAuth(s.handleAPINodeVerify))
 	api.Post("/nodes/*/sync-identity", s.authMW.RequireAuth(s.handleAPINodeSyncIdentity))
 	api.Get("/nodes/*/probe", s.authMW.RequireAuth(s.handleAPINodeProbe))
+	api.Get("/nodes/*/observability", s.authMW.RequireAuth(s.handleAPINodeObservability))
+
+	// Network configuration API
+	api.Post("/nodes/*/configure-network", s.authMW.RequireAuth(s.handleAPIConfigureNetwork))
+	api.Get("/nodes/*/network-status", s.authMW.RequireAuth(s.handleAPINetworkStatus))
+
+	// Binary update API
+	api.Post("/nodes/*/update-binary", s.authMW.RequireAuth(s.handleAPINodeUpdateBinary))
+	api.Get("/nodes/*/update-progress", s.authMW.RequireAuth(s.handleAPINodeUpdateProgress))
+	api.Post("/nodes/batch-update-binary", s.authMW.RequireAuth(s.handleAPIBatchUpdateBinary))
+
+	// Gossip & Network Sync API
+	api.Post("/network/sync", s.authMW.RequireAuth(s.handleAPINetworkSync))
+	api.Get("/network/gossip-status", s.authMW.RequireAuth(s.handleAPIGossipStatus))
+	api.Get("/network/sync-history", s.authMW.RequireAuth(s.handleAPINetworkSyncHistory))
+	api.Post("/network/broadcast-add-node", s.authMW.RequireAuth(s.handleAPIBroadcastAddNode))
 
 	// SSH connectivity API (used for enrollment deployment, not installation)
 	// Note: /api/install/run removed - cloud-init handles Docker installation during provisioning
@@ -396,10 +441,20 @@ func (s *Server) setupRoutes() {
 	adminAPI.Post("/artifacts/*/verify", s.authMW.RequireAuth(s.handleAPIAdminArtifactVerify))
 	adminAPI.Post("/artifacts/add-node", s.authMW.RequireAuth(s.handleAPIAdminAddNode))
 	adminAPI.Post("/artifacts/revoke-node", s.authMW.RequireAuth(s.handleAPIAdminRevokeNode))
+	adminAPI.Post("/artifacts/*/broadcast", s.authMW.RequireAuth(s.handleAPIAdminBroadcastArtifact))
+	adminAPI.Post("/broadcast/add-node", s.authMW.RequireAuth(s.handleAPIAdminCreateAndBroadcastAddNode))
+	adminAPI.Post("/broadcast/revoke-node", s.authMW.RequireAuth(s.handleAPIAdminCreateAndBroadcastRevokeNode))
 	adminAPI.Get("/audit", s.authMW.RequireAuth(s.handleAPIAdminAuditList))
 	adminAPI.Get("/audit/verify", s.authMW.RequireAuth(s.handleAPIAdminAuditVerify))
 	adminAPI.Get("/audit/export", s.authMW.RequireAuth(s.handleAPIAdminAuditExport))
 	adminAPI.Get("/epochs", s.authMW.RequireAuth(s.handleAPIAdminEpochStatus))
+
+	// Applied configs API (crisis response)
+	adminAPI.Get("/applied-configs", s.authMW.RequireAuth(s.handleAPIAdminAppliedConfigsList))
+	adminAPI.Get("/applied-configs/*", s.authMW.RequireAuth(s.handleAPIAdminAppliedConfigGet))
+	adminAPI.Post("/applied-configs", s.authMW.RequireAuth(s.handleAPIAdminAppliedConfigCreate))
+	adminAPI.Post("/applied-configs/*/broadcast", s.authMW.RequireAuth(s.handleAPIAdminAppliedConfigBroadcast))
+	adminAPI.Post("/applied-configs/*/revoke", s.authMW.RequireAuth(s.handleAPIAdminAppliedConfigRevoke))
 
 	// Binary artifacts API
 	api.Get("/binaries", s.authMW.RequireAuth(s.handleAPIBinariesList))
@@ -412,6 +467,11 @@ func (s *Server) setupRoutes() {
 	// Auto-activation API
 	api.Post("/activation/start", s.authMW.RequireAuth(s.handleAPIActivationStart))
 	api.Get("/activation/progress/*", s.authMW.RequireAuth(s.handleAPIActivationProgress))
+
+	// Observability API (pull-based node health/stats)
+	api.Get("/nodes/*/pull-status", s.authMW.RequireAuth(s.handleAPINodePullStatus))
+	api.Post("/nodes/pull-all", s.authMW.RequireAuth(s.handleAPINodesPullAll))
+	api.Post("/observability/cache/clear", s.authMW.RequireAuth(s.handleAPIObservabilityCacheClear))
 }
 
 // Run starts the HTTP server and blocks until it's shut down.
@@ -430,6 +490,9 @@ func (s *Server) Run() error {
 
 	// Start WebSocket hub
 	go s.wsHub.Run(s.stopCh)
+
+	// Start background health poller for automatic node status updates
+	go s.healthPoller.Start()
 
 	log.Printf("MESHX Manager %s listening on http://%s", version.Get().String(), s.config.BindAddr)
 
@@ -454,6 +517,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	// Stop background services
 	close(s.stopCh)
+
+	// Stop health poller
+	if s.healthPoller != nil {
+		s.healthPoller.Stop()
+	}
 
 	// Close database
 	if s.db != nil {
@@ -872,7 +940,8 @@ func (s *Server) handleNodeDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleNodeDelete deletes a node.
+// handleNodeDelete deletes a node and all related data.
+// Supports optional cloud resource deletion via ?delete_cloud=true query parameter.
 func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	operator := auth.GetOperatorFromContext(r.Context())
 
@@ -895,14 +964,80 @@ func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nodeName := node.Name
-	if err := s.nodes.Delete(nodeID); err != nil {
-		s.audit.LogFailure(operator, "node_delete", "node", nodeID, "failed to delete node", err.Error())
+
+	// Check if cloud resource deletion is requested
+	var cloudDeleted bool
+	deleteCloud := r.URL.Query().Get("delete_cloud") == "true" || r.FormValue("delete_cloud") == "true"
+	if deleteCloud && node.ProviderAccountID != "" && node.ProviderID != "" {
+		if err := s.deleteCloudResource(node); err != nil {
+			s.audit.LogFailure(operator, "CLOUD_DELETE", "node", nodeID,
+				fmt.Sprintf("Failed to delete cloud resource for %s", nodeName), err.Error())
+			// Continue with database deletion even if cloud delete fails
+		} else {
+			cloudDeleted = true
+			s.audit.LogSuccess(operator, "CLOUD_DELETE", "node", nodeID,
+				fmt.Sprintf("Deleted cloud resource %s on %s", node.ProviderID, node.Provider))
+		}
+	}
+
+	// Use cascade delete to remove node and related data
+	summary, err := s.nodes.DeleteWithCascade(nodeID)
+	if err != nil {
+		s.audit.LogFailure(operator, "NODE_DELETE", "node", nodeID, "Failed to delete node", err.Error())
 		respondError(w, r, http.StatusInternalServerError, "Failed to delete node: "+err.Error(), "", "/nodes")
 		return
 	}
 
-	s.audit.LogSuccess(operator, "node_delete", "node", nodeID, "deleted node "+nodeName)
-	respondAction(w, r, true, "Node '"+nodeName+"' deleted successfully", "/nodes", nil)
+	summary.CloudResourceDeleted = cloudDeleted
+
+	s.audit.LogSuccess(operator, "NODE_DELETE", "node", nodeID,
+		fmt.Sprintf("Deleted node %s (artifacts: %d, admin_artifacts: %d, cloud: %v)",
+			nodeName, summary.ArtifactsDeleted, summary.AdminArtifactsUpdated, cloudDeleted))
+
+	if wantsJSON(r) {
+		jsonResponse(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"message": fmt.Sprintf("Node '%s' deleted successfully", nodeName),
+			"summary": summary,
+		})
+		return
+	}
+
+	respondAction(w, r, true, fmt.Sprintf("Node '%s' deleted successfully", nodeName), "/nodes", nil)
+}
+
+// deleteCloudResource deletes the cloud server for a node.
+func (s *Server) deleteCloudResource(node *store.Node) error {
+	if node.ProviderAccountID == "" || node.ProviderID == "" {
+		return fmt.Errorf("node has no cloud resource to delete")
+	}
+
+	account, err := s.providers.Get(node.ProviderAccountID)
+	if err != nil || account == nil {
+		return fmt.Errorf("provider account not found: %s", node.ProviderAccountID)
+	}
+
+	// Get credentials
+	token, err := s.credentials.GetToken(account.ID)
+	if err != nil || token == "" {
+		return fmt.Errorf("provider credentials not found")
+	}
+
+	// Create provider instance
+	prov, err := provider.CreateProvider(string(account.Provider), token)
+	if err != nil {
+		return fmt.Errorf("create provider: %w", err)
+	}
+
+	// Delete the server
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	if err := prov.DeleteServer(ctx, node.ProviderID); err != nil {
+		return fmt.Errorf("delete server: %w", err)
+	}
+
+	return nil
 }
 
 // handleNodeEditPage shows the node edit form.
@@ -961,6 +1096,20 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 	node.Region = r.FormValue("region")
 	node.GroupID = r.FormValue("group_id")
 	node.AutoSeed = r.FormValue("auto_seed") == "true"
+	node.IPAddress = strings.TrimSpace(r.FormValue("ip_address"))
+
+	// Handle public key update for relay/exit nodes
+	if newPublicKey := strings.TrimSpace(r.FormValue("public_key")); newPublicKey != "" {
+		if node.Role == store.NodeRoleRelay || node.Role == store.NodeRoleExit {
+			if err := s.nodes.UpdatePublicKey(nodeID, newPublicKey); err != nil {
+				s.audit.LogFailure(operator, "node_update", "node", nodeID, "failed to update public key", err.Error())
+				respondError(w, r, http.StatusBadRequest, "Failed to update public key: "+err.Error(), "", "/nodes/"+nodeID+"/edit")
+				return
+			}
+			// Refresh node to get normalized public key
+			node, _ = s.nodes.Get(nodeID)
+		}
+	}
 
 	if err := s.nodes.Update(node); err != nil {
 		s.audit.LogFailure(operator, "node_update", "node", nodeID, "failed to update node", err.Error())
@@ -1123,6 +1272,14 @@ func (s *Server) handleAPINodesList(w http.ResponseWriter, r *http.Request) {
 // handleAPINodeGet returns a single node as JSON.
 func (s *Server) handleAPINodeGet(w http.ResponseWriter, r *http.Request) {
 	nodeID := strings.TrimPrefix(r.URL.Path, "/api/nodes/")
+
+	// Only handle simple /api/nodes/{id} paths - reject paths with additional segments
+	// This prevents this handler from matching paths like /api/nodes/{id}/verify
+	if strings.Contains(nodeID, "/") {
+		http.NotFound(w, r)
+		return
+	}
+
 	node, _ := s.nodes.Get(nodeID)
 	if node == nil {
 		http.NotFound(w, r)
@@ -2458,53 +2615,76 @@ func (s *Server) handleAPIEnrollmentDeploy(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	// Create a deploy script that writes the artifact and starts the service
+	// Create a deploy script that writes the artifact and starts the native binary service
 	// The script waits for cloud-init to complete and handles missing files gracefully
 	deployScript := fmt.Sprintf(`
 set -e
 
-echo "=== MESHX Deployment Script ==="
+echo "=== MESHX Deployment Script (Native Binary) ==="
 
-# Wait for cloud-init to complete (max 2 minutes)
-echo "Waiting for cloud-init to complete..."
-for i in $(seq 1 24); do
-    if [ -f /var/lib/cloud/instance/boot-finished ]; then
-        echo "Cloud-init completed."
+# Wait for MESHX cloud-init to complete (max 3 minutes)
+# Cloud-init creates /var/lib/meshx/.cloud-init-complete marker when done
+echo "Step 1: Waiting for cloud-init to complete..."
+for i in $(seq 1 36); do
+    if [ -f /var/lib/meshx/.cloud-init-complete ]; then
+        echo "MESHX cloud-init completed successfully."
         break
     fi
-    if [ $i -eq 24 ]; then
-        echo "Warning: Cloud-init did not complete within timeout, proceeding anyway..."
+    # Also check for general cloud-init completion
+    if [ -f /var/lib/cloud/instance/boot-finished ]; then
+        echo "General cloud-init completed. Checking MESHX setup..."
+        sleep 5
+    fi
+    if [ $i -eq 36 ]; then
+        echo "Warning: MESHX cloud-init marker not found within timeout."
+        echo "Checking if binary and service exist anyway..."
     fi
     sleep 5
 done
 
-# Check if Docker is installed
-if ! command -v docker &> /dev/null; then
-    echo "ERROR: Docker is not installed. Cloud-init may have failed."
+# Check if MESHX binary exists
+echo "Step 2: Checking MESHX binary..."
+if [ -f /usr/local/bin/meshx-%s ]; then
+    echo "MESHX %s binary found."
+else
+    echo "ERROR: MESHX binary not found at /usr/local/bin/meshx-%s"
+    echo "Cloud-init may have failed. Checking cloud-init logs..."
+    tail -50 /var/log/cloud-init-output.log 2>/dev/null || echo "Could not read cloud-init logs"
     exit 1
 fi
 
 # Check if MESHX directories exist
+echo "Step 3: Checking MESHX directories..."
 if [ ! -d /etc/meshx ]; then
     echo "Creating /etc/meshx directory..."
     sudo mkdir -p /etc/meshx
 fi
-# Ensure correct permissions for container to write identity key
-sudo chmod 777 /etc/meshx
+sudo chmod 700 /etc/meshx
 
 # Write enrollment artifact
-echo "Writing enrollment artifact..."
+echo "Step 4: Writing enrollment artifact..."
 sudo tee /etc/meshx/enrollment.json > /dev/null << 'ARTIFACT_EOF'
 %s
 ARTIFACT_EOF
+sudo chmod 600 /etc/meshx/enrollment.json
+echo "Enrollment artifact written."
 
 # Check if config exists, create minimal one if not
+echo "Step 5: Configuring node..."
 if [ ! -f /etc/meshx/config.yaml ]; then
     echo "Config file not found, creating minimal config..."
     sudo tee /etc/meshx/config.yaml > /dev/null << 'CONFIG_EOF'
 node:
   name: "%s"
   role: "%s"
+  region: "%s"
+
+health:
+  addr: 127.0.0.1:8080
+
+metrics:
+  addr: 127.0.0.1:9090
+
 waiting_for_activation: false
 enabled: true
 CONFIG_EOF
@@ -2515,29 +2695,35 @@ else
 fi
 
 # Check if systemd service exists
+echo "Step 6: Checking systemd service..."
 if [ ! -f /etc/systemd/system/meshx.service ]; then
     echo "Service file not found, creating it..."
     sudo tee /etc/systemd/system/meshx.service > /dev/null << 'SERVICE_EOF'
 [Unit]
-Description=MESHX Node
-After=network-online.target docker.service
+Description=MESHX %s Node
+Documentation=https://github.com/iRavenIO/MESHX
+After=network-online.target
 Wants=network-online.target
-Requires=docker.service
 
 [Service]
 Type=simple
+User=root
+ExecStart=/usr/local/bin/meshx-%s \
+    --config /etc/meshx/config.yaml \
+    --health 127.0.0.1:8080 \
+    --metrics 127.0.0.1:9090
 Restart=always
 RestartSec=10
-ExecStartPre=-/usr/bin/docker stop meshx
-ExecStartPre=-/usr/bin/docker rm meshx
-ExecStart=/usr/bin/docker run --rm --name meshx \
-    --network host \
-    --cap-add NET_ADMIN \
-    -v /etc/meshx:/etc/meshx \
-    -v /var/lib/meshx:/var/lib/meshx \
-    -v /var/log/meshx:/var/log/meshx \
-    koushamad/meshx-%s:latest
-ExecStop=/usr/bin/docker stop meshx
+
+# Hardening
+NoNewPrivileges=false
+ProtectSystem=full
+ProtectHome=true
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=meshx
 
 [Install]
 WantedBy=multi-user.target
@@ -2546,7 +2732,7 @@ SERVICE_EOF
 fi
 
 # Enable and start the service
-echo "Enabling and starting MESHX service..."
+echo "Step 7: Starting MESHX service..."
 sudo systemctl enable meshx.service
 sudo systemctl start meshx.service
 
@@ -2554,17 +2740,23 @@ sudo systemctl start meshx.service
 sleep 3
 
 # Check service status
-echo "Checking service status..."
+echo "Step 8: Verifying service status..."
 if sudo systemctl is-active --quiet meshx.service; then
-    echo "SUCCESS: MESHX service is running"
+    echo "SUCCESS: MESHX %s service is running"
 else
     echo "Service status:"
     sudo systemctl status meshx.service --no-pager || true
+    echo "Checking journal logs..."
+    sudo journalctl -u meshx --no-pager -n 20 || true
     echo "WARNING: Service may not be running yet, but deployment completed"
 fi
 
 echo "=== Deployment Complete ==="
-`, string(artifactJSON), node.Name, string(node.Role), string(node.Role))
+`, string(node.Role), string(node.Role), string(node.Role),
+		string(artifactJSON),
+		node.Name, string(node.Role), node.Region,
+		strings.ToUpper(string(node.Role[:1]))+string(node.Role[1:]), string(node.Role),
+		string(node.Role))
 
 	deployCtx, deployCancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer deployCancel()
@@ -2800,6 +2992,7 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		Tags              []string `json:"tags,omitempty"`
 		UserData          string   `json:"user_data,omitempty"`
 		BinaryVersion     string   `json:"binary_version,omitempty"` // "dev", "latest", "v1.0.0"
+		AutoSeed          bool     `json:"auto_seed"`                // Include this node in client seeds
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -2921,6 +3114,7 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		ProviderAccountID: account.ID,
 		Status:            store.NodeStatusProvisioned, // Server created, awaiting installation
 		IPAddress:         activeServer.IPv4,
+		AutoSeed:          req.AutoSeed, // Include in client seeds if checked
 	}
 
 	if err := s.nodes.Create(node); err != nil {
@@ -2932,7 +3126,7 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 
 	// Log success
 	s.audit.LogSuccess(operator, "PROVISION_CLOUD", "node", node.ID,
-		fmt.Sprintf("Provisioned %s as %s in %s", nodeName, req.Role, req.Region))
+		fmt.Sprintf("Provisioned %s as %s in %s (auto_seed=%v)", nodeName, req.Role, req.Region, req.AutoSeed))
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -2943,8 +3137,460 @@ func (s *Server) handleAPIProvisionCloud(w http.ResponseWriter, r *http.Request)
 		"ipv4":      activeServer.IPv4,
 		"ipv6":      activeServer.IPv6,
 		"status":    node.Status,
-		"message":   "Server provisioned with Docker and MESHX image via cloud-init. Ready for enrollment.",
+		"message":   "Server provisioned with native binary via cloud-init. Ready for enrollment.",
 	})
+}
+
+// handleAPIProvisionCloudWithActivation handles complete cloud provisioning with auto-activation.
+// The flow is:
+// 1. FIRST: Create and sign enrollment artifact (YubiKey touch happens NOW)
+// 2. Create node record in database
+// 3. Provision VM on cloud provider
+// 4. Wait for VM and cloud-init to complete
+// 5. Deploy pre-signed artifact via SSH
+// 6. Start service
+// This ensures YubiKey touch happens immediately when user clicks, not after VM provisioning.
+func (s *Server) handleAPIProvisionCloudWithActivation(w http.ResponseWriter, r *http.Request) {
+	operator := auth.GetOperatorFromContext(r.Context())
+
+	var req struct {
+		ProviderAccountID string   `json:"provider_account_id"`
+		Region            string   `json:"region"`
+		Size              string   `json:"size"`
+		Image             string   `json:"image"`
+		Role              string   `json:"role"`
+		SSHKeyIDs         []string `json:"ssh_key_ids,omitempty"`
+		Tags              []string `json:"tags,omitempty"`
+		BinaryVersion     string   `json:"binary_version,omitempty"`
+		PIN               string   `json:"pin"`       // YubiKey PIN for signing
+		AutoSeed          bool     `json:"auto_seed"` // Include this node in client seeds
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.jsonError(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+
+	// Log request details including binary_version
+	log.Printf("[ProvisionWithActivation] Request received from %s (binary_version=%q, auto_seed=%v)", operator, req.BinaryVersion, req.AutoSeed)
+
+	// Validate required fields
+	if req.ProviderAccountID == "" || req.Region == "" || req.Size == "" || req.Image == "" {
+		s.jsonError(w, "provider_account_id, region, size, and image are required", http.StatusBadRequest)
+		return
+	}
+	if req.Role != "relay" && req.Role != "exit" {
+		s.jsonError(w, "role must be 'relay' or 'exit'", http.StatusBadRequest)
+		return
+	}
+	if req.PIN == "" {
+		s.jsonError(w, "pin is required for auto-activation", http.StatusBadRequest)
+		return
+	}
+
+	// Get provider account
+	account, err := s.providers.Get(req.ProviderAccountID)
+	if err != nil || account == nil {
+		s.jsonError(w, "Provider account not found", http.StatusNotFound)
+		return
+	}
+
+	// Generate node name
+	nodeName, err := s.namingAllocator.GenerateName(account.Provider, account.Slug, req.Region, store.NodeRole(req.Role))
+	if err != nil {
+		s.jsonError(w, "Failed to generate node name: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Get country for region
+	countryCode := getCountryForRegion(string(account.Provider), req.Region)
+
+	// STEP 1: Create node record first (we need the ID for the artifact)
+	log.Printf("[ProvisionWithActivation] Step 1: Creating node record for %s (auto_seed=%v, binary_version=%s)", nodeName, req.AutoSeed, req.BinaryVersion)
+	node := &store.Node{
+		Name:              nodeName,
+		Role:              store.NodeRole(req.Role),
+		Platform:          "server",
+		Region:            req.Region,
+		Country:           countryCode,
+		Provider:          string(account.Provider),
+		ProviderAccountID: account.ID,
+		Status:            store.NodeStatusNotEnrolled, // Initial state until VM is provisioned
+		AutoSeed:          req.AutoSeed,                // Include in client seeds if checked
+	}
+
+	if err := s.nodes.Create(node); err != nil {
+		s.jsonError(w, "Failed to create node record: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// STEP 2: Create and sign enrollment artifact (YubiKey touch happens NOW)
+	log.Printf("[ProvisionWithActivation] Step 2: Creating enrollment artifact - TOUCH YUBIKEY NOW")
+	enrollReq := enrollment.EnrollmentRequest{
+		NodeID:            node.ID,
+		NodeName:          nodeName,
+		Role:              node.Role,
+		Platform:          "linux",
+		Region:            req.Region,
+		Country:           countryCode,
+		Rationale:         fmt.Sprintf("Auto-activation for cloud-provisioned node %s", nodeName),
+		Operator:          operator,
+		ProviderAccountID: account.ID,
+	}
+
+	artifact, err := s.enrollmentGenerator.CreateEnrollmentArtifact(enrollReq, req.PIN)
+	if err != nil {
+		// Clean up: delete the node record since artifact creation failed
+		s.nodes.Delete(node.ID)
+		s.jsonError(w, "Failed to create/sign artifact (YubiKey touch may have timed out): "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("[ProvisionWithActivation] Artifact created and signed successfully")
+
+	// Serialize artifact for deployment
+	artifactJSON, err := json.Marshal(artifact)
+	if err != nil {
+		s.nodes.Delete(node.ID)
+		s.jsonError(w, "Failed to serialize artifact", http.StatusInternalServerError)
+		return
+	}
+
+	// STEP 3: Get credentials and create provider instance
+	log.Printf("[ProvisionWithActivation] Step 3: Provisioning VM on %s", account.Provider)
+	token, err := s.credentials.GetToken(account.ID)
+	if err != nil || token == "" {
+		s.nodes.Delete(node.ID)
+		s.jsonError(w, "Provider credentials not found", http.StatusInternalServerError)
+		return
+	}
+
+	prov, err := provider.CreateProvider(string(account.Provider), token)
+	if err != nil {
+		s.nodes.Delete(node.ID)
+		s.jsonError(w, "Failed to create provider: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Validate and log binary version
+	binaryVersion := req.BinaryVersion
+	if binaryVersion == "" {
+		log.Printf("[ProvisionWithActivation] WARNING: binary_version was empty, defaulting to 'latest'")
+		binaryVersion = "latest"
+	}
+
+	// Generate cloud-init script
+	cloudInitCfg := provider.CloudInitConfig{
+		NodeName:      nodeName,
+		NodeRole:      req.Role,
+		Region:        req.Region,
+		BinaryVersion: binaryVersion, // Use validated version
+	}
+	userData := provider.GenerateCloudInit(cloudInitCfg)
+
+	// Build server spec
+	spec := provider.ServerSpec{
+		Name:      nodeName,
+		Region:    req.Region,
+		Size:      req.Size,
+		Image:     req.Image,
+		SSHKeyIDs: req.SSHKeyIDs,
+		Tags:      append(req.Tags, "meshx", req.Role),
+		UserData:  userData,
+		IPv6:      true,
+	}
+
+	// STEP 4: Create server (this can take 1-2 minutes)
+	provisionCtx, provisionCancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer provisionCancel()
+
+	server, err := prov.CreateServer(provisionCtx, spec)
+	if err != nil {
+		s.nodes.Delete(node.ID)
+		s.audit.LogFailure(operator, "PROVISION_CLOUD_WITH_ACTIVATION", "provider", account.ID,
+			"Failed to provision server", err.Error())
+		s.jsonError(w, "Failed to create server: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Wait for server to be active
+	activeServer, err := prov.WaitForActive(provisionCtx, server.ID, 2*time.Minute)
+	if err != nil {
+		s.nodes.Delete(node.ID)
+		s.audit.LogFailure(operator, "PROVISION_CLOUD_WITH_ACTIVATION", "provider", account.ID,
+			"Server created but failed to become active", err.Error())
+		s.jsonError(w, "Server created but failed to become active: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Update node with server details
+	node.ProviderID = activeServer.ID
+	node.IPAddress = activeServer.IPv4
+	node.Status = store.NodeStatusProvisioned
+	if err := s.nodes.Update(node); err != nil {
+		log.Printf("[ProvisionWithActivation] Warning: failed to update node: %v", err)
+	}
+
+	log.Printf("[ProvisionWithActivation] VM provisioned: %s (%s)", nodeName, activeServer.IPv4)
+
+	// STEP 5: Start background deployment (SSH may take time for cloud-init)
+	// We'll return success immediately and let activation continue in background
+	go s.completeActivationInBackground(node, artifactJSON, account, operator)
+
+	s.audit.LogSuccess(operator, "PROVISION_CLOUD_WITH_ACTIVATION", "node", node.ID,
+		fmt.Sprintf("Provisioned and started activation for %s in %s", nodeName, req.Region))
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":   true,
+		"node_id":   node.ID,
+		"node_name": nodeName,
+		"server_id": activeServer.ID,
+		"ipv4":      activeServer.IPv4,
+		"ipv6":      activeServer.IPv6,
+		"status":    "provisioned",
+		"message":   "Server provisioned and artifact signed. Background activation in progress.",
+	})
+}
+
+// completeActivationInBackground handles SSH deployment after VM provisioning.
+func (s *Server) completeActivationInBackground(node *store.Node, artifactJSON []byte, account *store.ProviderAccount, operator string) {
+	ctx := context.Background()
+	log.Printf("[ActivationBG] Starting background activation for %s (%s)", node.Name, node.IPAddress)
+
+	// Get SSH settings
+	sshUser := "root"
+	if account.SSHUser != "" {
+		sshUser = account.SSHUser
+	}
+
+	// Set SSH key path from provider account
+	if account.SSHKeyPath != "" {
+		log.Printf("[ActivationBG] Using SSH key: %s", account.SSHKeyPath)
+		s.sshClient.SetKeyPath(account.SSHKeyPath)
+	}
+
+	// Wait for SSH to be ready (cloud-init may still be running)
+	log.Printf("[ActivationBG] Waiting for SSH on %s@%s", sshUser, node.IPAddress)
+	deadline := time.Now().Add(5 * time.Minute)
+	sshReady := false
+	attempt := 0
+
+	for time.Now().Before(deadline) {
+		attempt++
+		result, err := s.sshClient.Preflight(ctx, node.IPAddress, 22, sshUser)
+		if err == nil && result.Success {
+			log.Printf("[ActivationBG] SSH ready on attempt %d", attempt)
+			sshReady = true
+			break
+		}
+
+		// Log the failure reason
+		if err != nil {
+			log.Printf("[ActivationBG] SSH attempt %d failed: %v", attempt, err)
+		} else if result != nil {
+			log.Printf("[ActivationBG] SSH attempt %d: success=%v, error=%s", attempt, result.Success, result.Error)
+		}
+
+		// Auto-accept host key for new cloud-provisioned nodes
+		if result != nil && result.HostKey != nil && !result.HostKey.Known {
+			log.Printf("[ActivationBG] Confirming host key for %s", node.IPAddress)
+			if err := s.sshClient.ConfirmHostKey(node.IPAddress, result.HostKey.Fingerprint, result.HostKey.KeyType); err == nil {
+				log.Printf("[ActivationBG] Host key confirmed, retrying...")
+				result2, err2 := s.sshClient.Preflight(ctx, node.IPAddress, 22, sshUser)
+				if err2 == nil && result2.Success {
+					log.Printf("[ActivationBG] SSH ready after host key confirmation")
+					sshReady = true
+					break
+				}
+				if err2 != nil {
+					log.Printf("[ActivationBG] Retry after host key failed: %v", err2)
+				} else if result2 != nil {
+					log.Printf("[ActivationBG] Retry after host key: success=%v, error=%s", result2.Success, result2.Error)
+				}
+			} else {
+				log.Printf("[ActivationBG] Failed to confirm host key: %v", err)
+			}
+		}
+
+		time.Sleep(10 * time.Second)
+	}
+
+	if !sshReady {
+		log.Printf("[ActivationBG] SSH timeout for %s", node.Name)
+		s.audit.LogFailure(operator, "ACTIVATION_BG", "node", node.ID, "SSH not ready after timeout", "")
+		return
+	}
+
+	log.Printf("[ActivationBG] SSH ready, waiting for cloud-init")
+
+	// Wait for cloud-init to complete
+	deadline = time.Now().Add(3 * time.Minute)
+	cloudInitDone := false
+
+	for time.Now().Before(deadline) {
+		steps := []ssh.ExecStep{
+			{Name: "check_marker", Command: "test -f /var/lib/meshx/.cloud-init-complete && echo 'ready'", Timeout: 10 * time.Second},
+		}
+		results, err := s.sshClient.ExecuteSteps(ctx, node.IPAddress, 22, sshUser, steps, nil)
+		if err == nil && len(results) > 0 && results[0].Success && strings.Contains(results[0].Output, "ready") {
+			cloudInitDone = true
+			break
+		}
+		time.Sleep(10 * time.Second)
+	}
+
+	if !cloudInitDone {
+		log.Printf("[ActivationBG] Cloud-init timeout for %s", node.Name)
+		s.audit.LogFailure(operator, "ACTIVATION_BG", "node", node.ID, "Cloud-init did not complete", "")
+		return
+	}
+
+	log.Printf("[ActivationBG] Cloud-init complete, deploying artifact")
+
+	// Get admin public key for node verification
+	adminPubKeyHex := s.enrollmentGenerator.GetAdminPublicKeyHex()
+	if adminPubKeyHex == "" {
+		log.Printf("[ActivationBG] Warning: No admin public key available")
+	}
+
+	// Deploy the pre-signed artifact
+	artifactStr := strings.ReplaceAll(string(artifactJSON), "'", "'\\''")
+	deploySteps := []ssh.ExecStep{
+		{
+			Name:    "write_artifact",
+			Command: fmt.Sprintf("echo '%s' | sudo tee /etc/meshx/enrollment.json > /dev/null", artifactStr),
+			Timeout: 30 * time.Second,
+		},
+		{
+			Name:    "set_permissions",
+			Command: "sudo chmod 600 /etc/meshx/enrollment.json",
+			Timeout: 10 * time.Second,
+		},
+	}
+
+	// Add admin public key file creation if we have the key
+	if adminPubKeyHex != "" {
+		deploySteps = append(deploySteps, ssh.ExecStep{
+			Name:    "write_admin_pubkey",
+			Command: fmt.Sprintf("echo '%s' | sudo tee /etc/meshx/admin.pub > /dev/null && sudo chmod 644 /etc/meshx/admin.pub", adminPubKeyHex),
+			Timeout: 10 * time.Second,
+		})
+	}
+
+	// Continue with remaining steps
+	deploySteps = append(deploySteps,
+		ssh.ExecStep{
+			Name:    "update_config",
+			Command: "sudo sed -i 's/waiting_for_activation: true/waiting_for_activation: false/' /etc/meshx/config.yaml && sudo sed -i 's/enabled: false/enabled: true/' /etc/meshx/config.yaml",
+			Timeout: 10 * time.Second,
+		},
+		ssh.ExecStep{
+			Name:    "enable_service",
+			Command: "sudo systemctl enable meshx",
+			Timeout: 30 * time.Second,
+		},
+		ssh.ExecStep{
+			Name:    "start_service",
+			Command: "sudo systemctl start meshx",
+			Timeout: 30 * time.Second,
+		},
+	)
+
+	results, err := s.sshClient.ExecuteSteps(ctx, node.IPAddress, 22, sshUser, deploySteps, func(sr ssh.StepResult) {
+		log.Printf("[ActivationBG] Step %s: success=%v", sr.Step, sr.Success)
+	})
+
+	if err != nil {
+		log.Printf("[ActivationBG] Deploy failed: %v", err)
+		s.audit.LogFailure(operator, "ACTIVATION_BG", "node", node.ID, "Deployment failed", err.Error())
+		return
+	}
+
+	for _, r := range results {
+		if !r.Success {
+			log.Printf("[ActivationBG] Step %s failed: %s", r.Step, r.Error)
+			s.audit.LogFailure(operator, "ACTIVATION_BG", "node", node.ID, fmt.Sprintf("Step %s failed", r.Step), r.Error)
+			return
+		}
+	}
+
+	// Update node status
+	s.nodes.TransitionStatus(node.ID, store.NodeStatusActivated)
+	log.Printf("[ActivationBG] Node %s activated successfully!", node.Name)
+	s.audit.LogSuccess(operator, "ACTIVATION_BG", "node", node.ID, fmt.Sprintf("Activated node %s", node.Name))
+
+	// STEP 6: Verify port 4433 is listening (post-start check)
+	log.Printf("[ActivationBG] Verifying service is listening on port 4433...")
+	time.Sleep(3 * time.Second) // Give service time to bind
+
+	verifySteps := []ssh.ExecStep{
+		{
+			Name:    "verify_port",
+			Command: "ss -tuln | grep ':4433' || echo 'PORT_NOT_LISTENING'",
+			Timeout: 10 * time.Second,
+		},
+	}
+
+	verifyResults, err := s.sshClient.ExecuteSteps(ctx, node.IPAddress, 22, sshUser, verifySteps, nil)
+	if err != nil {
+		log.Printf("[ActivationBG] Warning: Failed to verify port 4433: %v", err)
+	} else if len(verifyResults) > 0 && verifyResults[0].Success {
+		if strings.Contains(verifyResults[0].Output, "PORT_NOT_LISTENING") {
+			log.Printf("[ActivationBG] WARNING: Port 4433 is NOT listening! Service may not be functioning correctly.")
+			log.Printf("[ActivationBG] Check journalctl -u meshx for errors")
+			s.audit.LogFailure(operator, "ACTIVATION_BG_VERIFY", "node", node.ID, "Port 4433 not listening after service start", "")
+		} else {
+			log.Printf("[ActivationBG] Port 4433 is listening: %s", strings.TrimSpace(verifyResults[0].Output))
+		}
+	}
+
+	// STEP 7: Retrieve and store the node's public key
+	// The node generates its own identity key on first start. We need to retrieve
+	// the public key so it can be included in client enrollment bundles.
+	log.Printf("[ActivationBG] Waiting for node to generate identity...")
+	time.Sleep(5 * time.Second) // Give the service time to start and generate key
+
+	// Read the identity key file (ed25519: 64 bytes = 32 byte seed + 32 byte public key)
+	// The public key is the last 32 bytes, which we can extract with xxd
+	pubKeySteps := []ssh.ExecStep{
+		{
+			Name:    "read_pubkey",
+			Command: "xxd -p /var/lib/meshx/identity.key | tr -d '\\n' | tail -c 64",
+			Timeout: 10 * time.Second,
+		},
+	}
+
+	pubKeyResults, err := s.sshClient.ExecuteSteps(ctx, node.IPAddress, 22, sshUser, pubKeySteps, nil)
+	if err != nil {
+		log.Printf("[ActivationBG] Failed to read public key: %v", err)
+		s.audit.LogFailure(operator, "ACTIVATION_BG_PUBKEY", "node", node.ID, "Failed to read public key", err.Error())
+		return
+	}
+
+	if len(pubKeyResults) > 0 && pubKeyResults[0].Success {
+		pubKeyHex := strings.TrimSpace(pubKeyResults[0].Output)
+		if len(pubKeyHex) == 64 {
+			log.Printf("[ActivationBG] Retrieved public key: %s...", pubKeyHex[:16])
+			if err := s.nodes.UpdatePublicKey(node.ID, pubKeyHex); err != nil {
+				log.Printf("[ActivationBG] Failed to store public key: %v", err)
+				s.audit.LogFailure(operator, "ACTIVATION_BG_PUBKEY", "node", node.ID, "Failed to store public key", err.Error())
+			} else {
+				log.Printf("[ActivationBG] Public key stored successfully for node %s", node.Name)
+				s.audit.LogSuccess(operator, "ACTIVATION_BG_PUBKEY", "node", node.ID, "Public key retrieved and stored")
+			}
+		} else {
+			log.Printf("[ActivationBG] Invalid public key length: %d (expected 64)", len(pubKeyHex))
+			s.audit.LogFailure(operator, "ACTIVATION_BG_PUBKEY", "node", node.ID,
+				fmt.Sprintf("Invalid public key length: %d", len(pubKeyHex)), pubKeyHex)
+		}
+	} else {
+		errMsg := ""
+		if len(pubKeyResults) > 0 {
+			errMsg = pubKeyResults[0].Error
+		}
+		log.Printf("[ActivationBG] Failed to read public key from node: %s", errMsg)
+		s.audit.LogFailure(operator, "ACTIVATION_BG_PUBKEY", "node", node.ID, "Failed to read public key", errMsg)
+	}
 }
 
 // handleAPINodeReplace creates a replacement node.

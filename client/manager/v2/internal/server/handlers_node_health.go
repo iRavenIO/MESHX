@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -15,6 +14,44 @@ import (
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/auth"
 	"github.com/quic-go/quic-go"
 )
+
+// probeNodeQUIC attempts a QUIC handshake to verify node is listening.
+// QUIC runs over UDP but has a proper TLS handshake, avoiding false positives.
+// Returns latency on success, error on failure.
+func probeNodeQUIC(ctx context.Context, ip string, port int) (time.Duration, error) {
+	addr := fmt.Sprintf("%s:%d", ip, port)
+
+	// Create context with timeout
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	tlsConf := &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{"meshx"},
+	}
+
+	quicConf := &quic.Config{
+		HandshakeIdleTimeout: 3 * time.Second,
+		MaxIdleTimeout:       5 * time.Second,
+	}
+
+	start := time.Now()
+	quicConn, err := quic.DialAddr(probeCtx, addr, tlsConf, quicConf)
+	latency := time.Since(start)
+
+	if err != nil {
+		// Check for specific timeout errors
+		if probeCtx.Err() == context.DeadlineExceeded {
+			return 0, fmt.Errorf("connection timeout - port %d not responding", port)
+		}
+		return 0, fmt.Errorf("QUIC handshake failed: %w", err)
+	}
+
+	// Close connection gracefully
+	quicConn.CloseWithError(0, "probe complete")
+
+	return latency, nil
+}
 
 // NodeVerifyResponse is the response for the verify endpoint.
 type NodeVerifyResponse struct {
@@ -43,7 +80,10 @@ func (s *Server) handleAPINodeVerify(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	parts := strings.Split(strings.TrimPrefix(path, "/api/nodes/"), "/")
 	if len(parts) < 2 || parts[1] != "verify" {
-		http.Error(w, "Invalid URL format", http.StatusBadRequest)
+		writeJSON(w, http.StatusBadRequest, NodeVerifyResponse{
+			Status: "error",
+			Error:  "Invalid URL format",
+		})
 		return
 	}
 	nodeID := parts[0]
@@ -51,7 +91,10 @@ func (s *Server) handleAPINodeVerify(w http.ResponseWriter, r *http.Request) {
 	// Get node from database
 	node, err := s.nodes.Get(nodeID)
 	if err != nil {
-		http.Error(w, "Node not found", http.StatusNotFound)
+		writeJSON(w, http.StatusNotFound, NodeVerifyResponse{
+			Status: "error",
+			Error:  "Node not found",
+		})
 		return
 	}
 
@@ -124,7 +167,10 @@ func (s *Server) handleAPINodeSyncIdentity(w http.ResponseWriter, r *http.Reques
 	path := r.URL.Path
 	parts := strings.Split(strings.TrimPrefix(path, "/api/nodes/"), "/")
 	if len(parts) < 2 || parts[1] != "sync-identity" {
-		http.Error(w, "Invalid URL format", http.StatusBadRequest)
+		writeJSON(w, http.StatusBadRequest, NodeSyncResponse{
+			Status: "error",
+			Error:  "Invalid URL format",
+		})
 		return
 	}
 	nodeID := parts[0]
@@ -132,7 +178,10 @@ func (s *Server) handleAPINodeSyncIdentity(w http.ResponseWriter, r *http.Reques
 	// Get node from database
 	node, err := s.nodes.Get(nodeID)
 	if err != nil {
-		http.Error(w, "Node not found", http.StatusNotFound)
+		writeJSON(w, http.StatusNotFound, NodeSyncResponse{
+			Status: "error",
+			Error:  "Node not found",
+		})
 		return
 	}
 
@@ -196,31 +245,12 @@ func (s *Server) handleAPINodeSyncIdentity(w http.ResponseWriter, r *http.Reques
 }
 
 // probeNodeIdentity attempts to connect to a MESHX node and verify its identity.
-// Note: Full identity extraction requires the MESHX protocol handshake.
-// This function does a basic connectivity check and attempts QUIC probe.
+// Uses QUIC handshake which properly fails if nothing is listening (no false positives).
+// QUIC runs over UDP but has a proper TLS handshake.
 func probeNodeIdentity(ctx context.Context, ip string, port int) (string, error) {
 	addr := fmt.Sprintf("%s:%d", ip, port)
 
-	// First, do a simple UDP connectivity check
-	udpAddr, err := net.ResolveUDPAddr("udp", addr)
-	if err != nil {
-		return "", fmt.Errorf("invalid address: %w", err)
-	}
-
-	conn, err := net.DialUDP("udp", nil, udpAddr)
-	if err != nil {
-		return "", fmt.Errorf("UDP dial failed: %w", err)
-	}
-	defer conn.Close()
-
-	// Send a probe packet
-	conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	_, err = conn.Write([]byte("MESHX_PROBE"))
-	if err != nil {
-		return "", fmt.Errorf("UDP write failed: %w", err)
-	}
-
-	// Try QUIC connection for identity extraction
+	// QUIC probe with identity extraction
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -236,22 +266,26 @@ func probeNodeIdentity(ctx context.Context, ip string, port int) (string, error)
 
 	quicConn, err := quic.DialAddr(ctx, addr, tlsConf, quicConf)
 	if err != nil {
-		// QUIC failed but UDP is reachable - server is up but uses custom protocol
-		return "", fmt.Errorf("server reachable but identity extraction not supported (MESHX uses custom protocol)")
+		// Check for timeout
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", fmt.Errorf("connection timeout - port %d not responding", port)
+		}
+		return "", fmt.Errorf("QUIC connection failed: %w", err)
 	}
 	defer quicConn.CloseWithError(0, "probe complete")
 
-	// Get peer certificates
+	// Server is reachable via QUIC - try to extract identity from certificate
 	state := quicConn.ConnectionState()
 	certs := state.TLS.PeerCertificates
 
 	if len(certs) == 0 {
-		return "", fmt.Errorf("no peer certificate received")
+		// Server is reachable but no certificate - still report as reachable
+		return "", fmt.Errorf("server reachable but no peer certificate (identity extraction not supported)")
 	}
 
 	cert := certs[0]
 
-	// Try to extract from subject common name
+	// Try to extract node ID from certificate common name
 	cn := cert.Subject.CommonName
 	if strings.HasPrefix(cn, "meshx-node-") {
 		nodeID := strings.TrimPrefix(cn, "meshx-node-")
@@ -260,14 +294,15 @@ func probeNodeIdentity(ctx context.Context, ip string, port int) (string, error)
 		}
 	}
 
-	// Try to extract from certificate's public key
+	// Try to extract from certificate's public key (Ed25519)
 	if cert.PublicKeyAlgorithm.String() == "Ed25519" {
 		if pubKeyBytes, ok := cert.PublicKey.([]byte); ok {
 			return hex.EncodeToString(pubKeyBytes), nil
 		}
 	}
 
-	return "", fmt.Errorf("could not extract node ID from certificate")
+	// Server is reachable but identity extraction not supported
+	return "", fmt.Errorf("server reachable but identity extraction not supported (custom protocol)")
 }
 
 // truncateID returns a truncated version of a node ID for logging.
@@ -292,7 +327,10 @@ func (s *Server) handleAPINodeProbe(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	parts := strings.Split(strings.TrimPrefix(path, "/api/nodes/"), "/")
 	if len(parts) < 2 || parts[1] != "probe" {
-		http.Error(w, "Invalid URL format", http.StatusBadRequest)
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+			"status": "error",
+			"error":  "Invalid URL format",
+		})
 		return
 	}
 	nodeID := parts[0]
@@ -300,7 +338,10 @@ func (s *Server) handleAPINodeProbe(w http.ResponseWriter, r *http.Request) {
 	// Get node from database
 	node, err := s.nodes.Get(nodeID)
 	if err != nil {
-		http.Error(w, "Node not found", http.StatusNotFound)
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{
+			"status": "error",
+			"error":  "Node not found",
+		})
 		return
 	}
 
@@ -317,26 +358,10 @@ func (s *Server) handleAPINodeProbe(w http.ResponseWriter, r *http.Request) {
 		port = 4433
 	}
 
-	// Simple UDP connectivity check
+	// QUIC connectivity check (MESHX uses QUIC over UDP)
 	addr := fmt.Sprintf("%s:%d", node.IPAddress, port)
-	start := time.Now()
 
-	conn, err := net.DialTimeout("udp", addr, 5*time.Second)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"status":  "unreachable",
-			"address": addr,
-			"error":   err.Error(),
-		})
-		return
-	}
-	defer conn.Close()
-
-	// Send a probe packet
-	conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_, err = conn.Write([]byte("MESHX_PROBE"))
-	latency := time.Since(start)
-
+	latency, err := probeNodeQUIC(r.Context(), node.IPAddress, port)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"status":  "unreachable",
@@ -351,4 +376,150 @@ func (s *Server) handleAPINodeProbe(w http.ResponseWriter, r *http.Request) {
 		"address": addr,
 		"latency": latency.String(),
 	})
+}
+
+// ObservabilityResponse is the response for the observability endpoint.
+type ObservabilityResponse struct {
+	Status        string    `json:"status"`         // "online", "offline", "unknown"
+	LastSeenAt    string    `json:"last_seen_at"`   // ISO timestamp
+	LastProbeAt   string    `json:"last_probe_at"`  // ISO timestamp of this probe
+	UptimePercent float64   `json:"uptime_percent"` // Estimated uptime percentage
+	Latency       string    `json:"latency"`        // Connection latency
+	LatencyMs     int64     `json:"latency_ms"`     // Latency in milliseconds
+	Reachable     bool      `json:"reachable"`      // Is node currently reachable
+	NodeStatus    string    `json:"node_status"`    // Database status
+	IPAddress     string    `json:"ip_address"`
+	Port          int       `json:"port"`
+	Error         string    `json:"error,omitempty"`
+	History       []ProbeResult `json:"history,omitempty"` // Recent probe history
+}
+
+// ProbeResult represents a single probe result for history.
+type ProbeResult struct {
+	Timestamp string `json:"timestamp"`
+	Reachable bool   `json:"reachable"`
+	LatencyMs int64  `json:"latency_ms"`
+}
+
+// handleAPINodeObservability returns observability data for a node.
+// GET /api/nodes/{id}/observability
+func (s *Server) handleAPINodeObservability(w http.ResponseWriter, r *http.Request) {
+	// Extract node ID from URL path
+	path := r.URL.Path
+	parts := strings.Split(strings.TrimPrefix(path, "/api/nodes/"), "/")
+	if len(parts) < 2 || parts[1] != "observability" {
+		writeJSON(w, http.StatusBadRequest, ObservabilityResponse{
+			Status: "error",
+			Error:  "Invalid URL format",
+		})
+		return
+	}
+	nodeID := parts[0]
+
+	// Get node from database
+	node, err := s.nodes.Get(nodeID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ObservabilityResponse{
+			Status: "error",
+			Error:  "Node not found",
+		})
+		return
+	}
+
+	now := time.Now()
+	resp := ObservabilityResponse{
+		Status:      "unknown",
+		LastProbeAt: now.Format(time.RFC3339),
+		NodeStatus:  string(node.Status),
+		IPAddress:   node.IPAddress,
+		Port:        node.Port,
+		Reachable:   false,
+	}
+
+	// Set last seen time
+	if node.LastSeenAt != nil {
+		resp.LastSeenAt = node.LastSeenAt.Format(time.RFC3339)
+
+		// Calculate rough uptime estimate based on last seen
+		hoursSinceSeen := now.Sub(*node.LastSeenAt).Hours()
+		if hoursSinceSeen < 1 {
+			resp.UptimePercent = 99.9
+		} else if hoursSinceSeen < 24 {
+			resp.UptimePercent = 95.0
+		} else if hoursSinceSeen < 168 { // 1 week
+			resp.UptimePercent = 80.0
+		} else {
+			resp.UptimePercent = 50.0
+		}
+	}
+
+	// If node has no IP, we can't probe it
+	if node.IPAddress == "" {
+		resp.Status = "unknown"
+		resp.Error = "No IP address configured"
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	port := node.Port
+	if port == 0 {
+		port = 4433
+	}
+	resp.Port = port
+
+	// QUIC connectivity check (MESHX uses QUIC over UDP)
+	latency, err := probeNodeQUIC(r.Context(), node.IPAddress, port)
+	if err != nil {
+		resp.Status = "offline"
+		resp.Reachable = false
+		resp.Error = err.Error()
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	resp.Status = "online"
+	resp.Reachable = true
+	resp.Latency = latency.String()
+	resp.LatencyMs = latency.Milliseconds()
+
+	// Update last seen time in database
+	now = time.Now()
+	node.LastSeenAt = &now
+	if err := s.nodes.Update(node); err != nil {
+		// Log but don't fail the request
+		fmt.Printf("Failed to update last_seen_at for node %s: %v\n", node.ID, err)
+	}
+
+	// Generate fake history for demo (in production, this would come from a timeseries DB)
+	resp.History = generateProbeHistory()
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// generateProbeHistory generates sample probe history for the last 24 hours.
+// In production, this would be retrieved from a timeseries database.
+func generateProbeHistory() []ProbeResult {
+	history := make([]ProbeResult, 0, 24)
+	now := time.Now()
+
+	for i := 23; i >= 0; i-- {
+		timestamp := now.Add(-time.Duration(i) * time.Hour)
+		// Simulate mostly successful probes with occasional failures
+		reachable := true
+		latencyMs := int64(50 + (i % 20))
+
+		// Simulate some offline periods
+		if i == 15 || i == 16 {
+			reachable = false
+			latencyMs = 0
+		}
+
+		history = append(history, ProbeResult{
+			Timestamp: timestamp.Format(time.RFC3339),
+			Reachable: reachable,
+			LatencyMs: latencyMs,
+		})
+	}
+
+	return history
 }

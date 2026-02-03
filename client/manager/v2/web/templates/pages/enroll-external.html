@@ -332,7 +332,8 @@ function enrollExternalWizard() {
                         name: this.previewName,
                         role: this.form.role,
                         platform: this.form.platform,
-                        country: this.form.country.toUpperCase()
+                        country: this.form.country.toUpperCase(),
+                        auto_seed: this.form.role !== 'client'  // Auto-enable seeds for relay/exit
                     })
                 });
                 const nodeResponse = await nodeResp.json();

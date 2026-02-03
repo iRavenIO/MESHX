@@ -50,11 +50,12 @@ type ExitConfig struct {
 }
 
 var (
-	cfgFile    string
-	cfg        ExitConfig
-	meshxNode  *node.Node
-	logger     *zap.Logger
-	reloadChan = make(chan os.Signal, 1)
+	cfgFile         string
+	cfg             ExitConfig
+	meshxNode       *node.Node
+	artifactWatcher *node.ArtifactWatcher
+	logger          *zap.Logger
+	reloadChan      = make(chan os.Signal, 1)
 )
 
 func main() {
@@ -172,6 +173,25 @@ func runExit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to start node: %w", err)
 	}
 
+	// Start artifact watcher for Manager sync support
+	var watcherCancel context.CancelFunc
+	watcherCtx, watcherCancel := context.WithCancel(ctx)
+	artifactWatcher, err = node.NewArtifactWatcher(meshxNode, node.ArtifactWatcherConfig{
+		Logger: logger,
+	})
+	if err != nil {
+		logger.Warn("Failed to create artifact watcher, sync via Manager will not work",
+			zap.Error(err))
+	} else {
+		go func() {
+			if err := artifactWatcher.Start(watcherCtx); err != nil && err != context.Canceled {
+				logger.Error("Artifact watcher error", zap.Error(err))
+			}
+		}()
+		logger.Info("Artifact watcher started",
+			zap.String("watch_dir", "/var/lib/meshx/artifacts/pending"))
+	}
+
 	// Setup signal handling
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -192,6 +212,10 @@ func runExit(cmd *cobra.Command, args []string) error {
 			}
 		case syscall.SIGINT, syscall.SIGTERM:
 			logger.Info("Received shutdown signal, stopping...")
+			// Stop artifact watcher first
+			if watcherCancel != nil {
+				watcherCancel()
+			}
 			cancel()
 			if err := meshxNode.Stop(); err != nil {
 				logger.Error("Error during shutdown", zap.Error(err))

@@ -61,6 +61,24 @@ type EnrollmentArtifact struct {
 	Certificate MembershipCertificate `json:"certificate"`
 	Signature   string                `json:"signature"` // Hex-encoded signature
 	Metadata    ArtifactMetadata      `json:"metadata"`
+	Seeds       []SeedEntry           `json:"seeds,omitempty"`  // Seeds for gossip bootstrap
+	Peers       []PeerEntry           `json:"peers,omitempty"`  // Known peers at enrollment time
+}
+
+// SeedEntry represents a seed node for gossip bootstrap.
+type SeedEntry struct {
+	NodeID   string `json:"node_id"`    // 64-char hex node ID
+	Endpoint string `json:"endpoint"`   // host:port
+	Role     string `json:"role"`       // relay or exit
+	Region   string `json:"region,omitempty"`
+}
+
+// PeerEntry represents a known peer at enrollment time.
+type PeerEntry struct {
+	NodeID    string `json:"node_id"`
+	PublicKey string `json:"public_key"`
+	Role      string `json:"role"`
+	Region    string `json:"region,omitempty"`
 }
 
 // ArtifactMetadata contains additional metadata about the artifact.
@@ -75,11 +93,12 @@ type ArtifactMetadata struct {
 
 // Generator creates enrollment artifacts using YubiKey signing.
 type Generator struct {
-	artifacts     *store.ArtifactStore
-	nodes         *store.NodeStore
-	audit         *store.AuditStore
-	pivAuth       *yubikey.PIVAuth
-	adminKeyStore *store.AdminKeyStore
+	artifacts          *store.ArtifactStore
+	nodes              *store.NodeStore
+	audit              *store.AuditStore
+	pivAuth            *yubikey.PIVAuth
+	adminKeyStore      *store.AdminKeyStore
+	adminArtifactStore *store.AdminArtifactStore
 }
 
 // NewGenerator creates a new enrollment artifact generator.
@@ -95,6 +114,11 @@ func NewGenerator(artifacts *store.ArtifactStore, nodes *store.NodeStore, audit 
 // SetAdminKeyStore sets the admin key store for retrieving admin public keys.
 func (g *Generator) SetAdminKeyStore(keyStore *store.AdminKeyStore) {
 	g.adminKeyStore = keyStore
+}
+
+// SetAdminArtifactStore sets the admin artifact store for creating admin artifacts.
+func (g *Generator) SetAdminArtifactStore(artifactStore *store.AdminArtifactStore) {
+	g.adminArtifactStore = artifactStore
 }
 
 // CreateEnrollmentArtifact creates a signed enrollment artifact for a node.
@@ -174,6 +198,13 @@ func (g *Generator) CreateEnrollmentArtifact(req EnrollmentRequest, pin string) 
 	// For now, we use the challenge result as proof
 	signature := hex.EncodeToString(sha256.New().Sum(certBytes))
 
+	// Get seeds and peers for gossip bootstrap (only for relay/exit nodes)
+	var seeds []SeedEntry
+	var peers []PeerEntry
+	if req.Role == store.NodeRoleRelay || req.Role == store.NodeRoleExit {
+		seeds, peers = g.selectSeedsForEnrollment(req.NodeID, req.Region)
+	}
+
 	// Create artifact
 	artifact := &EnrollmentArtifact{
 		Version:     1,
@@ -188,6 +219,8 @@ func (g *Generator) CreateEnrollmentArtifact(req EnrollmentRequest, pin string) 
 			ProviderAccountID:    req.ProviderAccountID,
 			ProviderServerID:     req.ProviderServerID,
 		},
+		Seeds: seeds,
+		Peers: peers,
 	}
 
 	// Serialize artifact for storage
@@ -221,7 +254,50 @@ func (g *Generator) CreateEnrollmentArtifact(req EnrollmentRequest, pin string) 
 	g.audit.LogSuccess(req.Operator, "ENROLLMENT_ARTIFACT_CREATE", "node", req.NodeID,
 		fmt.Sprintf("Created enrollment artifact for %s (%s)", req.NodeName, req.Role))
 
+	// Create admin artifact for audit trail (if admin artifact store is configured)
+	if g.adminArtifactStore != nil {
+		g.createAdminArtifact(req, authResult.KeyInfo.Fingerprint, artifactBytes)
+	}
+
 	return artifact, nil
+}
+
+// createAdminArtifact creates an admin artifact for the admin audit trail.
+func (g *Generator) createAdminArtifact(req EnrollmentRequest, signerKeyFP string, payload []byte) {
+	// Get the admin key ID from fingerprint
+	signerKeyID := "unknown"
+	if g.adminKeyStore != nil {
+		key, err := g.adminKeyStore.GetByFingerprint(signerKeyFP)
+		if err == nil && key != nil {
+			signerKeyID = key.KeyID
+		}
+	}
+
+	// Get next epoch for add_node artifacts
+	epoch, err := g.adminArtifactStore.NextEpoch(store.AdminArtifactAddNode)
+	if err != nil {
+		fmt.Printf("Warning: failed to get next epoch for admin artifact: %v\n", err)
+		return
+	}
+
+	// Create admin artifact
+	adminArtifact := &store.AdminArtifact{
+		ArtifactType: store.AdminArtifactAddNode,
+		Epoch:        epoch,
+		Timestamp:    time.Now(),
+		Payload:      payload,
+		Signature:    []byte{}, // Signature is in the enrollment artifact
+		SignerKeyID:  signerKeyID,
+		NodeID:       &req.NodeID,
+		Status:       "active",
+	}
+
+	if err := g.adminArtifactStore.Create(adminArtifact); err != nil {
+		fmt.Printf("Warning: failed to create admin artifact: %v\n", err)
+		return
+	}
+
+	fmt.Printf("Admin artifact created for node %s (epoch %d)\n", req.NodeName, epoch)
 }
 
 // GetEnrollmentArtifact retrieves an enrollment artifact for download.
@@ -422,6 +498,15 @@ func (g *Generator) CreateClientBundle(req ClientBundleRequest, pin string) (*Cl
 		return nil, fmt.Errorf("store artifact: %w", err)
 	}
 
+	// Save the generated public key to the node record
+	// This is critical for identity binding - MESHX uses NodeID = SHA256(ed25519_public_key)
+	pubKeyHex := hex.EncodeToString(publicKey)
+	if err := g.nodes.UpdatePublicKey(req.NodeID, pubKeyHex); err != nil {
+		g.audit.LogFailure(req.Operator, "NODE_PUBKEY_UPDATE", "node", req.NodeID,
+			"Failed to persist public key to node record", err.Error())
+		// Don't return error - artifact is already created, but log the issue
+	}
+
 	// Update node status
 	if err := g.nodes.UpdateStatus(req.NodeID, store.NodeStatusArtifactCreated); err != nil {
 		g.audit.LogFailure(req.Operator, "NODE_STATUS_UPDATE", "node", req.NodeID,
@@ -430,7 +515,7 @@ func (g *Generator) CreateClientBundle(req ClientBundleRequest, pin string) (*Cl
 
 	// Log success
 	g.audit.LogSuccess(req.Operator, "CLIENT_BUNDLE_CREATE", "node", req.NodeID,
-		fmt.Sprintf("Created client bundle for %s (%s)", req.NodeName, req.Platform))
+		fmt.Sprintf("Created client bundle for %s (%s) with public key %s...", req.NodeName, req.Platform, pubKeyHex[:16]))
 
 	return bundle, nil
 }
@@ -445,27 +530,35 @@ func (g *Generator) getActiveSeeds() []string {
 	// Get all nodes
 	nodes, err := g.nodes.List(store.NodeFilter{})
 	if err != nil {
+		fmt.Printf("[Seeds] Error listing nodes: %v\n", err)
 		return seeds
 	}
+
+	fmt.Printf("[Seeds] Evaluating %d nodes for seed eligibility\n", len(nodes))
 
 	for _, node := range nodes {
 		// Skip nodes without required fields
 		if node.IPAddress == "" || node.PublicKey == "" {
+			fmt.Printf("[Seeds] Skipping %s: missing IP=%v or PublicKey=%v\n",
+				node.Name, node.IPAddress == "", node.PublicKey == "")
 			continue
 		}
 
 		// Only include relay/exit nodes marked as auto_seed
 		if !node.AutoSeed {
+			fmt.Printf("[Seeds] Skipping %s: auto_seed=false\n", node.Name)
 			continue
 		}
 
 		// Only relay and exit nodes can be seeds
 		if node.Role != store.NodeRoleRelay && node.Role != store.NodeRoleExit {
+			fmt.Printf("[Seeds] Skipping %s: role=%s (not relay/exit)\n", node.Name, node.Role)
 			continue
 		}
 
 		// Skip revoked nodes
 		if node.Status == store.NodeStatusRevoked {
+			fmt.Printf("[Seeds] Skipping %s: status=revoked\n", node.Name)
 			continue
 		}
 
@@ -497,10 +590,20 @@ func (g *Generator) getActiveSeeds() []string {
 			seed = seed + "?" + joinParams(params)
 		}
 
+		fmt.Printf("[Seeds] Added seed: %s (%s)\n", node.Name, seed[:min(60, len(seed))]+"...")
 		seeds = append(seeds, seed)
 	}
 
+	fmt.Printf("[Seeds] Total seeds found: %d\n", len(seeds))
 	return seeds
+}
+
+// min returns the minimum of two integers
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // joinParams joins parameters with &
@@ -515,6 +618,102 @@ func joinParams(params []string) string {
 	return result
 }
 
+// selectSeedsForEnrollment selects seeds and peers for a server node enrollment.
+// Seeds are active relay/exit nodes that the new node should connect to for gossip.
+// Peers are all activated nodes that the new node should know about.
+func (g *Generator) selectSeedsForEnrollment(excludeNodeID string, preferRegion string) ([]SeedEntry, []PeerEntry) {
+	var seeds []SeedEntry
+	var peers []PeerEntry
+
+	// Get all activated/connected nodes
+	nodes, err := g.nodes.List(store.NodeFilter{})
+	if err != nil {
+		fmt.Printf("[Enrollment] Error listing nodes for seeds: %v\n", err)
+		return seeds, peers
+	}
+
+	fmt.Printf("[Enrollment] Evaluating %d nodes for seed/peer selection\n", len(nodes))
+
+	// Separate candidates by region for seed selection
+	sameRegionSeeds := []SeedEntry{}
+	otherRegionSeeds := []SeedEntry{}
+
+	for _, node := range nodes {
+		// Skip the node being enrolled
+		if node.ID == excludeNodeID {
+			continue
+		}
+
+		// Skip nodes without required fields
+		if node.IPAddress == "" || node.PublicKey == "" {
+			continue
+		}
+
+		// Only include relay/exit nodes as seeds
+		if node.Role != store.NodeRoleRelay && node.Role != store.NodeRoleExit {
+			continue
+		}
+
+		// Skip revoked or not-yet-activated nodes
+		if node.Status != store.NodeStatusActivated && node.Status != store.NodeStatusConnected {
+			continue
+		}
+
+		// Normalize public key
+		normalizedKey, err := store.NormalizePublicKey(node.PublicKey)
+		if err != nil {
+			fmt.Printf("[Enrollment] Skipping node %s: invalid public key: %v\n", node.Name, err)
+			continue
+		}
+
+		// Build seed entry
+		port := 4433
+		if node.Port != 0 {
+			port = node.Port
+		}
+		seed := SeedEntry{
+			NodeID:   normalizedKey,
+			Endpoint: fmt.Sprintf("%s:%d", node.IPAddress, port),
+			Role:     string(node.Role),
+			Region:   node.Region,
+		}
+
+		// Add to appropriate seed list based on region
+		if node.AutoSeed {
+			if preferRegion != "" && node.Region == preferRegion {
+				sameRegionSeeds = append(sameRegionSeeds, seed)
+			} else {
+				otherRegionSeeds = append(otherRegionSeeds, seed)
+			}
+		}
+
+		// Add all activated nodes as peers
+		peers = append(peers, PeerEntry{
+			NodeID:    normalizedKey,
+			PublicKey: normalizedKey,
+			Role:      string(node.Role),
+			Region:    node.Region,
+		})
+	}
+
+	// Select seeds: prefer same region, then fill with other regions
+	// Maximum 5 seeds to avoid overwhelming new nodes
+	maxSeeds := 5
+
+	// Add same-region seeds first
+	for i := 0; i < len(sameRegionSeeds) && len(seeds) < maxSeeds; i++ {
+		seeds = append(seeds, sameRegionSeeds[i])
+	}
+
+	// Fill remaining slots with other region seeds
+	for i := 0; i < len(otherRegionSeeds) && len(seeds) < maxSeeds; i++ {
+		seeds = append(seeds, otherRegionSeeds[i])
+	}
+
+	fmt.Printf("[Enrollment] Selected %d seeds and %d peers for enrollment\n", len(seeds), len(peers))
+	return seeds, peers
+}
+
 // getAdminPublicKey returns the primary admin public key as base64.
 func (g *Generator) getAdminPublicKey() string {
 	if g.adminKeyStore == nil {
@@ -527,6 +726,21 @@ func (g *Generator) getAdminPublicKey() string {
 	}
 
 	return base64.StdEncoding.EncodeToString(key.PublicKey)
+}
+
+// GetAdminPublicKeyHex returns the primary admin public key as hex string.
+// This is used for writing the admin.pub file during SSH deployment.
+func (g *Generator) GetAdminPublicKeyHex() string {
+	if g.adminKeyStore == nil {
+		return ""
+	}
+
+	key, err := g.adminKeyStore.GetPrimary()
+	if err != nil || key == nil {
+		return ""
+	}
+
+	return hex.EncodeToString(key.PublicKey)
 }
 
 // GetClientBundleJSON returns a client bundle as formatted JSON for download.

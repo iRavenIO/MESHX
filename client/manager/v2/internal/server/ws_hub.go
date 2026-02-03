@@ -224,6 +224,17 @@ func (h *WSHub) Broadcast(data []byte) {
 	}
 }
 
+// BroadcastJSON broadcasts a typed JSON message to all clients.
+func (h *WSHub) BroadcastJSON(msgType string, payload interface{}) {
+	msg := WSMessage{Type: msgType, Payload: payload}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		log.Printf("BroadcastJSON marshal error: %v", err)
+		return
+	}
+	h.Broadcast(data)
+}
+
 // HandleWebSocket handles WebSocket upgrade and connection management.
 func (h *WSHub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn, err := h.upgrader.Upgrade(w, r, nil)

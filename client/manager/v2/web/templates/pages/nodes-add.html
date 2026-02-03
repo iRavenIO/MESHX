@@ -323,8 +323,9 @@
         </div>
 
         <div class="mt-4 p-4 bg-slate-900 rounded-lg border border-slate-600">
-            <p class="text-sm text-slate-400 mb-2">This will:</p>
-            <ul class="text-sm space-y-1">
+            <p class="text-sm text-slate-400 mb-2" x-show="!autoActivate">This will:</p>
+            <p class="text-sm text-slate-400 mb-2" x-show="autoActivate">This will (auto-activation enabled):</p>
+            <ul class="text-sm space-y-1" x-show="!autoActivate">
                 <li class="flex items-center gap-2">
                     <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
@@ -337,17 +338,43 @@
                     </svg>
                     Register the node in MESHX with status "provisioned"
                 </li>
-                <li x-show="!autoActivate" class="flex items-center gap-2">
+                <li class="flex items-center gap-2">
                     <svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01"/>
                     </svg>
                     You will need to create an enrollment artifact separately
                 </li>
-                <li x-show="autoActivate" class="flex items-center gap-2">
+            </ul>
+            <ul class="text-sm space-y-1" x-show="autoActivate">
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/>
+                    </svg>
+                    <span class="text-amber-400">Sign enrollment artifact with YubiKey (touch required)</span>
+                </li>
+                <li class="flex items-center gap-2">
                     <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
                     </svg>
-                    Auto-activate: Create artifact, deploy via SSH, and start service
+                    Create a cloud VM on <span class="text-white" x-text="providerType"></span>
+                </li>
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                    Wait for SSH and cloud-init to complete
+                </li>
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                    Deploy pre-signed artifact via SSH
+                </li>
+                <li class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                    Start MESHX service
                 </li>
             </ul>
         </div>
@@ -369,34 +396,39 @@
 
             <!-- Progress Steps -->
             <div class="mt-4 space-y-2 text-sm">
-                <div class="flex items-center gap-2" :class="['waiting_ssh', 'ssh_ready', 'waiting_cloudinit', 'creating_artifact', 'signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
-                    <svg x-show="activationStatus === 'waiting_ssh'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
-                    <svg x-show="['ssh_ready', 'waiting_cloudinit', 'creating_artifact', 'signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                    <span x-show="!['waiting_ssh', 'ssh_ready', 'waiting_cloudinit', 'creating_artifact', 'signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
-                    Waiting for SSH
-                </div>
-                <div class="flex items-center gap-2" :class="['waiting_cloudinit', 'creating_artifact', 'signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
-                    <svg x-show="activationStatus === 'waiting_cloudinit'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
-                    <svg x-show="['creating_artifact', 'signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                    <span x-show="!['waiting_cloudinit', 'creating_artifact', 'signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
-                    Cloud-init completion
-                </div>
-                <div class="flex items-center gap-2" :class="['signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus) ? 'text-amber-400' : 'text-slate-500'">
+                <!-- Step 1: YubiKey signing (happens first) -->
+                <div class="flex items-center gap-2" :class="['signing', 'provisioning', 'provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus) ? 'text-amber-400' : 'text-slate-500'">
                     <svg x-show="activationStatus === 'signing'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
-                    <svg x-show="['artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                    <span x-show="!['signing', 'artifact_created', 'deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
+                    <svg x-show="['provisioning', 'provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    <span x-show="!['signing', 'provisioning', 'provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
                     <span x-text="activationStatus === 'signing' ? 'Touch YubiKey now!' : 'YubiKey signing'"></span>
                 </div>
-                <div class="flex items-center gap-2" :class="['deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
-                    <svg x-show="activationStatus === 'deploying'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
-                    <svg x-show="['deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                    <span x-show="!['deploying', 'deployed', 'starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
+                <!-- Step 2: VM Provisioning -->
+                <div class="flex items-center gap-2" :class="['provisioning', 'provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
+                    <svg x-show="activationStatus === 'provisioning'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
+                    <svg x-show="['provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    <span x-show="!['provisioning', 'provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
+                    Provisioning VM
+                </div>
+                <!-- Step 3: Waiting for SSH & cloud-init -->
+                <div class="flex items-center gap-2" :class="['provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
+                    <svg x-show="activationStatus === 'provisioned'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
+                    <svg x-show="['artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    <span x-show="!['provisioned', 'artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
+                    Waiting for SSH & cloud-init
+                </div>
+                <!-- Step 4: Deploy artifact -->
+                <div class="flex items-center gap-2" :class="['artifact_created', 'distributed', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
+                    <svg x-show="activationStatus === 'artifact_created'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
+                    <svg x-show="['distributed', 'activated'].includes(activationStatus)" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    <span x-show="!['artifact_created', 'distributed', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
                     Deploy artifact
                 </div>
-                <div class="flex items-center gap-2" :class="['starting', 'checking_health', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
-                    <svg x-show="activationStatus === 'starting' || activationStatus === 'checking_health'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
+                <!-- Step 5: Start service -->
+                <div class="flex items-center gap-2" :class="['distributed', 'activated'].includes(activationStatus) ? 'text-green-400' : 'text-slate-500'">
+                    <svg x-show="activationStatus === 'distributed'" class="animate-pulse w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4"/></svg>
                     <svg x-show="activationStatus === 'activated'" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                    <span x-show="!['starting', 'checking_health', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
+                    <span x-show="!['distributed', 'activated'].includes(activationStatus)" class="w-4 h-4 inline-block"></span>
                     Start service
                 </div>
             </div>
@@ -459,7 +491,7 @@ function nodeAddWizard() {
         autoActivate: false,
         yubiKeyPin: '',
         activationStatus: '',
-        activationMessage: ''
+        activationMessage: '',
 
         regions: [],
         sizes: [],
@@ -527,8 +559,10 @@ function nodeAddWizard() {
                 if (keysRes.ok) this.sshKeys = await keysRes.json();
                 if (versionsRes.ok) {
                     const versionsData = await versionsRes.json();
-                    if (versionsData.versions && versionsData.versions.length > 0) {
-                        this.binaryVersions = versionsData.versions;
+                    // API returns {success: true, data: {versions: [...]}}
+                    const versions = versionsData.data?.versions || versionsData.versions;
+                    if (versions && versions.length > 0) {
+                        this.binaryVersions = versions;
                     }
                 }
 
@@ -615,117 +649,131 @@ function nodeAddWizard() {
                 return;
             }
 
-            // Use AbortController with 3 minute timeout (VM creation can take 2+ minutes)
+            // Use AbortController with 4 minute timeout (VM creation + SSH can take 3+ minutes)
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 180000); // 3 minutes
+            const timeoutId = setTimeout(() => controller.abort(), 240000); // 4 minutes
 
             try {
-                const resp = await fetch('/api/provision/cloud', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    signal: controller.signal,
-                    body: JSON.stringify({
-                        provider_account_id: this.selectedProvider,
-                        region: this.selectedRegion,
-                        size: this.selectedSize,
-                        image: this.selectedImage,
-                        role: this.nodeRole,
-                        ssh_key_ids: this.selectedSSHKeys,
-                        auto_seed: this.autoSeed,
-                        binary_version: this.selectedVersion
-                    })
-                });
+                // Different endpoints based on auto-activate
+                if (this.autoActivate) {
+                    // Combined endpoint: Sign artifact FIRST (YubiKey touch NOW), then provision
+                    this.activationStatus = 'signing';
+                    this.activationMessage = 'Touch YubiKey to sign enrollment artifact...';
 
-                clearTimeout(timeoutId);
+                    const resp = await fetch('/api/provision/cloud-with-activation', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        signal: controller.signal,
+                        body: JSON.stringify({
+                            provider_account_id: this.selectedProvider,
+                            region: this.selectedRegion,
+                            size: this.selectedSize,
+                            image: this.selectedImage,
+                            role: this.nodeRole,
+                            ssh_key_ids: this.selectedSSHKeys,
+                            binary_version: this.selectedVersion,
+                            auto_seed: this.autoSeed,
+                            pin: this.yubiKeyPin
+                        })
+                    });
 
-                const data = await resp.json();
-                if (data.success) {
-                    const nodeId = data.node_id;
+                    // Clear PIN immediately after sending
+                    this.yubiKeyPin = '';
+                    clearTimeout(timeoutId);
 
-                    // If auto-activate is enabled, start the activation process
-                    if (this.autoActivate) {
-                        await this.startAutoActivation(nodeId);
+                    const data = await resp.json();
+                    if (data.success) {
+                        this.activationStatus = 'provisioning';
+                        this.activationMessage = 'VM provisioned. Background activation in progress...';
+
+                        // Poll for activation progress
+                        const nodeId = data.node_id;
+                        await this.pollActivationProgress(nodeId);
                     } else {
-                        // Redirect to node detail page
-                        window.location.href = '/nodes/' + nodeId;
+                        this.error = data.error || 'Failed to create node';
+                        this.activationStatus = 'failed';
                     }
                 } else {
-                    this.error = data.error || 'Failed to create node';
+                    // Standard provision without activation
+                    const resp = await fetch('/api/provision/cloud', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        signal: controller.signal,
+                        body: JSON.stringify({
+                            provider_account_id: this.selectedProvider,
+                            region: this.selectedRegion,
+                            size: this.selectedSize,
+                            image: this.selectedImage,
+                            role: this.nodeRole,
+                            ssh_key_ids: this.selectedSSHKeys,
+                            auto_seed: this.autoSeed,
+                            binary_version: this.selectedVersion
+                        })
+                    });
+
+                    clearTimeout(timeoutId);
+
+                    const data = await resp.json();
+                    if (data.success) {
+                        // Redirect to node detail page
+                        window.location.href = '/nodes/' + data.node_id;
+                    } else {
+                        this.error = data.error || 'Failed to create node';
+                    }
                 }
             } catch (err) {
                 clearTimeout(timeoutId);
+                this.yubiKeyPin = ''; // Clear PIN on error
                 if (err.name === 'AbortError') {
-                    // Request timed out - check if node was actually created
                     this.error = 'Request timed out. The VM may still be creating. Check the Nodes page.';
                 } else {
                     this.error = 'Network error: ' + err.message + '. The VM may have been created - check the Nodes page.';
                 }
+                this.activationStatus = 'failed';
             }
 
             this.creating = false;
         },
 
-        async startAutoActivation(nodeId) {
-            this.activationStatus = 'starting';
-            this.activationMessage = 'Starting auto-activation...';
-
-            try {
-                // Start activation
-                const resp = await fetch('/api/activation/start', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        node_id: nodeId,
-                        pin: this.yubiKeyPin
-                    })
-                });
-
-                // Clear PIN from memory immediately after use
-                this.yubiKeyPin = '';
-
-                const data = await resp.json();
-                if (!data.success && data.error) {
-                    this.error = data.error;
-                    this.activationStatus = 'failed';
-                    return;
-                }
-
-                // Poll for activation progress
-                await this.pollActivationProgress(nodeId);
-
-            } catch (err) {
-                this.error = 'Failed to start activation: ' + err.message;
-                this.activationStatus = 'failed';
-                this.yubiKeyPin = ''; // Clear PIN on error
-            }
-        },
-
+        // Poll for node status (used by background activation)
         async pollActivationProgress(nodeId) {
             const maxRetries = 60; // 5 minutes with 5s intervals
             let retries = 0;
 
+            const statusMessages = {
+                'signing': 'Touch YubiKey to sign enrollment artifact...',
+                'provisioning': 'Creating VM on cloud provider...',
+                'not_enrolled': 'Node created, waiting for provisioning...',
+                'pending': 'Waiting for VM to be ready...',
+                'provisioned': 'VM provisioned. Waiting for SSH & cloud-init...',
+                'artifact_created': 'Deploying artifact to node...',
+                'distributed': 'Artifact deployed. Starting service...',
+                'activated': 'Node activated successfully!',
+                'failed': 'Activation failed'
+            };
+
             const poll = async () => {
                 try {
-                    const resp = await fetch(`/api/activation/progress/${nodeId}`);
+                    // Poll node status directly
+                    const resp = await fetch(`/api/nodes/${nodeId}`);
                     const data = await resp.json();
 
-                    if (data.status) {
-                        this.activationStatus = data.status;
-                        this.activationMessage = data.message || '';
+                    // API returns: {success: true, node: {...}}
+                    const node = data.node || data.data?.node || data;
 
-                        if (data.error) {
-                            this.error = data.error;
-                        }
+                    if (node && node.status) {
+                        this.activationStatus = node.status;
+                        this.activationMessage = statusMessages[node.status] || `Status: ${node.status}`;
 
                         // Terminal states
-                        if (data.status === 'activated') {
+                        if (node.status === 'activated') {
                             // Success - redirect to node page
                             setTimeout(() => {
                                 window.location.href = '/nodes/' + nodeId;
                             }, 1500);
                             return;
-                        } else if (data.status === 'failed') {
-                            this.error = data.error || 'Activation failed';
+                        } else if (node.status === 'failed') {
+                            this.error = 'Activation failed. Check node details for more info.';
                             return;
                         }
                     }

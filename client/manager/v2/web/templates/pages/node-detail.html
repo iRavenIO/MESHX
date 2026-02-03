@@ -122,6 +122,97 @@
                     {{end}}
                 </div>
             </div>
+
+            <!-- Observability Section -->
+            {{if and .Node.IPAddress (or (eq .Node.Role "relay") (eq .Node.Role "exit"))}}
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700">
+                <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                    <h3 class="font-medium">Observability</h3>
+                    <button
+                        id="refresh-observability-btn"
+                        onclick="refreshObservability()"
+                        class="px-3 py-1 text-xs bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-lg transition-colors flex items-center"
+                    >
+                        <svg id="refresh-icon" class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                        </svg>
+                        <svg id="refresh-spinner" class="hidden w-3 h-3 mr-1 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span id="refresh-text">Refresh</span>
+                    </button>
+                </div>
+                <div class="p-4">
+                    <!-- Status and Metrics Grid -->
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                        <!-- Status -->
+                        <div class="bg-slate-50 dark:bg-slate-700/50 rounded-lg p-3 text-center">
+                            <div id="obs-status-indicator" class="w-8 h-8 mx-auto rounded-full bg-slate-300 flex items-center justify-center mb-2">
+                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                            </div>
+                            <p class="text-xs text-slate-500">Status</p>
+                            <p id="obs-status-text" class="text-sm font-medium">Unknown</p>
+                        </div>
+
+                        <!-- Latency -->
+                        <div class="bg-slate-50 dark:bg-slate-700/50 rounded-lg p-3 text-center">
+                            <div class="w-8 h-8 mx-auto rounded-full bg-blue-500 flex items-center justify-center mb-2">
+                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                            </div>
+                            <p class="text-xs text-slate-500">Latency</p>
+                            <p id="obs-latency" class="text-sm font-medium">--</p>
+                        </div>
+
+                        <!-- Uptime -->
+                        <div class="bg-slate-50 dark:bg-slate-700/50 rounded-lg p-3 text-center">
+                            <div class="w-8 h-8 mx-auto rounded-full bg-green-500 flex items-center justify-center mb-2">
+                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                            </div>
+                            <p class="text-xs text-slate-500">Uptime (est.)</p>
+                            <p id="obs-uptime" class="text-sm font-medium">--</p>
+                        </div>
+
+                        <!-- Last Seen -->
+                        <div class="bg-slate-50 dark:bg-slate-700/50 rounded-lg p-3 text-center">
+                            <div class="w-8 h-8 mx-auto rounded-full bg-purple-500 flex items-center justify-center mb-2">
+                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                                </svg>
+                            </div>
+                            <p class="text-xs text-slate-500">Last Seen</p>
+                            <p id="obs-last-seen" class="text-sm font-medium">--</p>
+                        </div>
+                    </div>
+
+                    <!-- Latency History Chart -->
+                    <div class="mb-4">
+                        <h4 class="text-sm font-medium mb-2">Latency History (24h)</h4>
+                        <div id="latency-chart" class="h-32 bg-slate-50 dark:bg-slate-700/30 rounded-lg flex items-end justify-between px-2 pb-2 pt-4">
+                            <!-- Chart bars will be inserted here by JavaScript -->
+                            <div class="text-center text-xs text-slate-400">Loading...</div>
+                        </div>
+                        <div class="flex justify-between text-xs text-slate-400 mt-1 px-1">
+                            <span>24h ago</span>
+                            <span>Now</span>
+                        </div>
+                    </div>
+
+                    <!-- Last Probe Info -->
+                    <div class="flex items-center justify-between text-xs text-slate-500 border-t border-slate-200 dark:border-slate-700 pt-3">
+                        <span>Last probe: <span id="obs-last-probe">--</span></span>
+                        <span id="obs-error" class="text-red-500"></span>
+                    </div>
+                </div>
+            </div>
+            {{end}}
         </div>
 
         <!-- Sidebar -->
@@ -229,6 +320,220 @@
                     Checks if database node ID matches actual server
                 </p>
             </div>
+            {{end}}
+
+            <!-- Network Configuration Card (for relay/exit nodes) -->
+            {{if and .Node.IPAddress (or (eq .Node.Role "relay") (eq .Node.Role "exit"))}}
+            {{if or (eq .Node.Status "activated") (eq .Node.Status "connected")}}
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+                <h3 class="font-medium mb-4">Network Configuration</h3>
+
+                <!-- Network Config Status -->
+                <div id="network-config-status" class="mb-4">
+                    {{if .Node.NetworkConfigured}}
+                    <div class="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+                        <div class="flex items-center">
+                            <svg class="w-5 h-5 text-green-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                            </svg>
+                            <span class="text-sm font-medium text-green-700 dark:text-green-300">Network Configured</span>
+                        </div>
+                        <p class="text-xs text-green-600 dark:text-green-400 mt-1">
+                            IP forwarding enabled{{if eq .Node.Role "exit"}}, NAT configured{{end}}
+                        </p>
+                        {{if .Node.NetworkConfiguredAt}}
+                        <p class="text-xs text-slate-500 mt-1">
+                            Configured: {{.Node.NetworkConfiguredAt.Format "2006-01-02 15:04:05"}}
+                        </p>
+                        {{end}}
+                    </div>
+                    {{else}}
+                    <div class="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                        <div class="flex items-center">
+                            <svg class="w-5 h-5 text-amber-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                            </svg>
+                            <span class="text-sm font-medium text-amber-700 dark:text-amber-300">Network Not Configured</span>
+                        </div>
+                        <p class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                            This node may not be able to route traffic properly.
+                        </p>
+                    </div>
+                    {{end}}
+                </div>
+
+                <!-- Configure Network Button -->
+                <button
+                    id="configure-network-btn"
+                    onclick="configureNetwork()"
+                    class="w-full px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors flex items-center justify-center"
+                >
+                    <svg id="network-icon" class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    </svg>
+                    <svg id="network-spinner" class="hidden w-4 h-4 mr-2 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span id="network-text">{{if .Node.NetworkConfigured}}Reconfigure Network{{else}}Configure Network{{end}}</span>
+                </button>
+
+                <p class="text-xs text-slate-500 mt-2 text-center">
+                    Sets up IP forwarding{{if eq .Node.Role "exit"}} and NAT rules{{end}} via SSH
+                </p>
+            </div>
+            {{end}}
+            {{end}}
+
+            <!-- Gossip Status Card (for activated relay/exit nodes) -->
+            {{if and .Node.IPAddress (or (eq .Node.Role "relay") (eq .Node.Role "exit"))}}
+            {{if or (eq .Node.Status "activated") (eq .Node.Status "connected")}}
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+                <h3 class="font-medium mb-4">Gossip Status</h3>
+
+                <!-- Gossip Status Display -->
+                <div id="gossip-status-display" class="mb-4">
+                    {{if eq .Node.GossipStatus "synced"}}
+                    <div class="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+                        <div class="flex items-center">
+                            <svg class="w-5 h-5 text-green-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                            </svg>
+                            <span class="text-sm font-medium text-green-700 dark:text-green-300">Synced</span>
+                        </div>
+                        <p class="text-xs text-green-600 dark:text-green-400 mt-1">
+                            Node is synchronized with the network (epoch {{.Node.GossipEpoch}})
+                        </p>
+                        {{if .Node.GossipLastSync}}
+                        <p class="text-xs text-slate-500 mt-1">
+                            Last sync: {{.Node.GossipLastSync.Format "2006-01-02 15:04:05"}}
+                        </p>
+                        {{end}}
+                    </div>
+                    {{else if eq .Node.GossipStatus "behind"}}
+                    <div class="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                        <div class="flex items-center">
+                            <svg class="w-5 h-5 text-amber-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                            </svg>
+                            <span class="text-sm font-medium text-amber-700 dark:text-amber-300">Behind</span>
+                        </div>
+                        <p class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                            Node may be missing recent network changes (epoch {{.Node.GossipEpoch}})
+                        </p>
+                    </div>
+                    {{else if eq .Node.GossipStatus "unreachable"}}
+                    <div class="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                        <div class="flex items-center">
+                            <svg class="w-5 h-5 text-red-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                            </svg>
+                            <span class="text-sm font-medium text-red-700 dark:text-red-300">Unreachable</span>
+                        </div>
+                        <p class="text-xs text-red-600 dark:text-red-400 mt-1">
+                            Cannot connect to node for gossip sync
+                        </p>
+                    </div>
+                    {{else}}
+                    <div class="p-3 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg">
+                        <div class="flex items-center">
+                            <svg class="w-5 h-5 text-slate-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                            </svg>
+                            <span class="text-sm font-medium text-slate-600 dark:text-slate-300">Unknown</span>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-1">
+                            Gossip status not yet determined
+                        </p>
+                    </div>
+                    {{end}}
+                </div>
+
+                <!-- Sync Network Button -->
+                <button
+                    id="sync-gossip-btn"
+                    onclick="syncGossip()"
+                    class="w-full px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors flex items-center justify-center"
+                >
+                    <svg id="gossip-icon" class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    <svg id="gossip-spinner" class="hidden w-4 h-4 mr-2 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span id="gossip-text">Sync Network</span>
+                </button>
+
+                <p class="text-xs text-slate-500 mt-2 text-center">
+                    Triggers gossip synchronization with the mesh network
+                </p>
+            </div>
+            {{end}}
+            {{end}}
+
+            <!-- Binary Version Card (for activated relay/exit nodes) -->
+            {{if and .Node.IPAddress (or (eq .Node.Role "relay") (eq .Node.Role "exit"))}}
+            {{if or (eq .Node.Status "activated") (eq .Node.Status "connected")}}
+            <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+                <h3 class="font-medium mb-4">Binary Version</h3>
+
+                <!-- Version Status Display -->
+                <div id="binary-version-display" class="mb-4">
+                    <div class="p-3 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center">
+                                <svg class="w-5 h-5 text-slate-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                                </svg>
+                                <span class="text-sm font-medium">{{if .Node.BinaryVersion}}{{.Node.BinaryVersion}}{{else}}unknown{{end}}</span>
+                            </div>
+                            <span id="binary-update-status" class="text-xs text-slate-500"></span>
+                        </div>
+                        {{if .Node.BinaryUpdatedAt}}
+                        <p class="text-xs text-slate-500 mt-2">
+                            Updated: {{.Node.BinaryUpdatedAt.Format "2006-01-02 15:04:05"}}
+                        </p>
+                        {{end}}
+                    </div>
+                </div>
+
+                <!-- Update Progress (hidden by default) -->
+                <div id="binary-update-progress" class="hidden mb-4">
+                    <div class="p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
+                        <div class="flex items-center justify-between mb-2">
+                            <span id="update-step" class="text-sm font-medium text-blue-700 dark:text-blue-300">Updating...</span>
+                            <span id="update-percent" class="text-xs text-blue-600">0%</span>
+                        </div>
+                        <div class="w-full bg-blue-200 dark:bg-blue-800 rounded-full h-2">
+                            <div id="update-progress-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                        </div>
+                        <p id="update-message" class="text-xs text-blue-600 dark:text-blue-400 mt-2"></p>
+                    </div>
+                </div>
+
+                <!-- Update Binary Button -->
+                <button
+                    id="update-binary-btn"
+                    onclick="updateBinary()"
+                    class="w-full px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors flex items-center justify-center"
+                >
+                    <svg id="update-icon" class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    <svg id="update-spinner" class="hidden w-4 h-4 mr-2 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span id="update-text">Update Binary</span>
+                </button>
+
+                <p class="text-xs text-slate-500 mt-2 text-center">
+                    Download and deploy latest binary to node
+                </p>
+            </div>
+            {{end}}
             {{end}}
 
             <!-- Next Actions -->
@@ -387,7 +692,9 @@
                             Delete Node
                         </button>
                     </div>
-                    <form id="delete-form" action="/nodes/{{.Node.ID}}/delete" method="POST" class="hidden"></form>
+                    <form id="delete-form" action="/nodes/{{.Node.ID}}/delete" method="POST" class="hidden">
+                        <input type="hidden" name="delete_cloud" id="delete-cloud-hidden" value="false">
+                    </form>
                 </div>
             </div>
         </div>
@@ -415,8 +722,13 @@
                         </h3>
                         <div class="mt-2">
                             <p class="text-sm text-slate-500 dark:text-slate-400">
-                                This will permanently delete the node record from the database.
+                                This will permanently delete the node and all related data:
                             </p>
+                            <ul class="text-sm text-slate-500 dark:text-slate-400 list-disc list-inside mt-1">
+                                <li>Node record from database</li>
+                                <li>Associated enrollment artifacts</li>
+                                <li>Admin artifacts will be marked as revoked</li>
+                            </ul>
 
                             {{if and .Node.Provider .Node.ProviderID}}
                             <!-- Cloud VM destroy option -->
@@ -602,27 +914,11 @@
     function confirmDelete() {
         const destroyVM = hasCloudVM && document.getElementById('destroy-vm-checkbox').checked;
 
-        if (destroyVM) {
-            // Call API to destroy VM first, then delete node
-            fetch('/api/nodes/' + nodeID + '/destroy', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
-            })
-            .then(response => {
-                if (!response.ok) {
-                    return response.json().then(data => { throw new Error(data.error || 'Failed to destroy VM'); });
-                }
-                return response.json();
-            })
-            .then(() => {
-                document.getElementById('delete-form').submit();
-            })
-            .catch(error => {
-                alert('Error destroying VM: ' + error.message);
-            });
-        } else {
-            document.getElementById('delete-form').submit();
-        }
+        // Set the hidden field value for cloud deletion
+        document.getElementById('delete-cloud-hidden').value = destroyVM ? 'true' : 'false';
+
+        // Submit the form - server handles cloud deletion and cascade delete in one operation
+        document.getElementById('delete-form').submit();
     }
 
     function confirmRevoke() {
@@ -710,6 +1006,9 @@
                 } else if (data.status === 'unreachable') {
                     document.getElementById('verify-unreachable').classList.remove('hidden');
                     document.getElementById('verify-error').textContent = data.error || 'Connection failed';
+                } else if (data.status === 'error') {
+                    document.getElementById('verify-unreachable').classList.remove('hidden');
+                    document.getElementById('verify-error').textContent = data.error || 'Request failed';
                 } else {
                     document.getElementById('verify-unreachable').classList.remove('hidden');
                     document.getElementById('verify-error').textContent = data.error || 'Unknown error';
@@ -750,6 +1049,431 @@
             return id.substring(0, 16) + '...';
         }
         return id;
+    }
+
+    // Observability functions
+    let observabilityData = null;
+
+    function refreshObservability() {
+        const btn = document.getElementById('refresh-observability-btn');
+        const icon = document.getElementById('refresh-icon');
+        const spinner = document.getElementById('refresh-spinner');
+        const text = document.getElementById('refresh-text');
+
+        if (!btn) return; // Observability section not present
+
+        // Show loading state
+        btn.disabled = true;
+        icon.classList.add('hidden');
+        spinner.classList.remove('hidden');
+        text.textContent = 'Loading...';
+
+        fetch('/api/nodes/' + nodeID + '/observability')
+            .then(response => response.json())
+            .then(data => {
+                // Reset button
+                btn.disabled = false;
+                icon.classList.remove('hidden');
+                spinner.classList.add('hidden');
+                text.textContent = 'Refresh';
+
+                observabilityData = data;
+                updateObservabilityUI(data);
+            })
+            .catch(error => {
+                btn.disabled = false;
+                icon.classList.remove('hidden');
+                spinner.classList.add('hidden');
+                text.textContent = 'Refresh';
+                document.getElementById('obs-error').textContent = 'Failed to load: ' + error.message;
+            });
+    }
+
+    function updateObservabilityUI(data) {
+        const statusIndicator = document.getElementById('obs-status-indicator');
+        const statusText = document.getElementById('obs-status-text');
+        const latencyEl = document.getElementById('obs-latency');
+        const uptimeEl = document.getElementById('obs-uptime');
+        const lastSeenEl = document.getElementById('obs-last-seen');
+        const lastProbeEl = document.getElementById('obs-last-probe');
+        const errorEl = document.getElementById('obs-error');
+
+        // Clear error
+        errorEl.textContent = '';
+
+        // Update status indicator
+        if (data.status === 'online') {
+            statusIndicator.className = 'w-8 h-8 mx-auto rounded-full bg-green-500 flex items-center justify-center mb-2';
+            statusIndicator.innerHTML = '<svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>';
+            statusText.textContent = 'Online';
+            statusText.className = 'text-sm font-medium text-green-600';
+        } else if (data.status === 'offline') {
+            statusIndicator.className = 'w-8 h-8 mx-auto rounded-full bg-red-500 flex items-center justify-center mb-2';
+            statusIndicator.innerHTML = '<svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>';
+            statusText.textContent = 'Offline';
+            statusText.className = 'text-sm font-medium text-red-600';
+        } else {
+            statusIndicator.className = 'w-8 h-8 mx-auto rounded-full bg-slate-400 flex items-center justify-center mb-2';
+            statusIndicator.innerHTML = '<svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+            statusText.textContent = 'Unknown';
+            statusText.className = 'text-sm font-medium text-slate-500';
+        }
+
+        // Update latency
+        if (data.latency) {
+            latencyEl.textContent = data.latency_ms + 'ms';
+        } else {
+            latencyEl.textContent = '--';
+        }
+
+        // Update uptime
+        if (data.uptime_percent) {
+            uptimeEl.textContent = data.uptime_percent.toFixed(1) + '%';
+        } else {
+            uptimeEl.textContent = '--';
+        }
+
+        // Update last seen
+        if (data.last_seen_at) {
+            const lastSeen = new Date(data.last_seen_at);
+            const now = new Date();
+            const diffMs = now - lastSeen;
+            const diffMins = Math.floor(diffMs / 60000);
+
+            if (diffMins < 1) {
+                lastSeenEl.textContent = 'Just now';
+            } else if (diffMins < 60) {
+                lastSeenEl.textContent = diffMins + 'm ago';
+            } else if (diffMins < 1440) {
+                lastSeenEl.textContent = Math.floor(diffMins / 60) + 'h ago';
+            } else {
+                lastSeenEl.textContent = Math.floor(diffMins / 1440) + 'd ago';
+            }
+        } else {
+            lastSeenEl.textContent = 'Never';
+        }
+
+        // Update last probe time
+        if (data.last_probe_at) {
+            const probeTime = new Date(data.last_probe_at);
+            lastProbeEl.textContent = probeTime.toLocaleTimeString();
+        }
+
+        // Show error if any
+        if (data.error && data.status !== 'online') {
+            errorEl.textContent = data.error;
+        }
+
+        // Update latency chart
+        updateLatencyChart(data.history || []);
+    }
+
+    function updateLatencyChart(history) {
+        const chartEl = document.getElementById('latency-chart');
+        if (!chartEl) return;
+
+        if (!history || history.length === 0) {
+            chartEl.innerHTML = '<div class="w-full h-full flex items-center justify-center text-xs text-slate-400">No data available</div>';
+            return;
+        }
+
+        // Find max latency for scaling
+        const maxLatency = Math.max(...history.map(h => h.latency_ms || 0), 100);
+
+        // Generate bar chart
+        let html = '';
+        history.forEach((probe, index) => {
+            const heightPercent = probe.reachable ? Math.max((probe.latency_ms / maxLatency) * 100, 5) : 100;
+            const barColor = probe.reachable ? 'bg-blue-500' : 'bg-red-400';
+            const title = probe.reachable
+                ? `${new Date(probe.timestamp).toLocaleTimeString()}: ${probe.latency_ms}ms`
+                : `${new Date(probe.timestamp).toLocaleTimeString()}: Offline`;
+
+            html += `<div class="flex-1 mx-0.5 flex flex-col justify-end h-full" title="${title}">
+                <div class="${barColor} rounded-t transition-all duration-300 hover:opacity-80" style="height: ${heightPercent}%;"></div>
+            </div>`;
+        });
+
+        chartEl.innerHTML = html;
+    }
+
+    // Auto-load observability data on page load
+    document.addEventListener('DOMContentLoaded', function() {
+        const obsSection = document.getElementById('latency-chart');
+        if (obsSection) {
+            refreshObservability();
+        }
+    });
+
+    // Network configuration function
+    function configureNetwork() {
+        const btn = document.getElementById('configure-network-btn');
+        const icon = document.getElementById('network-icon');
+        const spinner = document.getElementById('network-spinner');
+        const text = document.getElementById('network-text');
+
+        if (!btn) return;
+
+        // Show loading state
+        btn.disabled = true;
+        icon.classList.add('hidden');
+        spinner.classList.remove('hidden');
+        text.textContent = 'Configuring...';
+
+        fetch('/api/nodes/' + nodeID + '/configure-network', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dry_run: false })
+        })
+        .then(response => response.json())
+        .then(data => {
+            // Reset button
+            btn.disabled = false;
+            icon.classList.remove('hidden');
+            spinner.classList.add('hidden');
+
+            if (data.success) {
+                text.textContent = 'Reconfigure Network';
+
+                // Update status display
+                const statusDiv = document.getElementById('network-config-status');
+                if (statusDiv) {
+                    let natInfo = '';
+                    if (data.configuration && data.configuration.nat_masquerade && data.configuration.nat_masquerade.configured) {
+                        natInfo = ', NAT configured on ' + data.configuration.nat_masquerade.interface;
+                    }
+                    statusDiv.innerHTML = `
+                        <div class="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+                            <div class="flex items-center">
+                                <svg class="w-5 h-5 text-green-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                                <span class="text-sm font-medium text-green-700 dark:text-green-300">Network Configured</span>
+                            </div>
+                            <p class="text-xs text-green-600 dark:text-green-400 mt-1">
+                                IP forwarding enabled${natInfo}
+                            </p>
+                            <p class="text-xs text-slate-500 mt-1">
+                                Configured: just now
+                            </p>
+                        </div>
+                    `;
+                }
+
+                // Show success message
+                showToast('Network configured successfully!', 'success');
+            } else {
+                text.textContent = 'Configure Network';
+                showToast('Failed to configure network: ' + (data.error || 'Unknown error'), 'error');
+            }
+        })
+        .catch(error => {
+            btn.disabled = false;
+            icon.classList.remove('hidden');
+            spinner.classList.add('hidden');
+            text.textContent = 'Configure Network';
+            showToast('Error: ' + error.message, 'error');
+        });
+    }
+
+    // Gossip sync function
+    function syncGossip() {
+        const btn = document.getElementById('sync-gossip-btn');
+        const icon = document.getElementById('gossip-icon');
+        const spinner = document.getElementById('gossip-spinner');
+        const text = document.getElementById('gossip-text');
+
+        if (!btn) return;
+
+        // Show loading state
+        btn.disabled = true;
+        icon.classList.add('hidden');
+        spinner.classList.remove('hidden');
+        text.textContent = 'Syncing...';
+
+        fetch('/api/network/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: 'full_sync',
+                target_node: nodeID
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            // Reset button
+            btn.disabled = false;
+            icon.classList.remove('hidden');
+            spinner.classList.add('hidden');
+            text.textContent = 'Sync Network';
+
+            if (data.status === 'completed' || data.status === 'partial') {
+                // Update status display
+                const statusDiv = document.getElementById('gossip-status-display');
+                if (statusDiv) {
+                    statusDiv.innerHTML = `
+                        <div class="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+                            <div class="flex items-center">
+                                <svg class="w-5 h-5 text-green-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                </svg>
+                                <span class="text-sm font-medium text-green-700 dark:text-green-300">Synced</span>
+                            </div>
+                            <p class="text-xs text-green-600 dark:text-green-400 mt-1">
+                                Sync completed: ${data.successful_nodes}/${data.total_nodes} nodes
+                            </p>
+                            <p class="text-xs text-slate-500 mt-1">
+                                Last sync: just now
+                            </p>
+                        </div>
+                    `;
+                }
+                showToast(data.message || 'Network sync completed!', 'success');
+            } else {
+                showToast('Sync failed: ' + (data.message || 'Unknown error'), 'error');
+            }
+        })
+        .catch(error => {
+            btn.disabled = false;
+            icon.classList.remove('hidden');
+            spinner.classList.add('hidden');
+            text.textContent = 'Sync Network';
+            showToast('Error: ' + error.message, 'error');
+        });
+    }
+
+    // Simple toast notification function
+    function showToast(message, type) {
+        const toast = document.createElement('div');
+        toast.className = `fixed bottom-4 right-4 px-4 py-2 rounded-lg text-white text-sm z-50 ${type === 'success' ? 'bg-green-600' : 'bg-red-600'}`;
+        toast.textContent = message;
+        document.body.appendChild(toast);
+        setTimeout(() => toast.remove(), 3000);
+    }
+
+    // Binary update functions
+    let updatePollingInterval = null;
+
+    function updateBinary() {
+        const btn = document.getElementById('update-binary-btn');
+        const icon = document.getElementById('update-icon');
+        const spinner = document.getElementById('update-spinner');
+        const text = document.getElementById('update-text');
+        const progressDiv = document.getElementById('binary-update-progress');
+
+        if (!btn) return;
+
+        // Show loading state
+        btn.disabled = true;
+        icon.classList.add('hidden');
+        spinner.classList.remove('hidden');
+        text.textContent = 'Starting...';
+        progressDiv.classList.remove('hidden');
+
+        fetch('/api/nodes/' + nodeID + '/update-binary', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ version: 'latest' })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                throw new Error(data.error);
+            }
+            // Start polling for progress
+            text.textContent = 'Updating...';
+            startUpdatePolling();
+        })
+        .catch(error => {
+            btn.disabled = false;
+            icon.classList.remove('hidden');
+            spinner.classList.add('hidden');
+            text.textContent = 'Update Binary';
+            progressDiv.classList.add('hidden');
+            showToast('Error: ' + error.message, 'error');
+        });
+    }
+
+    function startUpdatePolling() {
+        if (updatePollingInterval) {
+            clearInterval(updatePollingInterval);
+        }
+
+        updatePollingInterval = setInterval(() => {
+            fetch('/api/nodes/' + nodeID + '/update-progress')
+                .then(response => response.json())
+                .then(data => {
+                    updateProgressUI(data);
+
+                    if (data.status === 'completed' || data.status === 'failed') {
+                        stopUpdatePolling();
+                        if (data.status === 'completed') {
+                            showToast('Binary updated successfully!', 'success');
+                            setTimeout(() => window.location.reload(), 1500);
+                        } else {
+                            showToast('Update failed: ' + (data.error || 'Unknown error'), 'error');
+                            resetUpdateButton();
+                        }
+                    }
+                })
+                .catch(error => {
+                    console.error('Error polling update progress:', error);
+                });
+        }, 1000);
+    }
+
+    function stopUpdatePolling() {
+        if (updatePollingInterval) {
+            clearInterval(updatePollingInterval);
+            updatePollingInterval = null;
+        }
+    }
+
+    function updateProgressUI(data) {
+        const stepEl = document.getElementById('update-step');
+        const percentEl = document.getElementById('update-percent');
+        const progressBar = document.getElementById('update-progress-bar');
+        const messageEl = document.getElementById('update-message');
+
+        if (stepEl) stepEl.textContent = data.step || data.status || 'Updating...';
+        if (percentEl) percentEl.textContent = (data.progress || 0) + '%';
+        if (progressBar) progressBar.style.width = (data.progress || 0) + '%';
+        if (messageEl) messageEl.textContent = data.message || '';
+
+        // Update colors based on status
+        const progressDiv = document.getElementById('binary-update-progress').querySelector('div');
+        if (data.status === 'failed') {
+            progressDiv.className = 'p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg';
+            stepEl.className = 'text-sm font-medium text-red-700 dark:text-red-300';
+            percentEl.className = 'text-xs text-red-600';
+            messageEl.className = 'text-xs text-red-600 dark:text-red-400 mt-2';
+        } else if (data.status === 'completed') {
+            progressDiv.className = 'p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg';
+            stepEl.className = 'text-sm font-medium text-green-700 dark:text-green-300';
+            percentEl.className = 'text-xs text-green-600';
+            messageEl.className = 'text-xs text-green-600 dark:text-green-400 mt-2';
+        }
+    }
+
+    function resetUpdateButton() {
+        const btn = document.getElementById('update-binary-btn');
+        const icon = document.getElementById('update-icon');
+        const spinner = document.getElementById('update-spinner');
+        const text = document.getElementById('update-text');
+        const progressDiv = document.getElementById('binary-update-progress');
+
+        if (btn) btn.disabled = false;
+        if (icon) icon.classList.remove('hidden');
+        if (spinner) spinner.classList.add('hidden');
+        if (text) text.textContent = 'Update Binary';
+        if (progressDiv) {
+            // Reset colors
+            const innerDiv = progressDiv.querySelector('div');
+            if (innerDiv) {
+                innerDiv.className = 'p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg';
+            }
+            setTimeout(() => progressDiv.classList.add('hidden'), 3000);
+        }
     }
 </script>
 </div>
