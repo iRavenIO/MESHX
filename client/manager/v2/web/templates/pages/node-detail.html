@@ -479,24 +479,29 @@
             <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-4">
                 <h3 class="font-medium mb-4">Binary Version</h3>
 
-                <!-- Version Status Display -->
-                <div id="binary-version-display" class="mb-4">
-                    <div class="p-3 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg">
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center">
-                                <svg class="w-5 h-5 text-slate-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
-                                </svg>
-                                <span class="text-sm font-medium">{{if .Node.BinaryVersion}}{{.Node.BinaryVersion}}{{else}}unknown{{end}}</span>
-                            </div>
-                            <span id="binary-update-status" class="text-xs text-slate-500"></span>
-                        </div>
+                <!-- Current Version Display -->
+                <div class="mb-4">
+                    <label class="block text-xs text-slate-500 mb-1">Current Version</label>
+                    <div class="flex items-center p-2 bg-slate-50 dark:bg-slate-700/50 rounded-lg">
+                        <svg class="w-4 h-4 text-slate-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                        </svg>
+                        <span id="current-version" class="text-sm font-medium">{{if .Node.BinaryVersion}}{{.Node.BinaryVersion}}{{else}}unknown{{end}}</span>
                         {{if .Node.BinaryUpdatedAt}}
-                        <p class="text-xs text-slate-500 mt-2">
-                            Updated: {{.Node.BinaryUpdatedAt.Format "2006-01-02 15:04:05"}}
-                        </p>
+                        <span class="ml-auto text-xs text-slate-400">{{.Node.BinaryUpdatedAt.Format "Jan 2, 2006"}}</span>
                         {{end}}
                     </div>
+                </div>
+
+                <!-- Version Selector -->
+                <div class="mb-4">
+                    <label class="block text-xs text-slate-500 mb-1">Update To</label>
+                    <select
+                        id="version-selector"
+                        class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm focus:ring-primary-500 focus:border-primary-500"
+                    >
+                        <option value="">Loading versions...</option>
+                    </select>
                 </div>
 
                 <!-- Update Progress (hidden by default) -->
@@ -517,7 +522,8 @@
                 <button
                     id="update-binary-btn"
                     onclick="updateBinary()"
-                    class="w-full px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors flex items-center justify-center"
+                    disabled
+                    class="w-full px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-300 disabled:dark:bg-slate-600 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors flex items-center justify-center"
                 >
                     <svg id="update-icon" class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
@@ -526,11 +532,11 @@
                         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                     </svg>
-                    <span id="update-text">Update Binary</span>
+                    <span id="update-text">Select a version</span>
                 </button>
 
-                <p class="text-xs text-slate-500 mt-2 text-center">
-                    Download and deploy latest binary to node
+                <p id="version-help" class="text-xs text-slate-500 mt-2 text-center">
+                    Select a version to update the node binary
                 </p>
             </div>
             {{end}}
@@ -1353,6 +1359,93 @@
 
     // Binary update functions
     let updatePollingInterval = null;
+    const currentNodeVersion = '{{if .Node.BinaryVersion}}{{.Node.BinaryVersion}}{{else}}unknown{{end}}';
+
+    // Load available versions on page load
+    function loadAvailableVersions() {
+        const selector = document.getElementById('version-selector');
+        if (!selector) return;
+
+        fetch('/api/binaries/versions')
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    selector.innerHTML = '<option value="">Error loading versions</option>';
+                    return;
+                }
+
+                const versions = data.versions || [];
+                if (versions.length === 0) {
+                    selector.innerHTML = '<option value="">No versions available</option>';
+                    return;
+                }
+
+                // Build options, marking current version
+                let options = '<option value="">-- Select version --</option>';
+                versions.forEach(version => {
+                    const isCurrent = version === currentNodeVersion;
+                    const label = isCurrent ? `${version} (current)` : version;
+                    options += `<option value="${version}"${isCurrent ? ' selected' : ''}>${label}</option>`;
+                });
+
+                // Add "latest" option at the top after the placeholder
+                options = '<option value="">-- Select version --</option>' +
+                          '<option value="latest">latest (newest available)</option>' +
+                          versions.map(v => {
+                              const isCurrent = v === currentNodeVersion;
+                              return `<option value="${v}"${isCurrent ? '' : ''}>${v}${isCurrent ? ' (current)' : ''}</option>`;
+                          }).join('');
+
+                selector.innerHTML = options;
+
+                // Pre-select current version if known
+                if (currentNodeVersion && currentNodeVersion !== 'unknown') {
+                    selector.value = currentNodeVersion;
+                }
+
+                updateUpdateButton();
+            })
+            .catch(error => {
+                console.error('Error loading versions:', error);
+                selector.innerHTML = '<option value="">Error loading versions</option>';
+            });
+    }
+
+    // Update button state based on version selection
+    function updateUpdateButton() {
+        const selector = document.getElementById('version-selector');
+        const btn = document.getElementById('update-binary-btn');
+        const text = document.getElementById('update-text');
+        const help = document.getElementById('version-help');
+
+        if (!selector || !btn || !text) return;
+
+        const selectedVersion = selector.value;
+        const isSameVersion = selectedVersion === currentNodeVersion;
+
+        if (!selectedVersion) {
+            btn.disabled = true;
+            text.textContent = 'Select a version';
+            if (help) help.textContent = 'Select a version to update the node binary';
+        } else if (isSameVersion) {
+            btn.disabled = false;
+            text.textContent = 'Reinstall ' + selectedVersion;
+            if (help) help.textContent = 'This will reinstall the current version';
+        } else {
+            btn.disabled = false;
+            text.textContent = 'Update to ' + selectedVersion;
+            if (help) help.textContent = 'Download and deploy ' + selectedVersion + ' to node';
+        }
+    }
+
+    // Handle version selector change
+    document.addEventListener('DOMContentLoaded', function() {
+        const selector = document.getElementById('version-selector');
+        if (selector) {
+            selector.addEventListener('change', updateUpdateButton);
+            loadAvailableVersions();
+        }
+    });
 
     function updateBinary() {
         const btn = document.getElementById('update-binary-btn');
@@ -1360,11 +1453,19 @@
         const spinner = document.getElementById('update-spinner');
         const text = document.getElementById('update-text');
         const progressDiv = document.getElementById('binary-update-progress');
+        const selector = document.getElementById('version-selector');
 
-        if (!btn) return;
+        if (!btn || !selector) return;
+
+        const selectedVersion = selector.value;
+        if (!selectedVersion) {
+            showToast('Please select a version', 'error');
+            return;
+        }
 
         // Show loading state
         btn.disabled = true;
+        selector.disabled = true;
         icon.classList.add('hidden');
         spinner.classList.remove('hidden');
         text.textContent = 'Starting...';
@@ -1373,7 +1474,7 @@
         fetch('/api/nodes/' + nodeID + '/update-binary', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ version: 'latest' })
+            body: JSON.stringify({ version: selectedVersion })
         })
         .then(response => response.json())
         .then(data => {
@@ -1381,15 +1482,11 @@
                 throw new Error(data.error);
             }
             // Start polling for progress
-            text.textContent = 'Updating...';
+            text.textContent = 'Updating to ' + selectedVersion + '...';
             startUpdatePolling();
         })
         .catch(error => {
-            btn.disabled = false;
-            icon.classList.remove('hidden');
-            spinner.classList.add('hidden');
-            text.textContent = 'Update Binary';
-            progressDiv.classList.add('hidden');
+            resetUpdateButton();
             showToast('Error: ' + error.message, 'error');
         });
     }
@@ -1441,17 +1538,21 @@
         if (messageEl) messageEl.textContent = data.message || '';
 
         // Update colors based on status
-        const progressDiv = document.getElementById('binary-update-progress').querySelector('div');
+        const progressDiv = document.getElementById('binary-update-progress');
+        if (!progressDiv) return;
+        const innerDiv = progressDiv.querySelector('div');
+        if (!innerDiv) return;
+
         if (data.status === 'failed') {
-            progressDiv.className = 'p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg';
-            stepEl.className = 'text-sm font-medium text-red-700 dark:text-red-300';
-            percentEl.className = 'text-xs text-red-600';
-            messageEl.className = 'text-xs text-red-600 dark:text-red-400 mt-2';
+            innerDiv.className = 'p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg';
+            if (stepEl) stepEl.className = 'text-sm font-medium text-red-700 dark:text-red-300';
+            if (percentEl) percentEl.className = 'text-xs text-red-600';
+            if (messageEl) messageEl.className = 'text-xs text-red-600 dark:text-red-400 mt-2';
         } else if (data.status === 'completed') {
-            progressDiv.className = 'p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg';
-            stepEl.className = 'text-sm font-medium text-green-700 dark:text-green-300';
-            percentEl.className = 'text-xs text-green-600';
-            messageEl.className = 'text-xs text-green-600 dark:text-green-400 mt-2';
+            innerDiv.className = 'p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg';
+            if (stepEl) stepEl.className = 'text-sm font-medium text-green-700 dark:text-green-300';
+            if (percentEl) percentEl.className = 'text-xs text-green-600';
+            if (messageEl) messageEl.className = 'text-xs text-green-600 dark:text-green-400 mt-2';
         }
     }
 
@@ -1459,13 +1560,16 @@
         const btn = document.getElementById('update-binary-btn');
         const icon = document.getElementById('update-icon');
         const spinner = document.getElementById('update-spinner');
-        const text = document.getElementById('update-text');
+        const selector = document.getElementById('version-selector');
         const progressDiv = document.getElementById('binary-update-progress');
 
-        if (btn) btn.disabled = false;
         if (icon) icon.classList.remove('hidden');
         if (spinner) spinner.classList.add('hidden');
-        if (text) text.textContent = 'Update Binary';
+        if (selector) selector.disabled = false;
+
+        // Re-enable button and update text based on selection
+        updateUpdateButton();
+
         if (progressDiv) {
             // Reset colors
             const innerDiv = progressDiv.querySelector('div');
