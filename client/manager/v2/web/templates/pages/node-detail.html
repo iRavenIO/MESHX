@@ -1368,39 +1368,45 @@
 
         fetch('/api/binaries/versions')
             .then(response => response.json())
-            .then(data => {
-                if (data.error) {
+            .then(resp => {
+                // API wraps response in { success: true, data: {...} }
+                if (!resp.success || resp.error) {
                     selector.innerHTML = '<option value="">Error loading versions</option>';
                     return;
                 }
 
-                const versions = data.versions || [];
+                const versions = (resp.data && resp.data.versions) || [];
                 if (versions.length === 0) {
                     selector.innerHTML = '<option value="">No versions available</option>';
                     return;
                 }
 
-                // Build options, marking current version
+                // Filter out "latest" from versions list since we add it separately
+                const semverVersions = versions.filter(v => v !== 'latest' && v !== 'dev');
+
+                // Build options: placeholder, latest, then semver versions
                 let options = '<option value="">-- Select version --</option>';
-                versions.forEach(version => {
-                    const isCurrent = version === currentNodeVersion;
-                    const label = isCurrent ? `${version} (current)` : version;
-                    options += `<option value="${version}"${isCurrent ? ' selected' : ''}>${label}</option>`;
+                options += '<option value="latest">latest (newest available)</option>';
+
+                // Add semver versions
+                semverVersions.forEach(v => {
+                    const isCurrent = v === currentNodeVersion;
+                    options += `<option value="${v}">${v}${isCurrent ? ' (current)' : ''}</option>`;
                 });
 
-                // Add "latest" option at the top after the placeholder
-                options = '<option value="">-- Select version --</option>' +
-                          '<option value="latest">latest (newest available)</option>' +
-                          versions.map(v => {
-                              const isCurrent = v === currentNodeVersion;
-                              return `<option value="${v}"${isCurrent ? '' : ''}>${v}${isCurrent ? ' (current)' : ''}</option>`;
-                          }).join('');
+                // Add dev at the end if it exists
+                if (versions.includes('dev')) {
+                    options += '<option value="dev">dev (development build)</option>';
+                }
 
                 selector.innerHTML = options;
 
-                // Pre-select current version if known
+                // Pre-select current version if known and available
                 if (currentNodeVersion && currentNodeVersion !== 'unknown') {
-                    selector.value = currentNodeVersion;
+                    const option = selector.querySelector(`option[value="${currentNodeVersion}"]`);
+                    if (option) {
+                        selector.value = currentNodeVersion;
+                    }
                 }
 
                 updateUpdateButton();
