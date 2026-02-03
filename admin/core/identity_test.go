@@ -193,7 +193,7 @@ func TestLoadAdminPublicKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify loaded key matches original
-	assert.Equal(t, original.PublicKey, loaded.PublicKey)
+	assert.Equal(t, original.PublicKey, ed25519.PublicKey(loaded.Bytes()))
 	assert.Equal(t, original.KeyID(), loaded.KeyID())
 
 	// Verify signature verification works

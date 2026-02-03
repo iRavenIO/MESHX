@@ -1,13 +1,51 @@
 package core
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/asn1"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 )
+
+// KeyAlgorithm identifies the cryptographic algorithm used for admin keys.
+type KeyAlgorithm uint8
+
+const (
+	KeyAlgorithmUnknown KeyAlgorithm = iota
+	KeyAlgorithmEd25519
+	KeyAlgorithmECDSA_P256
+)
+
+// String returns the human-readable name of the algorithm.
+func (ka KeyAlgorithm) String() string {
+	switch ka {
+	case KeyAlgorithmEd25519:
+		return "Ed25519"
+	case KeyAlgorithmECDSA_P256:
+		return "ECDSA-P256"
+	default:
+		return "Unknown"
+	}
+}
+
+// ParseKeyAlgorithm parses a string into a KeyAlgorithm.
+func ParseKeyAlgorithm(s string) (KeyAlgorithm, error) {
+	switch s {
+	case "Ed25519":
+		return KeyAlgorithmEd25519, nil
+	case "ECDSA-P256":
+		return KeyAlgorithmECDSA_P256, nil
+	default:
+		return KeyAlgorithmUnknown, fmt.Errorf("unknown key algorithm: %s", s)
+	}
+}
 
 // AdminIdentity represents the admin's cryptographic identity.
 // This is the root of trust for the entire MESHX network.
@@ -18,8 +56,10 @@ type AdminIdentity struct {
 
 // AdminPublicKey is the public portion of an admin identity.
 // Used for verification without access to private key.
+// Supports both Ed25519 and ECDSA-P256 algorithms.
 type AdminPublicKey struct {
-	PublicKey ed25519.PublicKey
+	publicKeyBytes []byte       // Raw public key bytes
+	algorithm      KeyAlgorithm // Algorithm used
 }
 
 // KeyID is a human-readable identifier derived from the public key.
@@ -78,28 +118,75 @@ func (id *AdminIdentity) KeyID() KeyID {
 // PublicOnly returns the public-only portion of this identity.
 func (id *AdminIdentity) PublicOnly() *AdminPublicKey {
 	return &AdminPublicKey{
-		PublicKey: id.PublicKey,
+		publicKeyBytes: []byte(id.PublicKey),
+		algorithm:      KeyAlgorithmEd25519,
 	}
 }
 
 // Verify verifies a signature using this public key.
+// Supports both Ed25519 and ECDSA-P256 signatures.
 func (pk *AdminPublicKey) Verify(message, signature []byte) bool {
-	return ed25519.Verify(pk.PublicKey, message, signature)
+	switch pk.algorithm {
+	case KeyAlgorithmEd25519:
+		if len(pk.publicKeyBytes) != ed25519.PublicKeySize {
+			return false
+		}
+		return ed25519.Verify(ed25519.PublicKey(pk.publicKeyBytes), message, signature)
+
+	case KeyAlgorithmECDSA_P256:
+		// Parse uncompressed EC point (65 bytes: 0x04 || X || Y)
+		if len(pk.publicKeyBytes) != 65 || pk.publicKeyBytes[0] != 0x04 {
+			return false
+		}
+
+		x := new(big.Int).SetBytes(pk.publicKeyBytes[1:33])
+		y := new(big.Int).SetBytes(pk.publicKeyBytes[33:65])
+
+		ecdsaPub := &ecdsa.PublicKey{
+			Curve: elliptic.P256(),
+			X:     x,
+			Y:     y,
+		}
+
+		// Hash the message with SHA-256 (ECDSA signs the hash)
+		hash := sha256.Sum256(message)
+
+		// Parse ASN.1 DER signature (YubiKey format)
+		var sig struct{ R, S *big.Int }
+		if _, err := asn1.Unmarshal(signature, &sig); err != nil {
+			return false
+		}
+
+		return ecdsa.Verify(ecdsaPub, hash[:], sig.R, sig.S)
+
+	default:
+		return false
+	}
 }
 
 // KeyID returns the key identifier for this public key.
 func (pk *AdminPublicKey) KeyID() KeyID {
-	return DeriveKeyID(pk.PublicKey)
+	return DeriveKeyIDFromBytes(pk.publicKeyBytes)
 }
 
-// DeriveKeyID derives a KeyID from a public key.
-// Uses SHA256(publicKey), taking first 8 bytes.
+// Algorithm returns the key algorithm.
+func (pk *AdminPublicKey) Algorithm() KeyAlgorithm {
+	return pk.algorithm
+}
+
+// DeriveKeyID derives a KeyID from an Ed25519 public key (legacy support).
+// Uses first 8 bytes of public key.
 func DeriveKeyID(publicKey ed25519.PublicKey) KeyID {
-	// Use a simple hash for key identification
-	// In production, this would use SHA256 or similar
-	// For now, use first 8 bytes of public key for determinism
+	return DeriveKeyIDFromBytes([]byte(publicKey))
+}
+
+// DeriveKeyIDFromBytes derives a KeyID from raw public key bytes.
+// Uses SHA256(publicKey), taking first 8 bytes.
+func DeriveKeyIDFromBytes(publicKeyBytes []byte) KeyID {
+	// Use SHA256 hash for key identification
+	hash := sha256.Sum256(publicKeyBytes)
 	var id KeyID
-	copy(id[:], publicKey[:8])
+	copy(id[:], hash[:8])
 	return id
 }
 
@@ -141,6 +228,7 @@ func LoadAdminIdentity(privateKeyBytes []byte) (*AdminIdentity, error) {
 
 // LoadAdminPublicKey loads an admin public key from raw bytes.
 // publicKeyBytes must be 32 bytes (Ed25519 public key).
+// Deprecated: Use NewAdminPublicKey with explicit algorithm.
 func LoadAdminPublicKey(publicKeyBytes []byte) (*AdminPublicKey, error) {
 	if len(publicKeyBytes) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("invalid public key size: expected %d bytes, got %d",
@@ -148,7 +236,40 @@ func LoadAdminPublicKey(publicKeyBytes []byte) (*AdminPublicKey, error) {
 	}
 
 	return &AdminPublicKey{
-		PublicKey: ed25519.PublicKey(publicKeyBytes),
+		publicKeyBytes: publicKeyBytes,
+		algorithm:      KeyAlgorithmEd25519,
+	}, nil
+}
+
+// NewAdminPublicKey creates an AdminPublicKey from raw bytes with explicit algorithm.
+// For Ed25519: publicKeyBytes must be 32 bytes.
+// For ECDSA-P256: publicKeyBytes must be 65 bytes (uncompressed point: 0x04 || X || Y).
+func NewAdminPublicKey(publicKeyBytes []byte, algorithm KeyAlgorithm) (*AdminPublicKey, error) {
+	switch algorithm {
+	case KeyAlgorithmEd25519:
+		if len(publicKeyBytes) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("invalid Ed25519 public key size: expected %d bytes, got %d",
+				ed25519.PublicKeySize, len(publicKeyBytes))
+		}
+	case KeyAlgorithmECDSA_P256:
+		if len(publicKeyBytes) != 65 {
+			return nil, fmt.Errorf("invalid ECDSA-P256 public key size: expected 65 bytes (uncompressed), got %d",
+				len(publicKeyBytes))
+		}
+		if publicKeyBytes[0] != 0x04 {
+			return nil, fmt.Errorf("invalid ECDSA-P256 public key format: expected uncompressed point (0x04 prefix)")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported key algorithm: %v", algorithm)
+	}
+
+	// Make a copy of the bytes
+	keyBytes := make([]byte, len(publicKeyBytes))
+	copy(keyBytes, publicKeyBytes)
+
+	return &AdminPublicKey{
+		publicKeyBytes: keyBytes,
+		algorithm:      algorithm,
 	}, nil
 }
 
@@ -158,7 +279,9 @@ func (id *AdminIdentity) Bytes() []byte {
 	return []byte(id.PrivateKey)
 }
 
-// Bytes returns the raw public key bytes (32 bytes).
+// Bytes returns the raw public key bytes.
+// For Ed25519: 32 bytes.
+// For ECDSA-P256: 65 bytes (uncompressed point).
 func (pk *AdminPublicKey) Bytes() []byte {
-	return []byte(pk.PublicKey)
+	return pk.publicKeyBytes
 }

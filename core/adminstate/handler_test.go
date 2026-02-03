@@ -11,7 +11,7 @@ import (
 
 func TestNewArtifactHandler(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -21,7 +21,7 @@ func TestNewArtifactHandler(t *testing.T) {
 
 func TestArtifactHandler_ProcessArtifactMessage_AllValid(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -69,7 +69,7 @@ func TestArtifactHandler_ProcessArtifactMessage_AllValid(t *testing.T) {
 
 func TestArtifactHandler_ProcessArtifactMessage_NilMessage(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -83,7 +83,7 @@ func TestArtifactHandler_ProcessArtifactMessage_NilMessage(t *testing.T) {
 
 func TestArtifactHandler_ProcessArtifactMessage_PartialSuccess(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -142,7 +142,7 @@ func TestArtifactHandler_ProcessArtifactMessage_PartialSuccess(t *testing.T) {
 
 func TestArtifactHandler_ProcessArtifactMessage_Duplicates(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -178,7 +178,7 @@ func TestArtifactHandler_ProcessArtifactMessage_Duplicates(t *testing.T) {
 
 func TestArtifactHandler_ProcessArtifactMessage_EpochRollback(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -217,7 +217,7 @@ func TestArtifactHandler_ProcessArtifactMessage_EpochRollback(t *testing.T) {
 func TestArtifactHandler_ProcessArtifactMessage_InvalidSignature(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
 	wrongAdmin, _ := core.GenerateAdminKey() // Different admin key
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -292,7 +292,7 @@ func TestProcessResult_AnyApplied(t *testing.T) {
 
 func TestArtifactHandler_ProcessArtifactMessage_Revocation(t *testing.T) {
 	admin, _ := core.GenerateAdminKey()
-	adminPubKey := &core.AdminPublicKey{PublicKey: admin.PublicKey}
+	adminPubKey := admin.PublicOnly()
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 

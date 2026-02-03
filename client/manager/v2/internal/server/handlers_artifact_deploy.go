@@ -70,17 +70,18 @@ func (s *Server) CreateBootstrapBundle() (*core.Artifact, error) {
 		return nil, fmt.Errorf("no activated nodes available for bootstrap bundle")
 	}
 
-	// Get admin public key
-	adminPubKey, err := s.getAdminPublicKeyBytes()
+	// Get admin public key with algorithm
+	adminKeyInfo, err := s.getAdminKeyInfo()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get admin public key: %w", err)
 	}
 
-	// Create payload
+	// Create payload with algorithm-aware admin key
 	payload := core.BootstrapBundlePayload{
-		SeedNodes: seedNodes,
-		AdminKey:  adminPubKey,
-		Version:   1,
+		SeedNodes:         seedNodes,
+		AdminKey:          adminKeyInfo.PublicKey,
+		AdminKeyAlgorithm: adminKeyInfo.Algorithm,
+		Version:           2, // Version 2 for algorithm support
 	}
 
 	payloadBytes, err := core.EncodeBootstrapBundlePayload(&payload)
@@ -268,20 +269,55 @@ func (s *Server) DeployArtifact(ctx context.Context, node *store.Node, artifact 
 	return nil
 }
 
-// getAdminPublicKeyBytes returns the admin public key as bytes.
-func (s *Server) getAdminPublicKeyBytes() (ed25519.PublicKey, error) {
-	// Try to get from admin key store (database)
-	if s.adminService != nil {
-		keyStore := s.adminService.KeyStore()
+// AdminKeyInfo contains the admin public key and its algorithm.
+type AdminKeyInfo struct {
+	PublicKey []byte
+	Algorithm core.KeyAlgorithm
+}
+
+// getAdminKeyInfo returns the admin public key bytes and algorithm.
+func (s *Server) getAdminKeyInfo() (*AdminKeyInfo, error) {
+	// Use lazy getter to ensure adminService is initialized
+	adminSvc := s.getAdminService()
+	if adminSvc != nil {
+		keyStore := adminSvc.KeyStore()
 		if keyStore != nil {
 			primaryKey, err := keyStore.GetPrimary()
 			if err == nil && primaryKey != nil {
-				return ed25519.PublicKey(primaryKey.PublicKey), nil
+				// Parse algorithm from database
+				algorithm, err := core.ParseKeyAlgorithm(primaryKey.Algorithm)
+				if err != nil {
+					// Default to Ed25519 for backward compatibility
+					algorithm = core.KeyAlgorithmEd25519
+				}
+				return &AdminKeyInfo{
+					PublicKey: primaryKey.PublicKey,
+					Algorithm: algorithm,
+				}, nil
 			}
 		}
 	}
 
 	return nil, fmt.Errorf("admin public key not available")
+}
+
+// getAdminPublicKeyBytes returns the admin public key as bytes (legacy support).
+// Deprecated: Use getAdminKeyInfo for algorithm-aware key retrieval.
+func (s *Server) getAdminPublicKeyBytes() ([]byte, error) {
+	keyInfo, err := s.getAdminKeyInfo()
+	if err != nil {
+		return nil, err
+	}
+	return keyInfo.PublicKey, nil
+}
+
+// getAdminPublicKey returns an AdminPublicKey for signature verification.
+func (s *Server) getAdminPublicKey() (*core.AdminPublicKey, error) {
+	keyInfo, err := s.getAdminKeyInfo()
+	if err != nil {
+		return nil, err
+	}
+	return core.NewAdminPublicKey(keyInfo.PublicKey, keyInfo.Algorithm)
 }
 
 // DeployBootstrapBundleToAllNodes creates and deploys a BootstrapBundle to all activated nodes.

@@ -229,6 +229,7 @@ func DecodeUpdatePolicyPayload(data []byte) (*UpdatePolicyPayload, error) {
 }
 
 // EncodeBootstrapBundlePayload encodes a BootstrapBundlePayload to bytes.
+// Format version 2 includes algorithm byte and variable-length admin key.
 func EncodeBootstrapBundlePayload(p *BootstrapBundlePayload) ([]byte, error) {
 	buf := new(bytes.Buffer)
 
@@ -248,7 +249,7 @@ func EncodeBootstrapBundlePayload(p *BootstrapBundlePayload) ([]byte, error) {
 		// NodeID (32 bytes)
 		buf.Write(seed.NodeID[:])
 
-		// PublicKey (32 bytes)
+		// PublicKey (32 bytes) - node keys remain Ed25519
 		buf.Write(seed.PublicKey)
 
 		// RegionTag
@@ -278,18 +279,129 @@ func EncodeBootstrapBundlePayload(p *BootstrapBundlePayload) ([]byte, error) {
 		}
 	}
 
-	// AdminKey (32 bytes)
-	buf.Write(p.AdminKey)
+	// Admin key algorithm (1 byte)
+	buf.WriteByte(byte(p.AdminKeyAlgorithm))
+
+	// Admin key (length-prefixed for variable-length support)
+	if err := writeBytes(buf, p.AdminKey); err != nil {
+		return nil, err
+	}
 
 	// NetworkID (32 bytes)
 	buf.Write(p.NetworkID[:])
 
-	// Version (4 bytes)
+	// Version (4 bytes) - use version 2 to indicate new format
+	version := p.Version
+	if version < 2 {
+		version = 2 // Force version 2 for new format
+	}
 	versionBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(versionBytes, p.Version)
+	binary.BigEndian.PutUint32(versionBytes, version)
 	buf.Write(versionBytes)
 
 	return buf.Bytes(), nil
+}
+
+// DecodeBootstrapBundlePayload decodes a BootstrapBundlePayload from bytes.
+// Supports both legacy format (version 1, Ed25519 only) and new format (version 2+).
+func DecodeBootstrapBundlePayload(data []byte) (*BootstrapBundlePayload, error) {
+	buf := bytes.NewReader(data)
+	p := &BootstrapBundlePayload{}
+
+	// Number of seed nodes (4 bytes)
+	seedCountBytes := make([]byte, 4)
+	if _, err := buf.Read(seedCountBytes); err != nil {
+		return nil, fmt.Errorf("failed to read seed count: %w", err)
+	}
+	seedCount := binary.BigEndian.Uint32(seedCountBytes)
+
+	// Read seed nodes
+	p.SeedNodes = make([]SeedNodeDescriptor, seedCount)
+	for i := uint32(0); i < seedCount; i++ {
+		seed := &p.SeedNodes[i]
+
+		// NodeID (32 bytes)
+		if _, err := buf.Read(seed.NodeID[:]); err != nil {
+			return nil, fmt.Errorf("failed to read seed node ID: %w", err)
+		}
+
+		// PublicKey (32 bytes)
+		publicKeyBytes := make([]byte, 32)
+		if _, err := buf.Read(publicKeyBytes); err != nil {
+			return nil, fmt.Errorf("failed to read seed public key: %w", err)
+		}
+		seed.PublicKey = publicKeyBytes
+
+		// RegionTag
+		var err error
+		seed.RegionTag, err = readString(buf)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read region tag: %w", err)
+		}
+
+		// ASNTag
+		seed.ASNTag, err = readString(buf)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read ASN tag: %w", err)
+		}
+
+		// Endpoints count
+		endpointCountBytes := make([]byte, 4)
+		if _, err := buf.Read(endpointCountBytes); err != nil {
+			return nil, fmt.Errorf("failed to read endpoint count: %w", err)
+		}
+		endpointCount := binary.BigEndian.Uint32(endpointCountBytes)
+
+		// Endpoints
+		seed.Endpoints = make([]string, endpointCount)
+		for j := uint32(0); j < endpointCount; j++ {
+			seed.Endpoints[j], err = readString(buf)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read endpoint: %w", err)
+			}
+		}
+	}
+
+	// Check remaining bytes to determine format
+	remaining := buf.Len()
+
+	// Legacy format (version 1): 32 (AdminKey) + 32 (NetworkID) + 4 (Version) = 68 bytes
+	// New format (version 2+): 1 (Algorithm) + 4 (KeyLen) + Key + 32 (NetworkID) + 4 (Version)
+	if remaining == 68 {
+		// Legacy format - Ed25519 admin key
+		adminKeyBytes := make([]byte, 32)
+		if _, err := buf.Read(adminKeyBytes); err != nil {
+			return nil, fmt.Errorf("failed to read admin key: %w", err)
+		}
+		p.AdminKey = adminKeyBytes
+		p.AdminKeyAlgorithm = KeyAlgorithmEd25519
+	} else {
+		// New format - algorithm + length-prefixed key
+		algByte, err := buf.ReadByte()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read admin key algorithm: %w", err)
+		}
+		p.AdminKeyAlgorithm = KeyAlgorithm(algByte)
+
+		p.AdminKey, err = readBytes(buf)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read admin key: %w", err)
+		}
+	}
+
+	// NetworkID (32 bytes)
+	if _, err := buf.Read(p.NetworkID[:]); err != nil {
+		return nil, fmt.Errorf("failed to read network ID: %w", err)
+	}
+
+	// Version (4 bytes)
+	versionBytes := make([]byte, 4)
+	if _, err := buf.Read(versionBytes); err != nil {
+		return nil, fmt.Errorf("failed to read version: %w", err)
+	}
+	p.Version = binary.BigEndian.Uint32(versionBytes)
+
+	return p, nil
 }
 
 // Helper: write length-prefixed string

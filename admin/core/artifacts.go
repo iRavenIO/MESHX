@@ -117,10 +117,11 @@ type UpdatePolicyPayload struct {
 
 // BootstrapBundlePayload contains initial bootstrap material.
 type BootstrapBundlePayload struct {
-	SeedNodes []SeedNodeDescriptor // Initial seed nodes
-	AdminKey  ed25519.PublicKey    // Admin public key for verification
-	NetworkID [32]byte             // Network identifier (prevents cross-network replay)
-	Version   uint32               // Bundle format version
+	SeedNodes         []SeedNodeDescriptor // Initial seed nodes
+	AdminKey          []byte               // Admin public key bytes (variable length based on algorithm)
+	AdminKeyAlgorithm KeyAlgorithm         // Algorithm for admin key (Ed25519 or ECDSA-P256)
+	NetworkID         [32]byte             // Network identifier (prevents cross-network replay)
+	Version           uint32               // Bundle format version (2 = with algorithm support)
 }
 
 // SeedNodeDescriptor describes a seed node for bootstrap.
@@ -134,10 +135,11 @@ type SeedNodeDescriptor struct {
 
 // KeyRotationPayload contains admin key rotation data.
 type KeyRotationPayload struct {
-	OldKeyID   KeyID             // Previous admin key ID
-	NewKey     ed25519.PublicKey // New admin public key
-	EffectiveAt time.Time        // When rotation takes effect
-	Reason     string            // Human-readable reason
+	OldKeyID        KeyID        // Previous admin key ID
+	NewKey          []byte       // New admin public key bytes
+	NewKeyAlgorithm KeyAlgorithm // Algorithm for new key
+	EffectiveAt     time.Time    // When rotation takes effect
+	Reason          string       // Human-readable reason
 }
 
 // EmergencyFreezePayload halts all network state changes.
