@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 )
 
@@ -100,21 +101,26 @@ type SeedEndpoint struct {
 	ASNTag    string        `json:"asn_tag,omitempty"`
 }
 
-// AdminKeyRotationPayload contains new admin public key
+// AdminKeyRotationPayload contains new admin public key.
+// Supports both Ed25519 and ECDSA-P256 keys via the algorithm-aware AdminPublicKey.
 type AdminKeyRotationPayload struct {
-	NewPublicKey ed25519.PublicKey `json:"new_public_key"`
-	EffectiveAt  time.Time         `json:"effective_at"`
+	NewPublicKey *adminkey.AdminPublicKey `json:"-"`                  // Algorithm-aware key (not serialized directly)
+	NewKeyBytes  []byte               `json:"new_key_bytes"`      // Raw key bytes for serialization
+	NewAlgorithm string               `json:"new_algorithm"`      // "Ed25519" or "ECDSA-P256"
+	EffectiveAt  time.Time            `json:"effective_at"`
 }
 
-// AdminKeySet manages admin public keys including rotations
+// AdminKeySet manages admin public keys including rotations.
+// Supports both Ed25519 and ECDSA-P256 keys via algorithm-aware AdminPublicKey.
 type AdminKeySet struct {
-	CurrentKey   ed25519.PublicKey
-	FutureKeys   []AdminKeyRotationPayload
-	HistoricalKeys []ed25519.PublicKey
+	CurrentKey     *adminkey.AdminPublicKey
+	FutureKeys     []AdminKeyRotationPayload
+	HistoricalKeys []*adminkey.AdminPublicKey
 }
 
-// GetActiveKey returns the appropriate admin key for a given timestamp
-func (aks *AdminKeySet) GetActiveKey(timestamp time.Time) ed25519.PublicKey {
+// GetActiveKey returns the appropriate admin key for a given timestamp.
+// Returns the current key or a future key that has become effective.
+func (aks *AdminKeySet) GetActiveKey(timestamp time.Time) *adminkey.AdminPublicKey {
 	// Check if any future key is now active
 	for _, rotation := range aks.FutureKeys {
 		if timestamp.After(rotation.EffectiveAt) || timestamp.Equal(rotation.EffectiveAt) {

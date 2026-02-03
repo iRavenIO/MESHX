@@ -4,7 +4,18 @@ import (
 	"crypto/ed25519"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
+
+// wrapAdminKeyMembership wraps an Ed25519 public key for testing
+func wrapAdminKeyMembership(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	if err != nil {
+		t.Fatalf("failed to wrap admin key: %v", err)
+	}
+	return key
+}
 
 func TestMembershipCertificate_SignAndVerify(t *testing.T) {
 	// Generate admin keypair
@@ -38,7 +49,7 @@ func TestMembershipCertificate_SignAndVerify(t *testing.T) {
 	}
 
 	// Verify signature
-	if err := cert.VerifySignature(adminPub); err != nil {
+	if err := cert.VerifySignature(wrapAdminKeyMembership(t, adminPub)); err != nil {
 		t.Errorf("signature verification failed: %v", err)
 	}
 
@@ -48,7 +59,7 @@ func TestMembershipCertificate_SignAndVerify(t *testing.T) {
 	}
 
 	// Full validation
-	if err := cert.Validate(adminPub, now); err != nil {
+	if err := cert.Validate(wrapAdminKeyMembership(t, adminPub), now); err != nil {
 		t.Errorf("full validation failed: %v", err)
 	}
 }
@@ -74,12 +85,12 @@ func TestMembershipCertificate_WrongSignature(t *testing.T) {
 	SignCertificate(cert, adminPriv1)
 
 	// Verify with admin1 (should succeed)
-	if err := cert.VerifySignature(adminPub1); err != nil {
+	if err := cert.VerifySignature(wrapAdminKeyMembership(t, adminPub1)); err != nil {
 		t.Errorf("signature verification with correct key should succeed: %v", err)
 	}
 
 	// Verify with admin2 (should fail)
-	if err := cert.VerifySignature(adminPub2); err == nil {
+	if err := cert.VerifySignature(wrapAdminKeyMembership(t, adminPub2)); err == nil {
 		t.Error("signature verification with wrong key should fail")
 	}
 }
@@ -104,7 +115,7 @@ func TestMembershipCertificate_Tamper(t *testing.T) {
 	cert.NodeID = "node-tampered-999"
 
 	// Verification should fail
-	if err := cert.VerifySignature(adminPub); err == nil {
+	if err := cert.VerifySignature(wrapAdminKeyMembership(t, adminPub)); err == nil {
 		t.Error("signature verification should fail after tampering")
 	}
 }
@@ -129,7 +140,7 @@ func TestMembershipCertificate_Expiry(t *testing.T) {
 	SignCertificate(cert, adminPriv)
 
 	// Signature should verify
-	if err := cert.VerifySignature(adminPub); err != nil {
+	if err := cert.VerifySignature(wrapAdminKeyMembership(t, adminPub)); err != nil {
 		t.Errorf("signature should verify: %v", err)
 	}
 
@@ -356,7 +367,7 @@ func TestMembershipCertificate_UnsignedVerifyFails(t *testing.T) {
 	// Do NOT sign certificate
 
 	// Verification should fail (no signature)
-	if err := cert.VerifySignature(adminPub); err == nil {
+	if err := cert.VerifySignature(wrapAdminKeyMembership(t, adminPub)); err == nil {
 		t.Error("verification should fail for unsigned certificate")
 	}
 }

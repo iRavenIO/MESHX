@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"go.uber.org/zap"
 )
 
@@ -67,10 +68,11 @@ func NewAppliedConfigHandler(
 	}
 }
 
-// ApplyConfig validates and applies an operator-signed configuration
+// ApplyConfig validates and applies an operator-signed configuration.
+// Accepts algorithm-aware AdminPublicKey supporting Ed25519 or ECDSA-P256.
 func (ach *AppliedConfigHandler) ApplyConfig(
 	config *controlplane.AppliedConfig,
-	operatorPubKey ed25519.PublicKey,
+	operatorPubKey *adminkey.AdminPublicKey,
 ) (*controlplane.ConfigApplicationResult, error) {
 
 	// Step 1: Structural validation

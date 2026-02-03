@@ -8,18 +8,26 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/iRavenIO/MESHX/admin/core"
+	admincore "github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
-func setupTestAdminState(t *testing.T) (*AdminState, *core.AdminIdentity) {
-	admin, err := core.GenerateAdminKey()
+// convertAdminKeyForTest converts admin/core.AdminPublicKey to internal/adminkey.AdminPublicKey
+func convertAdminKeyForTest(t *testing.T, coreKey *admincore.AdminPublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKeyFromBytes(coreKey.Bytes())
+	require.NoError(t, err)
+	return key
+}
+
+func setupTestAdminState(t *testing.T) (*AdminState, *admincore.AdminIdentity) {
+	admin, err := admincore.GenerateAdminKey()
 	require.NoError(t, err)
 
 	config := DefaultConfig()
 	config.StrictAuthorization = true
 
-	state := NewAdminState(admin.PublicOnly(), config)
+	state := NewAdminState(convertAdminKeyForTest(t, admin.PublicOnly()), config)
 	return state, admin
 }
 
@@ -47,21 +55,21 @@ func TestAdminState_ApplyAddNode(t *testing.T) {
 	nodeID, publicKey := createTestNode(t)
 
 	// Create AddNode payload
-	payload := &core.AddNodePayload{
+	payload := &admincore.AddNodePayload{
 		NodeID:       nodeID,
 		PublicKey:    publicKey,
-		Role:         core.NodeRoleRelay,
+		Role:         admincore.NodeRoleRelay,
 		RegionTag:    "us-west-1",
 		ASNTag:       "AS12345",
 		MaxBandwidth: 1000000000,
 		Notes:        "Test node",
 	}
 
-	payloadBytes, err := core.EncodeAddNodePayload(payload)
+	payloadBytes, err := admincore.EncodeAddNodePayload(payload)
 	require.NoError(t, err)
 
 	// Create and sign artifact
-	artifact := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes)
+	artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes)
 	err = artifact.Sign(admin)
 	require.NoError(t, err)
 
@@ -76,7 +84,7 @@ func TestAdminState_ApplyAddNode(t *testing.T) {
 	// Check role
 	role, ok := state.RoleOf(nodeID)
 	assert.True(t, ok)
-	assert.Equal(t, core.NodeRoleRelay, role)
+	assert.Equal(t, admincore.NodeRoleRelay, role)
 
 	// Check node info
 	info, ok := state.GetNodeInfo(nodeID)
@@ -94,25 +102,25 @@ func TestAdminState_ApplyRevokeNode(t *testing.T) {
 	nodeID, publicKey := createTestNode(t)
 
 	// First add the node
-	addPayload := &core.AddNodePayload{
+	addPayload := &admincore.AddNodePayload{
 		NodeID:    nodeID,
 		PublicKey: publicKey,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	addPayloadBytes, _ := core.EncodeAddNodePayload(addPayload)
-	addArtifact := core.NewArtifact(core.ArtifactTypeAddNode, 1, addPayloadBytes)
+	addPayloadBytes, _ := admincore.EncodeAddNodePayload(addPayload)
+	addArtifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, addPayloadBytes)
 	addArtifact.Sign(admin)
 	state.ApplyArtifact(addArtifact)
 
 	assert.True(t, state.IsAuthorized(nodeID))
 
 	// Now revoke it
-	revokePayload := &core.RevokeNodePayload{
+	revokePayload := &admincore.RevokeNodePayload{
 		NodeID: nodeID,
 		Reason: "Test revocation",
 	}
-	revokePayloadBytes, _ := core.EncodeRevokeNodePayload(revokePayload)
-	revokeArtifact := core.NewArtifact(core.ArtifactTypeRevokeNode, 2, revokePayloadBytes)
+	revokePayloadBytes, _ := admincore.EncodeRevokeNodePayload(revokePayload)
+	revokeArtifact := admincore.NewArtifact(admincore.ArtifactTypeRevokeNode, 2, revokePayloadBytes)
 	revokeArtifact.Sign(admin)
 
 	err := state.ApplyArtifact(revokeArtifact)
@@ -137,9 +145,9 @@ func TestAdminState_EpochMonotonicity(t *testing.T) {
 	nodeID, publicKey := createTestNode(t)
 
 	// Apply epoch 2 first
-	payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-	payloadBytes, _ := core.EncodeAddNodePayload(payload)
-	artifact2 := core.NewArtifact(core.ArtifactTypeAddNode, 2, payloadBytes)
+	payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+	payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+	artifact2 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 2, payloadBytes)
 	artifact2.Sign(admin)
 	err := state.ApplyArtifact(artifact2)
 	require.NoError(t, err)
@@ -147,7 +155,7 @@ func TestAdminState_EpochMonotonicity(t *testing.T) {
 	assert.Equal(t, uint64(2), state.MaxEpoch())
 
 	// Try to apply epoch 1 (rollback) - should fail
-	artifact1 := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes)
+	artifact1 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes)
 	artifact1.Sign(admin)
 	err = state.ApplyArtifact(artifact1)
 	assert.Error(t, err)
@@ -166,11 +174,11 @@ func TestAdminState_SignatureVerification(t *testing.T) {
 	nodeID, publicKey := createTestNode(t)
 
 	// Create artifact signed by wrong admin
-	wrongAdmin, _ := core.GenerateAdminKey()
+	wrongAdmin, _ := admincore.GenerateAdminKey()
 
-	payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-	payloadBytes, _ := core.EncodeAddNodePayload(payload)
-	artifact := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes)
+	payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+	payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+	artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes)
 	artifact.Sign(wrongAdmin) // Wrong admin!
 
 	// Should fail signature verification
@@ -189,17 +197,17 @@ func TestAdminState_SplitViewDetection(t *testing.T) {
 	nodeID2, publicKey2 := createTestNode(t)
 
 	// Apply artifact for node1 at epoch 1
-	payload1 := &core.AddNodePayload{NodeID: nodeID1, PublicKey: publicKey1, Role: core.NodeRoleRelay}
-	payloadBytes1, _ := core.EncodeAddNodePayload(payload1)
-	artifact1 := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes1)
+	payload1 := &admincore.AddNodePayload{NodeID: nodeID1, PublicKey: publicKey1, Role: admincore.NodeRoleRelay}
+	payloadBytes1, _ := admincore.EncodeAddNodePayload(payload1)
+	artifact1 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes1)
 	artifact1.Sign(admin)
 	err := state.ApplyArtifact(artifact1)
 	require.NoError(t, err)
 
 	// Try to apply different artifact for node2 at same epoch 1 - should fail (split view)
-	payload2 := &core.AddNodePayload{NodeID: nodeID2, PublicKey: publicKey2, Role: core.NodeRoleRelay}
-	payloadBytes2, _ := core.EncodeAddNodePayload(payload2)
-	artifact2 := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes2)
+	payload2 := &admincore.AddNodePayload{NodeID: nodeID2, PublicKey: publicKey2, Role: admincore.NodeRoleRelay}
+	payloadBytes2, _ := admincore.EncodeAddNodePayload(payload2)
+	artifact2 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes2)
 	artifact2.Timestamp = artifact1.Timestamp.Add(1 * time.Second) // Different timestamp
 	artifact2.Sign(admin)
 
@@ -225,12 +233,12 @@ func TestAdminState_StrictAuthorization(t *testing.T) {
 }
 
 func TestAdminState_PermissiveMode(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
+	admin, _ := admincore.GenerateAdminKey()
 
 	config := DefaultConfig()
 	config.StrictAuthorization = false // Permissive mode
 
-	state := NewAdminState(admin.PublicOnly(), config)
+	state := NewAdminState(convertAdminKeyForTest(t, admin.PublicOnly()), config)
 	nodeID, _ := createTestNode(t)
 
 	// In permissive mode, unknown nodes are still NOT authorized
@@ -243,18 +251,18 @@ func TestAdminState_RevokedNodeCannotBeAdded(t *testing.T) {
 	nodeID, publicKey := createTestNode(t)
 
 	// First revoke the node
-	revokePayload := &core.RevokeNodePayload{NodeID: nodeID, Reason: "Preemptive revocation"}
-	revokePayloadBytes, _ := core.EncodeRevokeNodePayload(revokePayload)
-	revokeArtifact := core.NewArtifact(core.ArtifactTypeRevokeNode, 1, revokePayloadBytes)
+	revokePayload := &admincore.RevokeNodePayload{NodeID: nodeID, Reason: "Preemptive revocation"}
+	revokePayloadBytes, _ := admincore.EncodeRevokeNodePayload(revokePayload)
+	revokeArtifact := admincore.NewArtifact(admincore.ArtifactTypeRevokeNode, 1, revokePayloadBytes)
 	revokeArtifact.Sign(admin)
 	state.ApplyArtifact(revokeArtifact)
 
 	assert.True(t, state.IsRevoked(nodeID))
 
 	// Try to add it - should fail
-	addPayload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-	addPayloadBytes, _ := core.EncodeAddNodePayload(addPayload)
-	addArtifact := core.NewArtifact(core.ArtifactTypeAddNode, 2, addPayloadBytes)
+	addPayload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+	addPayloadBytes, _ := admincore.EncodeAddNodePayload(addPayload)
+	addArtifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 2, addPayloadBytes)
 	addArtifact.Sign(admin)
 
 	err := state.ApplyArtifact(addArtifact)
@@ -272,9 +280,9 @@ func TestAdminState_GetArtifactsByEpochRange(t *testing.T) {
 	// Add nodes at different epochs
 	for epoch := uint64(1); epoch <= 5; epoch++ {
 		nodeID, publicKey := createTestNode(t)
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, epoch, payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, epoch, payloadBytes)
 		artifact.Sign(admin)
 		state.ApplyArtifact(artifact)
 	}
@@ -299,9 +307,9 @@ func TestAdminState_GC(t *testing.T) {
 	// Add nodes at different epochs with old timestamps
 	for epoch := uint64(1); epoch <= 10; epoch++ {
 		nodeID, publicKey := createTestNode(t)
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, epoch, payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, epoch, payloadBytes)
 		// Make old timestamps
 		artifact.Timestamp = time.Now().UTC().Add(-2 * time.Hour)
 		artifact.Sign(admin)
@@ -339,18 +347,18 @@ func TestAdminState_GC_RevocationsAlwaysKept(t *testing.T) {
 
 	// Add revocation at epoch 1
 	nodeID, _ := createTestNode(t)
-	revokePayload := &core.RevokeNodePayload{NodeID: nodeID, Reason: "Test"}
-	revokePayloadBytes, _ := core.EncodeRevokeNodePayload(revokePayload)
-	revokeArtifact := core.NewArtifact(core.ArtifactTypeRevokeNode, 1, revokePayloadBytes)
+	revokePayload := &admincore.RevokeNodePayload{NodeID: nodeID, Reason: "Test"}
+	revokePayloadBytes, _ := admincore.EncodeRevokeNodePayload(revokePayload)
+	revokeArtifact := admincore.NewArtifact(admincore.ArtifactTypeRevokeNode, 1, revokePayloadBytes)
 	revokeArtifact.Sign(admin)
 	state.ApplyArtifact(revokeArtifact)
 
 	// Add more artifacts to advance epoch
 	for epoch := uint64(2); epoch <= 10; epoch++ {
 		nodeID, publicKey := createTestNode(t)
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, epoch, payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, epoch, payloadBytes)
 		artifact.Sign(admin)
 		state.ApplyArtifact(artifact)
 	}
@@ -364,7 +372,7 @@ func TestAdminState_GC_RevocationsAlwaysKept(t *testing.T) {
 	// Revocation should still exist (epoch 1 artifact)
 	artifacts := state.GetArtifactsByEpochRange(1, 1)
 	assert.Equal(t, 1, len(artifacts))
-	assert.Equal(t, core.ArtifactTypeRevokeNode, artifacts[0].Type)
+	assert.Equal(t, admincore.ArtifactTypeRevokeNode, artifacts[0].Type)
 
 	// Node should still be revoked
 	assert.True(t, state.IsRevoked(nodeID))
@@ -375,9 +383,9 @@ func TestAdminState_ValidateArtifact(t *testing.T) {
 	nodeID, publicKey := createTestNode(t)
 
 	// Create valid artifact at epoch 5
-	payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-	payloadBytes, _ := core.EncodeAddNodePayload(payload)
-	artifact := core.NewArtifact(core.ArtifactTypeAddNode, 5, payloadBytes)
+	payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+	payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+	artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 5, payloadBytes)
 	artifact.Sign(admin)
 
 	// Validate (should pass)
@@ -388,7 +396,7 @@ func TestAdminState_ValidateArtifact(t *testing.T) {
 	state.ApplyArtifact(artifact)
 
 	// Try to validate epoch 3 (rollback) - should fail
-	artifact3 := core.NewArtifact(core.ArtifactTypeAddNode, 3, payloadBytes)
+	artifact3 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 3, payloadBytes)
 	artifact3.Sign(admin)
 	err = state.ValidateArtifact(artifact3)
 	assert.Error(t, err)
@@ -401,9 +409,9 @@ func TestAdminState_GetAllAuthorizedNodes(t *testing.T) {
 	// Add 5 nodes
 	for i := 0; i < 5; i++ {
 		nodeID, publicKey := createTestNode(t)
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
 		artifact.Sign(admin)
 		state.ApplyArtifact(artifact)
 	}
@@ -418,9 +426,9 @@ func TestAdminState_GetAllRevokedNodes(t *testing.T) {
 	// Revoke 3 nodes
 	for i := 0; i < 3; i++ {
 		nodeID, _ := createTestNode(t)
-		revokePayload := &core.RevokeNodePayload{NodeID: nodeID, Reason: "Test"}
-		revokePayloadBytes, _ := core.EncodeRevokeNodePayload(revokePayload)
-		artifact := core.NewArtifact(core.ArtifactTypeRevokeNode, uint64(i+1), revokePayloadBytes)
+		revokePayload := &admincore.RevokeNodePayload{NodeID: nodeID, Reason: "Test"}
+		revokePayloadBytes, _ := admincore.EncodeRevokeNodePayload(revokePayload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeRevokeNode, uint64(i+1), revokePayloadBytes)
 		artifact.Sign(admin)
 		state.ApplyArtifact(artifact)
 	}
@@ -435,18 +443,18 @@ func TestAdminState_Stats(t *testing.T) {
 	// Add 2 nodes
 	for i := 0; i < 2; i++ {
 		nodeID, publicKey := createTestNode(t)
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
 		artifact.Sign(admin)
 		state.ApplyArtifact(artifact)
 	}
 
 	// Revoke 1 node
 	nodeID, _ := createTestNode(t)
-	revokePayload := &core.RevokeNodePayload{NodeID: nodeID, Reason: "Test"}
-	revokePayloadBytes, _ := core.EncodeRevokeNodePayload(revokePayload)
-	revokeArtifact := core.NewArtifact(core.ArtifactTypeRevokeNode, 3, revokePayloadBytes)
+	revokePayload := &admincore.RevokeNodePayload{NodeID: nodeID, Reason: "Test"}
+	revokePayloadBytes, _ := admincore.EncodeRevokeNodePayload(revokePayload)
+	revokeArtifact := admincore.NewArtifact(admincore.ArtifactTypeRevokeNode, 3, revokePayloadBytes)
 	revokeArtifact.Sign(admin)
 	state.ApplyArtifact(revokeArtifact)
 
@@ -457,17 +465,23 @@ func TestAdminState_Stats(t *testing.T) {
 	assert.Equal(t, uint64(3), stats.MaxEpochSeen)
 }
 
+// convertAdminKeyBench converts admin/core.AdminPublicKey for benchmark use
+func convertAdminKeyBench(coreKey *admincore.AdminPublicKey) *adminkey.AdminPublicKey {
+	key, _ := adminkey.NewAdminPublicKeyFromBytes(coreKey.Bytes())
+	return key
+}
+
 func BenchmarkAdminState_ApplyArtifact(b *testing.B) {
-	admin, _ := core.GenerateAdminKey()
-	state := NewAdminState(admin.PublicOnly(), DefaultConfig())
+	admin, _ := admincore.GenerateAdminKey()
+	state := NewAdminState(convertAdminKeyBench(admin.PublicOnly()), DefaultConfig())
 
 	// Pre-create artifacts
-	artifacts := make([]*core.Artifact, b.N)
+	artifacts := make([]*admincore.Artifact, b.N)
 	for i := 0; i < b.N; i++ {
 		nodeID, publicKey := createTestNode(&testing.T{})
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
 		artifact.Sign(admin)
 		artifacts[i] = artifact
 	}
@@ -479,15 +493,15 @@ func BenchmarkAdminState_ApplyArtifact(b *testing.B) {
 }
 
 func BenchmarkAdminState_IsAuthorized(b *testing.B) {
-	admin, _ := core.GenerateAdminKey()
-	state := NewAdminState(admin.PublicOnly(), DefaultConfig())
+	admin, _ := admincore.GenerateAdminKey()
+	state := NewAdminState(convertAdminKeyBench(admin.PublicOnly()), DefaultConfig())
 
 	// Add 1000 nodes
 	for i := 0; i < 1000; i++ {
 		nodeID, publicKey := createTestNode(&testing.T{})
-		payload := &core.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: core.NodeRoleRelay}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
+		payload := &admincore.AddNodePayload{NodeID: nodeID, PublicKey: publicKey, Role: admincore.NodeRoleRelay}
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
 		artifact.Sign(admin)
 		state.ApplyArtifact(artifact)
 	}

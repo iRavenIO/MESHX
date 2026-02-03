@@ -5,9 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// wrapAdminKeyTestPlan wraps an Ed25519 public key for testing
+func wrapAdminKeyTestPlan(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return key
+}
 
 // TestNewTestPlan validates test plan creation
 func TestNewTestPlan(t *testing.T) {
@@ -42,7 +50,7 @@ func TestSignAndVerifyTestPlan(t *testing.T) {
 	assert.Len(t, plan.Signature, ed25519.SignatureSize)
 
 	// Verify the signature
-	err = VerifyTestPlan(plan, adminPub)
+	err = VerifyTestPlan(plan, wrapAdminKeyTestPlan(t, adminPub))
 	assert.NoError(t, err)
 }
 
@@ -63,7 +71,7 @@ func TestTestPlan_SignatureTampering(t *testing.T) {
 	plan.AllowedTests = append(plan.AllowedTests, "TEST_CURTAIN_DETECT")
 
 	// Verification should fail
-	err = VerifyTestPlan(plan, adminPub)
+	err = VerifyTestPlan(plan, wrapAdminKeyTestPlan(t, adminPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "signature verification failed")
 }
@@ -83,7 +91,7 @@ func TestTestPlan_WrongKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify with wrong key
-	err = VerifyTestPlan(plan, wrongPub)
+	err = VerifyTestPlan(plan, wrapAdminKeyTestPlan(t, wrongPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "signature verification failed")
 }

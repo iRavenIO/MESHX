@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/iRavenIO/MESHX/admin/core"
+	admincore "github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/adminstate"
 	"github.com/iRavenIO/MESHX/core/controlplane"
 	"github.com/iRavenIO/MESHX/core/dataplane/normalizer"
@@ -17,6 +17,7 @@ import (
 	"github.com/iRavenIO/MESHX/core/membership"
 	"github.com/iRavenIO/MESHX/core/node/dataplane_adapter"
 	"github.com/iRavenIO/MESHX/core/proto"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/iRavenIO/MESHX/internal/transport"
 	"github.com/quic-go/quic-go"
@@ -39,7 +40,7 @@ type Config struct {
 	Role        NodeRole
 
 	// Admin
-	AdminPublicKey *core.AdminPublicKey
+	AdminPublicKey *adminkey.AdminPublicKey
 
 	// Network
 	ListenAddr string
@@ -461,7 +462,7 @@ func (n *Node) ApplyAdminArtifact(artifactBytes []byte) error {
 		return fmt.Errorf("admin state not enabled")
 	}
 
-	artifact, err := core.DeserializeArtifact(artifactBytes)
+	artifact, err := admincore.DeserializeArtifact(artifactBytes)
 	if err != nil {
 		return fmt.Errorf("failed to deserialize artifact: %w", err)
 	}

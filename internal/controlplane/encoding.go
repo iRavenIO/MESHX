@@ -7,8 +7,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 )
 
@@ -78,8 +80,13 @@ func SignUpdate(privateKey ed25519.PrivateKey, update *AdminUpdate) error {
 	return nil
 }
 
-// VerifyUpdate verifies an AdminUpdate signature using the provided public key
-func VerifyUpdate(update *AdminUpdate, publicKey ed25519.PublicKey) error {
+// VerifyUpdate verifies an AdminUpdate signature using the provided public key.
+// Supports both Ed25519 and ECDSA-P256 signatures via algorithm-aware AdminPublicKey.
+func VerifyUpdate(update *AdminUpdate, publicKey *adminkey.AdminPublicKey) error {
+	if publicKey == nil {
+		return errors.New("admin public key is nil")
+	}
+
 	if len(update.Signature) == 0 {
 		return errors.New("update has no signature")
 	}
@@ -89,8 +96,8 @@ func VerifyUpdate(update *AdminUpdate, publicKey ed25519.PublicKey) error {
 		return err
 	}
 
-	if !crypto.Verify(publicKey, canonical, update.Signature) {
-		return errors.New("invalid signature")
+	if !publicKey.Verify(canonical, update.Signature) {
+		return fmt.Errorf("invalid signature (algorithm: %s)", publicKey.Algorithm())
 	}
 
 	return nil
@@ -147,8 +154,13 @@ func SignBatch(privateKey ed25519.PrivateKey, batch *AdminBatch) error {
 	return nil
 }
 
-// VerifyBatch verifies an AdminBatch signature using the provided public key
-func VerifyBatch(batch *AdminBatch, publicKey ed25519.PublicKey) error {
+// VerifyBatch verifies an AdminBatch signature using the provided public key.
+// Supports both Ed25519 and ECDSA-P256 signatures via algorithm-aware AdminPublicKey.
+func VerifyBatch(batch *AdminBatch, publicKey *adminkey.AdminPublicKey) error {
+	if publicKey == nil {
+		return errors.New("admin public key is nil")
+	}
+
 	if len(batch.Signature) == 0 {
 		return errors.New("batch has no signature")
 	}
@@ -158,8 +170,8 @@ func VerifyBatch(batch *AdminBatch, publicKey ed25519.PublicKey) error {
 		return err
 	}
 
-	if !crypto.Verify(publicKey, canonical, batch.Signature) {
-		return errors.New("invalid signature")
+	if !publicKey.Verify(canonical, batch.Signature) {
+		return fmt.Errorf("invalid signature (algorithm: %s)", publicKey.Algorithm())
 	}
 
 	return nil

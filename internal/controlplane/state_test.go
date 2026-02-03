@@ -9,11 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Note: wrapAdminKey is defined in encoding_test.go
+
 func TestNewAdminState(t *testing.T) {
 	key, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(key.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, key.PublicKey), 10000)
 	require.NoError(t, err)
 	assert.NotNil(t, state)
 	assert.Equal(t, uint64(0), state.MaxEpochSeen)
@@ -23,7 +25,7 @@ func TestNewAdminState(t *testing.T) {
 }
 
 func TestNewAdminStateEmptyKey(t *testing.T) {
-	_, err := NewAdminState([]byte{}, 10000)
+	_, err := NewAdminState(nil, 10000)
 	assert.Error(t, err)
 }
 
@@ -34,7 +36,7 @@ func TestApplyAddNodeUpdate(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	// Create an AddNode update
@@ -80,7 +82,7 @@ func TestApplyRevokeNodeUpdate(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	// First add a node
@@ -128,7 +130,7 @@ func TestDuplicateUpdate(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	payload := &AddNodePayload{
@@ -161,7 +163,7 @@ func TestUpdateExpired(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	payload := &AddNodePayload{
@@ -191,7 +193,7 @@ func TestUpdateNotYetValid(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	payload := &AddNodePayload{
@@ -224,7 +226,7 @@ func TestInvalidSignature(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	payload := &AddNodePayload{
@@ -252,7 +254,7 @@ func TestGetUpdateRange(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	notBefore := time.Now()
@@ -287,7 +289,7 @@ func TestCleanupOldUpdates(t *testing.T) {
 	require.NoError(t, err)
 
 	// Small retention window
-	state, err := NewAdminState(adminKey.PublicKey, 5)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 5)
 	require.NoError(t, err)
 
 	notBefore := time.Now()
@@ -320,7 +322,7 @@ func TestSetLatestSUH(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	state, err := NewAdminState(adminKey.PublicKey, 10000)
+	state, err := NewAdminState(wrapAdminKey(t, adminKey.PublicKey), 10000)
 	require.NoError(t, err)
 
 	batch := &AdminBatch{

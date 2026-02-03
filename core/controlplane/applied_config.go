@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 // AppliedConfigVersion is the current version of the AppliedConfig format
@@ -126,10 +128,16 @@ func SignAppliedConfig(config *AppliedConfig, operatorPrivKey ed25519.PrivateKey
 	return nil
 }
 
-// VerifyAppliedConfig verifies an applied config's signature
-func VerifyAppliedConfig(config *AppliedConfig, operatorPubKey ed25519.PublicKey) error {
-	if config.Signature == nil || len(config.Signature) != ed25519.SignatureSize {
-		return fmt.Errorf("invalid signature")
+// VerifyAppliedConfig verifies an applied config's signature.
+// Supports both Ed25519 and ECDSA-P256 signatures via algorithm-aware AdminPublicKey.
+func VerifyAppliedConfig(config *AppliedConfig, operatorPubKey *adminkey.AdminPublicKey) error {
+	if operatorPubKey == nil {
+		return fmt.Errorf("operator public key is nil")
+	}
+
+	// ECDSA signatures are variable length, so only check for presence
+	if config.Signature == nil || len(config.Signature) == 0 {
+		return fmt.Errorf("missing signature")
 	}
 
 	// Store signature
@@ -147,9 +155,9 @@ func VerifyAppliedConfig(config *AppliedConfig, operatorPubKey ed25519.PublicKey
 	// Restore signature
 	config.Signature = sig
 
-	// Verify
-	if !ed25519.Verify(operatorPubKey, canonical, sig) {
-		return fmt.Errorf("signature verification failed")
+	// Verify using algorithm-aware method
+	if !operatorPubKey.Verify(canonical, sig) {
+		return fmt.Errorf("signature verification failed (algorithm: %s)", operatorPubKey.Algorithm())
 	}
 
 	return nil

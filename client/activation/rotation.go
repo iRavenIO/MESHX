@@ -202,7 +202,21 @@ func VerifyDualSignatureBridge(bridge *DualSignatureBridge, trustedSet *TrustedS
 		return fmt.Errorf("invalid intent hash in base artifact: %w", err)
 	}
 
-	if !ed25519.Verify(ed25519.PublicKey(newPubBytes), hashBytes, newSigBytes) {
+	// Detect algorithm by key size and verify
+	var newAdminKey *core.AdminPublicKey
+	switch len(newPubBytes) {
+	case 32: // Ed25519
+		newAdminKey, err = core.NewAdminPublicKey(newPubBytes, core.KeyAlgorithmEd25519)
+	case 65: // ECDSA-P256 (uncompressed with 0x04 prefix)
+		newAdminKey, err = core.NewAdminPublicKey(newPubBytes, core.KeyAlgorithmECDSA_P256)
+	default:
+		return fmt.Errorf("invalid new public key size: %d bytes (expected 32 for Ed25519 or 65 for ECDSA-P256)", len(newPubBytes))
+	}
+	if err != nil {
+		return fmt.Errorf("invalid new public key: %w", err)
+	}
+
+	if !newAdminKey.Verify(hashBytes, newSigBytes) {
 		return ErrNewSignatureInvalid
 	}
 

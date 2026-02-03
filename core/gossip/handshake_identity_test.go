@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,6 +18,12 @@ func generateTestKeypair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	return pub, priv
+}
+
+func wrapAdminKey(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	adminKey, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return adminKey
 }
 
 func generateTestCertificate(t *testing.T, adminPrivKey ed25519.PrivateKey, nodePubKey ed25519.PublicKey) *controlplane.MembershipCertificate {
@@ -67,7 +74,7 @@ func TestNewHandshakeIdentity(t *testing.T) {
 	assert.Equal(t, "client", handshake.Role)
 
 	// Verify handshake (full verification)
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.NoError(t, err)
 }
 
@@ -113,7 +120,7 @@ func TestVerifyPeerIdentity_ValidHandshake(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify should succeed
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.NoError(t, err)
 }
 
@@ -130,9 +137,9 @@ func TestVerifyPeerIdentity_WrongAdminKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify should fail with wrong admin key
-	err = VerifyPeerIdentity(handshake, wrongAdminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, wrongAdminPub), time.Now(), 300)
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid certificate signature")
+	assert.Contains(t, err.Error(), "invalid admin signature")
 
 	_ = adminPub // Avoid unused variable
 }
@@ -161,7 +168,7 @@ func TestVerifyPeerIdentity_ExpiredCertificate(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify should fail (expired)
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "certificate not valid")
 }
@@ -190,7 +197,7 @@ func TestVerifyPeerIdentity_NotYetValid(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify should fail (not yet valid)
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "certificate not valid")
 }
@@ -210,7 +217,7 @@ func TestVerifyPeerIdentity_InvalidProofOfPossession(t *testing.T) {
 	handshake.SignatureOverNonce[0] ^= 0xFF
 
 	// Verify should fail (invalid signature)
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid proof-of-possession")
 }
@@ -230,7 +237,7 @@ func TestVerifyPeerIdentity_StaleNonce(t *testing.T) {
 	handshake.NonceTimestamp = time.Now().Unix() - 600
 
 	// Verify should fail with maxNonceAge=300s (5 minutes)
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "nonce too old")
 }
@@ -250,7 +257,7 @@ func TestVerifyPeerIdentity_FutureNonce(t *testing.T) {
 	handshake.NonceTimestamp = time.Now().Unix() + 3600 // 1 hour ahead
 
 	// Verify should fail (clock skew)
-	err = VerifyPeerIdentity(handshake, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(handshake, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "future")
 }
@@ -293,7 +300,7 @@ func TestSerializeDeserializeHandshakeIdentity(t *testing.T) {
 	assert.Equal(t, original.MembershipCert.Platform, deserialized.MembershipCert.Platform)
 
 	// Verify deserialized handshake (full verification)
-	err = VerifyPeerIdentity(deserialized, adminPub, time.Now(), 300)
+	err = VerifyPeerIdentity(deserialized, wrapAdminKey(t, adminPub), time.Now(), 300)
 	assert.NoError(t, err)
 }
 

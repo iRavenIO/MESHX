@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 // TestPlanVersion is the current version of the TestPlan format
@@ -82,10 +84,16 @@ func SignTestPlan(plan *TestPlan, adminPrivKey ed25519.PrivateKey) error {
 	return nil
 }
 
-// VerifyTestPlan verifies a test plan's signature
-func VerifyTestPlan(plan *TestPlan, adminPubKey ed25519.PublicKey) error {
-	if plan.Signature == nil || len(plan.Signature) != ed25519.SignatureSize {
-		return fmt.Errorf("invalid signature")
+// VerifyTestPlan verifies a test plan's signature.
+// Supports both Ed25519 and ECDSA-P256 signatures via algorithm-aware AdminPublicKey.
+func VerifyTestPlan(plan *TestPlan, adminPubKey *adminkey.AdminPublicKey) error {
+	if adminPubKey == nil {
+		return fmt.Errorf("admin public key is nil")
+	}
+
+	// ECDSA signatures are variable length due to ASN.1 DER encoding, so only check for presence
+	if plan.Signature == nil || len(plan.Signature) == 0 {
+		return fmt.Errorf("missing signature")
 	}
 
 	// Store signature
@@ -103,9 +111,9 @@ func VerifyTestPlan(plan *TestPlan, adminPubKey ed25519.PublicKey) error {
 	// Restore signature
 	plan.Signature = sig
 
-	// Verify
-	if !ed25519.Verify(adminPubKey, canonical, sig) {
-		return fmt.Errorf("signature verification failed")
+	// Verify using algorithm-aware method
+	if !adminPubKey.Verify(canonical, sig) {
+		return fmt.Errorf("signature verification failed (algorithm: %s)", adminPubKey.Algorithm())
 	}
 
 	return nil

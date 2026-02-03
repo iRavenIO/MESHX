@@ -3,15 +3,23 @@ package adminstate
 import (
 	"testing"
 
-	"github.com/iRavenIO/MESHX/admin/core"
+	admincore "github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// convertAdminKey converts admin/core.AdminPublicKey to internal/adminkey.AdminPublicKey
+func convertAdminKey(t *testing.T, coreKey *admincore.AdminPublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKeyFromBytes(coreKey.Bytes())
+	require.NoError(t, err)
+	return key
+}
+
 func TestNewArtifactHandler(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -20,8 +28,8 @@ func TestNewArtifactHandler(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_AllValid(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -31,17 +39,17 @@ func TestArtifactHandler_ProcessArtifactMessage_AllValid(t *testing.T) {
 		nodeID := gossip.NodeID{byte(i + 1)}
 		pubKey := make([]byte, 32)
 		pubKey[0] = byte(i + 1) // Unique public key
-		payload := &core.AddNodePayload{
+		payload := &admincore.AddNodePayload{
 			NodeID:    nodeID,
 			PublicKey: pubKey,
-			Role:      core.NodeRoleRelay,
+			Role:      admincore.NodeRoleRelay,
 		}
-		payloadBytes, _ := core.EncodeAddNodePayload(payload)
+		payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
 
-		artifact := core.NewArtifact(core.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
+		artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, uint64(i+1), payloadBytes)
 		artifact.Sign(admin)
 
-		serialized, err := core.SerializeArtifact(artifact)
+		serialized, err := admincore.SerializeArtifact(artifact)
 		require.NoError(t, err)
 		artifacts[i] = serialized
 	}
@@ -68,8 +76,8 @@ func TestArtifactHandler_ProcessArtifactMessage_AllValid(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_NilMessage(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -82,8 +90,8 @@ func TestArtifactHandler_ProcessArtifactMessage_NilMessage(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_PartialSuccess(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -94,15 +102,15 @@ func TestArtifactHandler_ProcessArtifactMessage_PartialSuccess(t *testing.T) {
 	nodeID1 := gossip.NodeID{1}
 	pubKey1 := make([]byte, 32)
 	pubKey1[0] = 1
-	payload1 := &core.AddNodePayload{
+	payload1 := &admincore.AddNodePayload{
 		NodeID:    nodeID1,
 		PublicKey: pubKey1,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	payloadBytes1, _ := core.EncodeAddNodePayload(payload1)
-	artifact1 := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes1)
+	payloadBytes1, _ := admincore.EncodeAddNodePayload(payload1)
+	artifact1 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes1)
 	artifact1.Sign(admin)
-	artifacts[0], _ = core.SerializeArtifact(artifact1)
+	artifacts[0], _ = admincore.SerializeArtifact(artifact1)
 
 	// Artifact 2: Invalid (malformed)
 	artifacts[1] = []byte{0xFF, 0xFF, 0xFF} // Garbage data
@@ -111,15 +119,15 @@ func TestArtifactHandler_ProcessArtifactMessage_PartialSuccess(t *testing.T) {
 	nodeID2 := gossip.NodeID{2}
 	pubKey2 := make([]byte, 32)
 	pubKey2[0] = 2
-	payload2 := &core.AddNodePayload{
+	payload2 := &admincore.AddNodePayload{
 		NodeID:    nodeID2,
 		PublicKey: pubKey2,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	payloadBytes2, _ := core.EncodeAddNodePayload(payload2)
-	artifact2 := core.NewArtifact(core.ArtifactTypeAddNode, 2, payloadBytes2)
+	payloadBytes2, _ := admincore.EncodeAddNodePayload(payload2)
+	artifact2 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 2, payloadBytes2)
 	artifact2.Sign(admin)
-	artifacts[2], _ = core.SerializeArtifact(artifact2)
+	artifacts[2], _ = admincore.SerializeArtifact(artifact2)
 
 	// Create message
 	msg := &gossip.AdminArtifactMessage{
@@ -141,8 +149,8 @@ func TestArtifactHandler_ProcessArtifactMessage_PartialSuccess(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_Duplicates(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -150,15 +158,15 @@ func TestArtifactHandler_ProcessArtifactMessage_Duplicates(t *testing.T) {
 	nodeID := gossip.NodeID{1}
 	pubKey := make([]byte, 32)
 	pubKey[0] = 1
-	payload := &core.AddNodePayload{
+	payload := &admincore.AddNodePayload{
 		NodeID:    nodeID,
 		PublicKey: pubKey,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	payloadBytes, _ := core.EncodeAddNodePayload(payload)
-	artifact := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes)
+	payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+	artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes)
 	artifact.Sign(admin)
-	serialized, _ := core.SerializeArtifact(artifact)
+	serialized, _ := admincore.SerializeArtifact(artifact)
 
 	// First application
 	msg1, _ := gossip.NewAdminArtifactMessage([][]byte{serialized})
@@ -177,8 +185,8 @@ func TestArtifactHandler_ProcessArtifactMessage_Duplicates(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_EpochRollback(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -186,15 +194,15 @@ func TestArtifactHandler_ProcessArtifactMessage_EpochRollback(t *testing.T) {
 	nodeID := gossip.NodeID{1}
 	pubKey := make([]byte, 32)
 	pubKey[0] = 1
-	payload := &core.AddNodePayload{
+	payload := &admincore.AddNodePayload{
 		NodeID:    nodeID,
 		PublicKey: pubKey,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	payloadBytes, _ := core.EncodeAddNodePayload(payload)
-	artifact10 := core.NewArtifact(core.ArtifactTypeAddNode, 10, payloadBytes)
+	payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+	artifact10 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 10, payloadBytes)
 	artifact10.Sign(admin)
-	serialized10, _ := core.SerializeArtifact(artifact10)
+	serialized10, _ := admincore.SerializeArtifact(artifact10)
 
 	msg10, _ := gossip.NewAdminArtifactMessage([][]byte{serialized10})
 	result10, err := handler.ProcessArtifactMessage(msg10)
@@ -202,9 +210,9 @@ func TestArtifactHandler_ProcessArtifactMessage_EpochRollback(t *testing.T) {
 	assert.Equal(t, 1, result10.Applied)
 
 	// Try to apply artifact at epoch 5 (rollback)
-	artifact5 := core.NewArtifact(core.ArtifactTypeAddNode, 5, payloadBytes)
+	artifact5 := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 5, payloadBytes)
 	artifact5.Sign(admin)
-	serialized5, _ := core.SerializeArtifact(artifact5)
+	serialized5, _ := admincore.SerializeArtifact(artifact5)
 
 	msg5, _ := gossip.NewAdminArtifactMessage([][]byte{serialized5})
 	result5, err := handler.ProcessArtifactMessage(msg5)
@@ -215,9 +223,9 @@ func TestArtifactHandler_ProcessArtifactMessage_EpochRollback(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_InvalidSignature(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	wrongAdmin, _ := core.GenerateAdminKey() // Different admin key
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	wrongAdmin, _ := admincore.GenerateAdminKey() // Different admin key
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -225,15 +233,15 @@ func TestArtifactHandler_ProcessArtifactMessage_InvalidSignature(t *testing.T) {
 	nodeID := gossip.NodeID{1}
 	pubKey := make([]byte, 32)
 	pubKey[0] = 1
-	payload := &core.AddNodePayload{
+	payload := &admincore.AddNodePayload{
 		NodeID:    nodeID,
 		PublicKey: pubKey,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	payloadBytes, _ := core.EncodeAddNodePayload(payload)
-	artifact := core.NewArtifact(core.ArtifactTypeAddNode, 1, payloadBytes)
+	payloadBytes, _ := admincore.EncodeAddNodePayload(payload)
+	artifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, payloadBytes)
 	artifact.Sign(wrongAdmin) // Wrong signature
-	serialized, _ := core.SerializeArtifact(artifact)
+	serialized, _ := admincore.SerializeArtifact(artifact)
 
 	// Process
 	msg, _ := gossip.NewAdminArtifactMessage([][]byte{serialized})
@@ -291,8 +299,8 @@ func TestProcessResult_AnyApplied(t *testing.T) {
 }
 
 func TestArtifactHandler_ProcessArtifactMessage_Revocation(t *testing.T) {
-	admin, _ := core.GenerateAdminKey()
-	adminPubKey := admin.PublicOnly()
+	admin, _ := admincore.GenerateAdminKey()
+	adminPubKey := convertAdminKey(t, admin.PublicOnly())
 	state := NewAdminState(adminPubKey, DefaultConfig())
 	handler := NewArtifactHandler(state)
 
@@ -301,15 +309,15 @@ func TestArtifactHandler_ProcessArtifactMessage_Revocation(t *testing.T) {
 	pubKey[0] = 1
 
 	// Add node
-	addPayload := &core.AddNodePayload{
+	addPayload := &admincore.AddNodePayload{
 		NodeID:    nodeID,
 		PublicKey: pubKey,
-		Role:      core.NodeRoleRelay,
+		Role:      admincore.NodeRoleRelay,
 	}
-	addPayloadBytes, _ := core.EncodeAddNodePayload(addPayload)
-	addArtifact := core.NewArtifact(core.ArtifactTypeAddNode, 1, addPayloadBytes)
+	addPayloadBytes, _ := admincore.EncodeAddNodePayload(addPayload)
+	addArtifact := admincore.NewArtifact(admincore.ArtifactTypeAddNode, 1, addPayloadBytes)
 	addArtifact.Sign(admin)
-	addSerialized, _ := core.SerializeArtifact(addArtifact)
+	addSerialized, _ := admincore.SerializeArtifact(addArtifact)
 
 	msg1, _ := gossip.NewAdminArtifactMessage([][]byte{addSerialized})
 	result1, err1 := handler.ProcessArtifactMessage(msg1)
@@ -321,14 +329,14 @@ func TestArtifactHandler_ProcessArtifactMessage_Revocation(t *testing.T) {
 	assert.True(t, state.IsAuthorized(nodeID))
 
 	// Revoke node
-	revokePayload := &core.RevokeNodePayload{
+	revokePayload := &admincore.RevokeNodePayload{
 		NodeID: nodeID,
 		Reason: "test revocation",
 	}
-	revokePayloadBytes, _ := core.EncodeRevokeNodePayload(revokePayload)
-	revokeArtifact := core.NewArtifact(core.ArtifactTypeRevokeNode, 2, revokePayloadBytes)
+	revokePayloadBytes, _ := admincore.EncodeRevokeNodePayload(revokePayload)
+	revokeArtifact := admincore.NewArtifact(admincore.ArtifactTypeRevokeNode, 2, revokePayloadBytes)
 	revokeArtifact.Sign(admin)
-	revokeSerialized, _ := core.SerializeArtifact(revokeArtifact)
+	revokeSerialized, _ := admincore.SerializeArtifact(revokeArtifact)
 
 	msg2, _ := gossip.NewAdminArtifactMessage([][]byte{revokeSerialized})
 	result2, err := handler.ProcessArtifactMessage(msg2)

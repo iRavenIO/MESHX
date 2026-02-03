@@ -4,7 +4,18 @@ import (
 	"crypto/ed25519"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
+
+// wrapAdminKeyBundle wraps an Ed25519 public key for testing
+func wrapAdminKeyBundle(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	if err != nil {
+		t.Fatalf("failed to wrap admin key: %v", err)
+	}
+	return key
+}
 
 func TestNodeBundle_EncryptDecrypt(t *testing.T) {
 	// Generate keys
@@ -237,7 +248,7 @@ func TestNodeBundlePayload_Validate(t *testing.T) {
 	}
 
 	// Should validate
-	if err := payload.Validate(adminPub, now); err != nil {
+	if err := payload.Validate(wrapAdminKeyBundle(t, adminPub), now); err != nil {
 		t.Errorf("valid payload should pass validation: %v", err)
 	}
 }
@@ -275,7 +286,7 @@ func TestNodeBundlePayload_PublicKeyMismatch(t *testing.T) {
 	}
 
 	// Should fail validation due to public key mismatch
-	if err := payload.Validate(adminPub, now); err == nil {
+	if err := payload.Validate(wrapAdminKeyBundle(t, adminPub), now); err == nil {
 		t.Error("validation should fail when certificate pubkey does not match bundle pubkey")
 	}
 }
@@ -311,7 +322,7 @@ func TestNodeBundlePayload_PrivatePublicKeyMismatch(t *testing.T) {
 	}
 
 	// Should fail validation due to private/public key mismatch
-	if err := payload.Validate(adminPub, now); err == nil {
+	if err := payload.Validate(wrapAdminKeyBundle(t, adminPub), now); err == nil {
 		t.Error("validation should fail when private key does not match public key")
 	}
 }
@@ -345,7 +356,7 @@ func TestNodeBundlePayload_NoSeedNodes(t *testing.T) {
 	}
 
 	// Should fail validation due to no seed nodes
-	if err := payload.Validate(adminPub, now); err == nil {
+	if err := payload.Validate(wrapAdminKeyBundle(t, adminPub), now); err == nil {
 		t.Error("validation should fail when bootstrap has no seed nodes")
 	}
 }

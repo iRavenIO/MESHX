@@ -7,11 +7,19 @@ import (
 	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zaptest"
 )
+
+// convertCoreAdminKey converts admin/core.AdminPublicKey to internal/adminkey.AdminPublicKey
+func convertCoreAdminKey(t *testing.T, coreKey *core.AdminPublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKeyFromBytes(coreKey.Bytes())
+	require.NoError(t, err)
+	return key
+}
 
 func TestNew(t *testing.T) {
 	identityKey, err := crypto.GenerateIdentityKey()
@@ -62,7 +70,7 @@ func TestNew_WithAdminKey(t *testing.T) {
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: adminKey.PublicOnly(),
+		AdminPublicKey: convertCoreAdminKey(t, adminKey.PublicOnly()),
 		Logger:         zaptest.NewLogger(t),
 	}
 
@@ -169,7 +177,7 @@ func TestNode_GetStats(t *testing.T) {
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: adminKey.PublicOnly(),
+		AdminPublicKey: convertCoreAdminKey(t, adminKey.PublicOnly()),
 		Logger:         zaptest.NewLogger(t),
 	}
 
@@ -213,7 +221,7 @@ func TestNode_ApplyAdminArtifact(t *testing.T) {
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: adminKey.PublicOnly(),
+		AdminPublicKey: convertCoreAdminKey(t, adminKey.PublicOnly()),
 		Logger:         zaptest.NewLogger(t),
 	}
 

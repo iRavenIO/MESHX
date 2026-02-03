@@ -8,6 +8,7 @@ import (
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
 	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -16,7 +17,9 @@ import (
 // TestE2E_ValidPeerFullFlow tests the complete flow: handshake → session → gossip → control-plane.
 func TestE2E_ValidPeerFullFlow(t *testing.T) {
 	// Setup: Create admin keypair
-	adminPub, adminPriv, err := ed25519.GenerateKey(rand.Reader)
+	adminPubRaw, adminPriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	adminPub, err := adminkey.NewAdminPublicKey(adminPubRaw, adminkey.KeyAlgorithmEd25519)
 	require.NoError(t, err)
 
 	// Setup: Create two node keypairs

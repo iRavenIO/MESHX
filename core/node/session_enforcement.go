@@ -47,7 +47,7 @@ func (n *Node) InitializeSessionEnforcement(membershipCert *controlplane.Members
 	}
 
 	now := time.Now()
-	if err := membershipCert.Validate(*adminPubKey, now); err != nil {
+	if err := membershipCert.Validate(adminPubKey, now); err != nil {
 		return fmt.Errorf("invalid membership certificate: %w", err)
 	}
 

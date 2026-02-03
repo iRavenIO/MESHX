@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -197,7 +198,8 @@ func LoadBundleFromFile(filename string) (*NodeBundle, error) {
 
 // Validate checks if the bundle payload is valid.
 // Should be called after decryption.
-func (p *NodeBundlePayload) Validate(adminPubKey ed25519.PublicKey, now time.Time) error {
+// Supports both Ed25519 and ECDSA-P256 admin signatures.
+func (p *NodeBundlePayload) Validate(adminPubKey *adminkey.AdminPublicKey, now time.Time) error {
 	// Check keypair valid
 	if len(p.NodePrivateKey) != ed25519.PrivateKeySize {
 		return fmt.Errorf("invalid private key size: %d", len(p.NodePrivateKey))
@@ -232,8 +234,9 @@ func (p *NodeBundlePayload) Validate(adminPubKey ed25519.PublicKey, now time.Tim
 		return fmt.Errorf("no seed nodes in bootstrap config")
 	}
 
-	if len(p.Bootstrap.AdminPublicKey) != ed25519.PublicKeySize {
-		return fmt.Errorf("invalid admin public key in bootstrap")
+	// Admin key can be Ed25519 (32 bytes) or ECDSA-P256 (65 bytes)
+	if len(p.Bootstrap.AdminPublicKey) != 32 && len(p.Bootstrap.AdminPublicKey) != 65 {
+		return fmt.Errorf("invalid admin public key size in bootstrap: %d (expected 32 or 65)", len(p.Bootstrap.AdminPublicKey))
 	}
 
 	if p.Bootstrap.ProtocolVersion == "" {

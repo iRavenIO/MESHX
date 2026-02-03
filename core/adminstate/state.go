@@ -7,8 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/iRavenIO/MESHX/admin/core"
+	admincore "github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 // AdminState tracks the node-local view of admin-signed network state.
@@ -22,8 +23,8 @@ import (
 type AdminState struct {
 	mu sync.RWMutex
 
-	// Admin public key for signature verification
-	adminKey *core.AdminPublicKey
+	// Admin public key for signature verification (supports Ed25519 and ECDSA-P256)
+	adminKey *adminkey.AdminPublicKey
 
 	// Authorized nodes (nodeID => NodeInfo)
 	nodes map[gossip.NodeID]*NodeInfo
@@ -31,9 +32,9 @@ type AdminState struct {
 	// Revocations (nodeID => RevokeInfo)
 	revoked map[gossip.NodeID]*RevokeInfo
 
-	// Artifacts by epoch (epoch => []*core.Artifact)
+	// Artifacts by epoch (epoch => []*admincore.Artifact)
 	// Used for GC and anti-entropy
-	artifactsByEpoch map[uint64][]*core.Artifact
+	artifactsByEpoch map[uint64][]*admincore.Artifact
 
 	// Max epoch seen (for monotonicity)
 	maxEpoch uint64
@@ -49,7 +50,7 @@ type AdminState struct {
 type NodeInfo struct {
 	NodeID       gossip.NodeID
 	PublicKey    ed25519.PublicKey
-	Role         core.NodeRole
+	Role         admincore.NodeRole
 	RegionTag    string
 	ASNTag       string
 	MaxBandwidth uint64
@@ -104,13 +105,36 @@ func DefaultConfig() Config {
 	}
 }
 
+// verifyArtifactSignature verifies an artifact's signature using the algorithm-aware admin key.
+// This bridges the gap between admin/core.Artifact and internal/adminkey.AdminPublicKey.
+func (as *AdminState) verifyArtifactSignature(artifact *admincore.Artifact) error {
+	if as.adminKey == nil {
+		return errors.New("admin public key is nil")
+	}
+
+	if len(artifact.Signature) == 0 {
+		return errors.New("artifact is not signed")
+	}
+
+	// Get canonical encoding from artifact
+	canonical := artifact.CanonicalEncoding()
+
+	// Verify using our algorithm-aware admin key
+	if !as.adminKey.Verify(canonical, artifact.Signature) {
+		return errors.New("signature verification failed")
+	}
+
+	return nil
+}
+
 // NewAdminState creates a new AdminState with the given admin public key.
-func NewAdminState(adminKey *core.AdminPublicKey, config Config) *AdminState {
+// Accepts algorithm-aware AdminPublicKey supporting Ed25519 or ECDSA-P256.
+func NewAdminState(adminKey *adminkey.AdminPublicKey, config Config) *AdminState {
 	return &AdminState{
 		adminKey:         adminKey,
 		nodes:            make(map[gossip.NodeID]*NodeInfo),
 		revoked:          make(map[gossip.NodeID]*RevokeInfo),
-		artifactsByEpoch: make(map[uint64][]*core.Artifact),
+		artifactsByEpoch: make(map[uint64][]*admincore.Artifact),
 		maxEpoch:         0,
 		config:           config,
 		stats:            Stats{},
@@ -121,7 +145,7 @@ func NewAdminState(adminKey *core.AdminPublicKey, config Config) *AdminState {
 // Returns an error if the artifact is invalid or cannot be applied.
 //
 // Thread-safe.
-func (as *AdminState) ApplyArtifact(artifact *core.Artifact) error {
+func (as *AdminState) ApplyArtifact(artifact *admincore.Artifact) error {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 
@@ -131,8 +155,8 @@ func (as *AdminState) ApplyArtifact(artifact *core.Artifact) error {
 		return fmt.Errorf("artifact validation failed: %w", err)
 	}
 
-	// Verify signature
-	if err := artifact.Verify(as.adminKey); err != nil {
+	// Verify signature using algorithm-aware admin key
+	if err := as.verifyArtifactSignature(artifact); err != nil {
 		as.stats.InvalidArtifacts++
 		return fmt.Errorf("signature verification failed: %w", err)
 	}
@@ -160,21 +184,21 @@ func (as *AdminState) ApplyArtifact(artifact *core.Artifact) error {
 
 	// Apply based on type
 	switch artifact.Type {
-	case core.ArtifactTypeAddNode:
+	case admincore.ArtifactTypeAddNode:
 		if err := as.applyAddNode(artifact); err != nil {
 			return err
 		}
 
-	case core.ArtifactTypeRevokeNode:
+	case admincore.ArtifactTypeRevokeNode:
 		if err := as.applyRevokeNode(artifact); err != nil {
 			return err
 		}
 
-	case core.ArtifactTypeUpdatePolicy:
+	case admincore.ArtifactTypeUpdatePolicy:
 		// TODO: Implement if needed
 		return fmt.Errorf("UpdatePolicy not yet implemented")
 
-	case core.ArtifactTypeBootstrapBundle:
+	case admincore.ArtifactTypeBootstrapBundle:
 		// TODO: Implement if needed
 		return fmt.Errorf("BootstrapBundle not yet implemented")
 
@@ -196,8 +220,8 @@ func (as *AdminState) ApplyArtifact(artifact *core.Artifact) error {
 }
 
 // applyAddNode applies an AddNode artifact (must hold lock).
-func (as *AdminState) applyAddNode(artifact *core.Artifact) error {
-	payload, err := core.DecodeAddNodePayload(artifact.Payload)
+func (as *AdminState) applyAddNode(artifact *admincore.Artifact) error {
+	payload, err := admincore.DecodeAddNodePayload(artifact.Payload)
 	if err != nil {
 		return fmt.Errorf("failed to decode AddNode payload: %w", err)
 	}
@@ -226,8 +250,8 @@ func (as *AdminState) applyAddNode(artifact *core.Artifact) error {
 }
 
 // applyRevokeNode applies a RevokeNode artifact (must hold lock).
-func (as *AdminState) applyRevokeNode(artifact *core.Artifact) error {
-	payload, err := core.DecodeRevokeNodePayload(artifact.Payload)
+func (as *AdminState) applyRevokeNode(artifact *admincore.Artifact) error {
+	payload, err := admincore.DecodeRevokeNodePayload(artifact.Payload)
 	if err != nil {
 		return fmt.Errorf("failed to decode RevokeNode payload: %w", err)
 	}
@@ -287,13 +311,13 @@ func (as *AdminState) IsRevoked(nodeID gossip.NodeID) bool {
 // Returns (role, true) if authorized, (unknown, false) otherwise.
 //
 // Thread-safe.
-func (as *AdminState) RoleOf(nodeID gossip.NodeID) (core.NodeRole, bool) {
+func (as *AdminState) RoleOf(nodeID gossip.NodeID) (admincore.NodeRole, bool) {
 	as.mu.RLock()
 	defer as.mu.RUnlock()
 
 	info, exists := as.nodes[nodeID]
 	if !exists {
-		return core.NodeRoleUnknown, false
+		return admincore.NodeRoleUnknown, false
 	}
 
 	return info.Role, true
@@ -405,7 +429,7 @@ func (as *AdminState) GC() error {
 		// Check if any are revocations (always keep)
 		hasRevocation := false
 		for _, artifact := range artifacts {
-			if artifact.Type == core.ArtifactTypeRevokeNode {
+			if artifact.Type == admincore.ArtifactTypeRevokeNode {
 				hasRevocation = true
 				break
 			}
@@ -429,11 +453,11 @@ func (as *AdminState) GC() error {
 // Used for anti-entropy synchronization.
 //
 // Thread-safe.
-func (as *AdminState) GetArtifactsByEpochRange(fromEpoch, toEpoch uint64) []*core.Artifact {
+func (as *AdminState) GetArtifactsByEpochRange(fromEpoch, toEpoch uint64) []*admincore.Artifact {
 	as.mu.RLock()
 	defer as.mu.RUnlock()
 
-	var result []*core.Artifact
+	var result []*admincore.Artifact
 
 	for epoch := fromEpoch; epoch <= toEpoch; epoch++ {
 		if artifacts, exists := as.artifactsByEpoch[epoch]; exists {
@@ -480,14 +504,14 @@ func (as *AdminState) GetAllRevokedNodes() []gossip.NodeID {
 // Used for pre-validation during gossip ingress.
 //
 // Thread-safe.
-func (as *AdminState) ValidateArtifact(artifact *core.Artifact) error {
+func (as *AdminState) ValidateArtifact(artifact *admincore.Artifact) error {
 	// Basic validation
 	if err := artifact.Validate(); err != nil {
 		return fmt.Errorf("artifact validation failed: %w", err)
 	}
 
-	// Verify signature
-	if err := artifact.Verify(as.adminKey); err != nil {
+	// Verify signature using algorithm-aware admin key
+	if err := as.verifyArtifactSignature(artifact); err != nil {
 		return fmt.Errorf("signature verification failed: %w", err)
 	}
 

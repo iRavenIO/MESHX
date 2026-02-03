@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 // AdminPolicy represents operator-signed policy with role permissions and preferences
@@ -117,11 +119,16 @@ func SignAdminPolicy(policy *AdminPolicy, adminPrivKey ed25519.PrivateKey) error
 	return nil
 }
 
-// VerifyAdminPolicy verifies the Ed25519 signature and validates time bounds
-// Returns nil if policy is valid and not expired
-func VerifyAdminPolicy(policy *AdminPolicy, adminPubKey ed25519.PublicKey) error {
+// VerifyAdminPolicy verifies the signature and validates time bounds.
+// Supports both Ed25519 and ECDSA-P256 signatures via algorithm-aware AdminPublicKey.
+// Returns nil if policy is valid and not expired.
+func VerifyAdminPolicy(policy *AdminPolicy, adminPubKey *adminkey.AdminPublicKey) error {
 	if policy == nil {
 		return errors.New("policy is nil")
+	}
+
+	if adminPubKey == nil {
+		return errors.New("admin public key is nil")
 	}
 
 	// Validate version (must be >= 1)
@@ -143,14 +150,9 @@ func VerifyAdminPolicy(policy *AdminPolicy, adminPubKey ed25519.PublicKey) error
 		return ErrPolicyExpired
 	}
 
-	// Verify public key size
-	if len(adminPubKey) != ed25519.PublicKeySize {
-		return fmt.Errorf("invalid admin public key size: got %d, want %d", len(adminPubKey), ed25519.PublicKeySize)
-	}
-
-	// Verify signature size
-	if len(policy.Signature) != ed25519.SignatureSize {
-		return fmt.Errorf("invalid signature size: got %d, want %d", len(policy.Signature), ed25519.SignatureSize)
+	// Verify signature is present (ECDSA signatures are variable length, so no fixed size check)
+	if len(policy.Signature) == 0 {
+		return fmt.Errorf("missing signature")
 	}
 
 	// Serialize policy for verification (same canonical encoding)
@@ -159,8 +161,8 @@ func VerifyAdminPolicy(policy *AdminPolicy, adminPubKey ed25519.PublicKey) error
 		return fmt.Errorf("failed to serialize policy for verification: %w", err)
 	}
 
-	// Verify Ed25519 signature
-	if !ed25519.Verify(adminPubKey, data, policy.Signature) {
+	// Verify signature using algorithm-aware method
+	if !adminPubKey.Verify(data, policy.Signature) {
 		return ErrInvalidSignature
 	}
 

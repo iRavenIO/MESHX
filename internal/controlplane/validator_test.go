@@ -1,13 +1,21 @@
 package controlplane
 
 import (
+	"crypto/ed25519"
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func makeAdminKey(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return key
+}
 
 func TestValidatorValidUpdate(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
@@ -16,7 +24,7 @@ func TestValidatorValidUpdate(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	payload := &AddNodePayload{
 		NodeID:      nodeKey.NodeID(),
@@ -41,7 +49,7 @@ func TestValidatorInvalidProtocolVersion(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	update := &AdminUpdate{
 		Proto:     999, // Invalid version
@@ -63,7 +71,7 @@ func TestValidatorInvalidEpoch(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	update := &AdminUpdate{
 		Proto:     ProtocolVersion,
@@ -82,7 +90,7 @@ func TestValidatorInvalidTimeRange(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	update := &AdminUpdate{
 		Proto:     ProtocolVersion,
@@ -101,7 +109,7 @@ func TestValidatorEmptyPayload(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	update := &AdminUpdate{
 		Proto:     ProtocolVersion,
@@ -126,7 +134,7 @@ func TestValidatorInvalidRole(t *testing.T) {
 	nodeKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	payload := &AddNodePayload{
 		NodeID:      nodeKey.NodeID(),
@@ -151,7 +159,7 @@ func TestValidatorValidBatch(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	batch := &AdminBatch{
 		BatchID:    "batch-001",
@@ -172,7 +180,7 @@ func TestValidatorInvalidBatchEpochRange(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	batch := &AdminBatch{
 		BatchID:    "batch-001",
@@ -190,7 +198,7 @@ func TestValidatorUpdateMaxEpoch(t *testing.T) {
 	adminKey, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
 
-	validator := NewValidator(adminKey.PublicKey, 1*time.Hour)
+	validator := NewValidator(makeAdminKey(t, adminKey.PublicKey), 1*time.Hour)
 
 	assert.Equal(t, uint64(0), validator.GetMaxEpoch())
 

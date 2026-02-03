@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/controlplane"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"go.uber.org/zap"
@@ -198,15 +199,21 @@ func bootstrapFromSeed(seed *SeedEndpoint, config *BootstrapConfig) (*BootstrapR
 		return nil, err
 	}
 
+	// Wrap admin public key
+	adminPubKey, err := adminkey.NewAdminPublicKey(config.AdminPubKey, adminkey.KeyAlgorithmEd25519)
+	if err != nil {
+		return nil, fmt.Errorf("failed to wrap admin public key: %w", err)
+	}
+
 	// Verify SUH signature
 	if resp.LatestSUH != nil {
-		if err := controlplane.VerifyBatch(resp.LatestSUH, config.AdminPubKey); err != nil {
+		if err := controlplane.VerifyBatch(resp.LatestSUH, adminPubKey); err != nil {
 			return nil, fmt.Errorf("invalid SUH signature: %w", err)
 		}
 	}
 
 	// Create admin state
-	adminState, err := controlplane.NewAdminState(config.AdminPubKey, 1000)
+	adminState, err := controlplane.NewAdminState(adminPubKey, 1000)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create admin state: %w", err)
 	}
@@ -214,7 +221,7 @@ func bootstrapFromSeed(seed *SeedEndpoint, config *BootstrapConfig) (*BootstrapR
 	// Apply updates
 	for _, update := range resp.Updates {
 		// Verify signature
-		if err := controlplane.VerifyUpdate(update, config.AdminPubKey); err != nil {
+		if err := controlplane.VerifyUpdate(update, adminPubKey); err != nil {
 			config.Logger.Warn("invalid update signature",
 				zap.Uint64("epoch", update.Epoch),
 				zap.Error(err),

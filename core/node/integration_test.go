@@ -14,12 +14,22 @@ import (
 	"github.com/iRavenIO/MESHX/core/gossip"
 	"github.com/iRavenIO/MESHX/core/node/dataplane_adapter"
 	"github.com/iRavenIO/MESHX/core/proto"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zaptest"
 )
+
+// convertCoreAdminKeyInteg converts admin/core.AdminPublicKey to internal/adminkey.AdminPublicKey
+func convertCoreAdminKeyInteg(coreKey *core.AdminPublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKeyFromBytes(coreKey.Bytes())
+	if err != nil {
+		return nil
+	}
+	return key
+}
 
 // TestTwoNodeConnection tests basic connection establishment between two nodes
 func TestTwoNodeConnection(t *testing.T) {
@@ -313,7 +323,7 @@ func createTestNodeWithAdmin(t *testing.T, listenAddr string, role NodeRole, adm
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           role,
-		AdminPublicKey: adminPubKey,
+		AdminPublicKey: convertCoreAdminKeyInteg(adminPubKey),
 		ListenAddr:     listenAddr,
 		TargetDegree:   3,
 		MaxDegree:      8,

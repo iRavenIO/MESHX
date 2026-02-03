@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 // HandshakeIdentity is the Phase 8 certificate-backed identity proof.
@@ -101,8 +102,9 @@ func NewHandshakeIdentity(nodeID [32]byte, nodePrivKey ed25519.PrivateKey, nodeP
 // 4. Verify proof-of-possession (nonce signature)
 // 5. Check nonce timestamp freshness (prevent replay)
 //
+// Supports both Ed25519 and ECDSA-P256 admin signatures via algorithm-aware AdminPublicKey.
 // Returns error if any verification fails (fail-closed).
-func VerifyPeerIdentity(handshake *HandshakeIdentity, adminPubKey ed25519.PublicKey, now time.Time, maxNonceAgeSec int64) error {
+func VerifyPeerIdentity(handshake *HandshakeIdentity, adminPubKey *adminkey.AdminPublicKey, now time.Time, maxNonceAgeSec int64) error {
 	if handshake == nil {
 		return fmt.Errorf("handshake is nil")
 	}

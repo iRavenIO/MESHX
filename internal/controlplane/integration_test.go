@@ -1,19 +1,31 @@
 package controlplane
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
+// createTestAdminKey generates a test admin key for integration tests
+func createTestAdminKey(t *testing.T) *adminkey.AdminPublicKey {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return key
+}
+
 func TestControlPlaneIntegratorStaleness(t *testing.T) {
-	// Create admin state with placeholder admin key
-	adminPubKey := make([]byte, 32)
-	adminState, err := NewAdminState(adminPubKey, 1000)
+	// Create admin state with test admin key
+	adminKey := createTestAdminKey(t)
+	adminState, err := NewAdminState(adminKey, 1000)
 	require.NoError(t, err)
 
 	logger := zap.NewNop()
@@ -44,8 +56,8 @@ func TestControlPlaneIntegratorStaleness(t *testing.T) {
 }
 
 func TestControlPlaneIntegratorPathEligibility(t *testing.T) {
-	adminPubKey := make([]byte, 32)
-	adminState, err := NewAdminState(adminPubKey, 1000)
+	adminKey := createTestAdminKey(t)
+	adminState, err := NewAdminState(adminKey, 1000)
 	require.NoError(t, err)
 
 	logger := zap.NewNop()
@@ -71,8 +83,8 @@ func TestControlPlaneIntegratorPathEligibility(t *testing.T) {
 }
 
 func TestControlPlaneIntegratorRevocation(t *testing.T) {
-	adminPubKey := make([]byte, 32)
-	adminState, err := NewAdminState(adminPubKey, 1000)
+	adminKey := createTestAdminKey(t)
+	adminState, err := NewAdminState(adminKey, 1000)
 	require.NoError(t, err)
 
 	logger := zap.NewNop()
@@ -98,8 +110,8 @@ func TestControlPlaneIntegratorRevocation(t *testing.T) {
 }
 
 func TestControlPlaneIntegratorStats(t *testing.T) {
-	adminPubKey := make([]byte, 32)
-	adminState, err := NewAdminState(adminPubKey, 1000)
+	adminKey := createTestAdminKey(t)
+	adminState, err := NewAdminState(adminKey, 1000)
 	require.NoError(t, err)
 
 	logger := zap.NewNop()

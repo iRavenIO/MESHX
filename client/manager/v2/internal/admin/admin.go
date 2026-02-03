@@ -508,8 +508,13 @@ func (s *Service) VerifyArtifact(artifactID string) (bool, error) {
 		return false, errors.New("signer key not found")
 	}
 
-	// Load the admin public key
-	adminKey, err := core.LoadAdminPublicKey(key.PublicKey)
+	// Load the admin public key with algorithm from database
+	algorithm, err := core.ParseKeyAlgorithm(key.Algorithm)
+	if err != nil {
+		// Fall back to Ed25519 for backward compatibility
+		algorithm = core.KeyAlgorithmEd25519
+	}
+	adminKey, err := core.NewAdminPublicKey(key.PublicKey, algorithm)
 	if err != nil {
 		return false, fmt.Errorf("load public key: %w", err)
 	}

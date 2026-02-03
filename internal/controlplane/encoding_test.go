@@ -5,10 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func wrapAdminKey(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return key
+}
 
 func TestCanonicalEncode(t *testing.T) {
 	update := &AdminUpdate{
@@ -84,18 +91,18 @@ func TestSignAndVerifyUpdate(t *testing.T) {
 	assert.Len(t, update.Signature, ed25519.SignatureSize)
 
 	// Verify the signature
-	err = VerifyUpdate(update, key.PublicKey)
+	err = VerifyUpdate(update, wrapAdminKey(t, key.PublicKey))
 	assert.NoError(t, err)
 
 	// Verify fails with wrong public key
 	key2, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
-	err = VerifyUpdate(update, key2.PublicKey)
+	err = VerifyUpdate(update, wrapAdminKey(t, key2.PublicKey))
 	assert.Error(t, err)
 
 	// Verify fails with modified update
 	update.Epoch = 1001
-	err = VerifyUpdate(update, key.PublicKey)
+	err = VerifyUpdate(update, wrapAdminKey(t, key.PublicKey))
 	assert.Error(t, err)
 }
 
@@ -113,7 +120,7 @@ func TestVerifyUpdateWithoutSignature(t *testing.T) {
 	}
 
 	// Verify without signing should fail
-	err = VerifyUpdate(update, key.PublicKey)
+	err = VerifyUpdate(update, wrapAdminKey(t, key.PublicKey))
 	assert.Error(t, err)
 }
 
@@ -155,13 +162,13 @@ func TestSignAndVerifyBatch(t *testing.T) {
 	assert.NotEmpty(t, batch.Signature)
 
 	// Verify the signature
-	err = VerifyBatch(batch, key.PublicKey)
+	err = VerifyBatch(batch, wrapAdminKey(t, key.PublicKey))
 	assert.NoError(t, err)
 
 	// Verify fails with wrong public key
 	key2, err := crypto.GenerateIdentityKey()
 	require.NoError(t, err)
-	err = VerifyBatch(batch, key2.PublicKey)
+	err = VerifyBatch(batch, wrapAdminKey(t, key2.PublicKey))
 	assert.Error(t, err)
 }
 
@@ -281,11 +288,14 @@ func TestAdminKeySetGetActiveKey(t *testing.T) {
 	now := time.Now()
 	future := now.Add(24 * time.Hour)
 
+	key1Wrapped := wrapAdminKey(t, key1.PublicKey)
+	key2Wrapped := wrapAdminKey(t, key2.PublicKey)
+
 	keySet := &AdminKeySet{
-		CurrentKey: key1.PublicKey,
+		CurrentKey: key1Wrapped,
 		FutureKeys: []AdminKeyRotationPayload{
 			{
-				NewPublicKey: key2.PublicKey,
+				NewPublicKey: key2Wrapped,
 				EffectiveAt:  future,
 			},
 		},
@@ -293,11 +303,11 @@ func TestAdminKeySetGetActiveKey(t *testing.T) {
 
 	// Before rotation, should return current key
 	activeKey := keySet.GetActiveKey(now)
-	assert.Equal(t, key1.PublicKey, activeKey)
+	assert.Equal(t, key1Wrapped, activeKey)
 
 	// After rotation, should return new key
 	activeKey = keySet.GetActiveKey(future.Add(1 * time.Hour))
-	assert.Equal(t, key2.PublicKey, activeKey)
+	assert.Equal(t, key2Wrapped, activeKey)
 }
 
 func TestAdminKeySetPromoteFutureKey(t *testing.T) {
@@ -310,24 +320,27 @@ func TestAdminKeySetPromoteFutureKey(t *testing.T) {
 	now := time.Now()
 	past := now.Add(-24 * time.Hour)
 
+	key1Wrapped := wrapAdminKey(t, key1.PublicKey)
+	key2Wrapped := wrapAdminKey(t, key2.PublicKey)
+
 	keySet := &AdminKeySet{
-		CurrentKey: key1.PublicKey,
+		CurrentKey: key1Wrapped,
 		FutureKeys: []AdminKeyRotationPayload{
 			{
-				NewPublicKey: key2.PublicKey,
+				NewPublicKey: key2Wrapped,
 				EffectiveAt:  past,
 			},
 		},
-		HistoricalKeys: []ed25519.PublicKey{},
+		HistoricalKeys: []*adminkey.AdminPublicKey{},
 	}
 
 	// Promote the future key
 	promoted := keySet.PromoteFutureKey(now)
 	assert.True(t, promoted)
-	assert.Equal(t, key2.PublicKey, keySet.CurrentKey)
+	assert.Equal(t, key2Wrapped, keySet.CurrentKey)
 	assert.Len(t, keySet.FutureKeys, 0)
 	assert.Len(t, keySet.HistoricalKeys, 1)
-	assert.Equal(t, key1.PublicKey, keySet.HistoricalKeys[0])
+	assert.Equal(t, key1Wrapped, keySet.HistoricalKeys[0])
 }
 
 func TestAuthStateString(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
 	"github.com/iRavenIO/MESHX/core/gossip"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/iRavenIO/MESHX/internal/transport"
 	"github.com/quic-go/quic-go"
@@ -64,7 +65,7 @@ func (n *Node) PerformIdentityHandshake(conn quic.Connection) (*transport.Sessio
 	}
 
 	now := time.Now()
-	if err := gossip.VerifyPeerIdentity(peerHandshake, *adminPubKey, now, 300); err != nil {
+	if err := gossip.VerifyPeerIdentity(peerHandshake, adminPubKey, now, 300); err != nil {
 		n.logger.Debug("Peer identity verification failed",
 			zap.String("peer_id", fmt.Sprintf("%x", peerHandshake.NodeID[:8])),
 			zap.Error(err))
@@ -208,13 +209,9 @@ func (n *Node) receiveHandshakeIdentity(conn quic.Connection) (*gossip.Handshake
 
 // getAdminPublicKey retrieves the admin public key for certificate verification.
 // Returns nil if not configured.
-func (n *Node) getAdminPublicKey() *[]byte {
-	if n.config.AdminPublicKey == nil {
-		return nil
-	}
-
-	pubKey := n.config.AdminPublicKey.Bytes()
-	return &pubKey
+// Supports both Ed25519 and ECDSA-P256 keys.
+func (n *Node) getAdminPublicKey() *adminkey.AdminPublicKey {
+	return n.config.AdminPublicKey
 }
 
 // getMembershipCertificate retrieves this node's membership certificate.

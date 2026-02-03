@@ -6,10 +6,18 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
+
+// wrapAdminKey wraps an Ed25519 public key for testing
+func wrapAdminKey(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return key
+}
 
 // TestNewAppliedConfigHandler validates handler creation
 func TestNewAppliedConfigHandler(t *testing.T) {
@@ -58,7 +66,7 @@ func TestApplyConfig_ValidConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply the config
-	result, err := handler.ApplyConfig(config, operatorPub)
+	result, err := handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.NotNil(t, result)
 	assert.Equal(t, "config-001", result.ConfigID)
@@ -96,7 +104,7 @@ func TestApplyConfig_InvalidSignature(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply with wrong key (should fail)
-	_, err = handler.ApplyConfig(config, wrongPub)
+	_, err = handler.ApplyConfig(config, wrapAdminKey(t, wrongPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "signature verification failed")
 }
@@ -123,7 +131,7 @@ func TestApplyConfig_ExpiredConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply should fail (expired)
-	_, err = handler.ApplyConfig(config, operatorPub)
+	_, err = handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not active")
 }
@@ -153,7 +161,7 @@ func TestApplyConfig_NotTargeted(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply should succeed but not execute (not targeted)
-	result, err := handler.ApplyConfig(config, operatorPub)
+	result, err := handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	assert.NoError(t, err)
 	assert.Nil(t, result) // No result for non-targeted config
 
@@ -189,7 +197,7 @@ func TestApplyConfig_PlatformLimitEnforced(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply should partially fail (DTN not supported on server)
-	result, err := handler.ApplyConfig(config, operatorPub)
+	result, err := handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Empty(t, result.ActionsApplied)
 	assert.Len(t, result.ActionsRejected, 1)
@@ -226,7 +234,7 @@ func TestApplyConfig_BandwidthCapEnforced(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply should reject (exceeds platform cap)
-	result, err := handler.ApplyConfig(config, operatorPub)
+	result, err := handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Empty(t, result.ActionsApplied)
 	assert.Len(t, result.ActionsRejected, 1)
@@ -271,7 +279,7 @@ func TestApplyConfig_PartialApply(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply should partially succeed
-	result, err := handler.ApplyConfig(config, operatorPub)
+	result, err := handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Len(t, result.ActionsApplied, 2)
 	assert.Len(t, result.ActionsRejected, 1)
@@ -308,7 +316,7 @@ func TestApplyConfig_ChunkSizeValidation(t *testing.T) {
 	err := controlplane.SignAppliedConfig(validConfig, operatorPriv)
 	require.NoError(t, err)
 
-	result, err := handler.ApplyConfig(validConfig, operatorPub)
+	result, err := handler.ApplyConfig(validConfig, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Len(t, result.ActionsApplied, 1)
 	assert.Empty(t, result.ActionsRejected)
@@ -332,7 +340,7 @@ func TestApplyConfig_ChunkSizeValidation(t *testing.T) {
 	err = controlplane.SignAppliedConfig(tooSmallConfig, operatorPriv)
 	require.NoError(t, err)
 
-	result, err = handler.ApplyConfig(tooSmallConfig, operatorPub)
+	result, err = handler.ApplyConfig(tooSmallConfig, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Empty(t, result.ActionsApplied)
 	assert.Len(t, result.ActionsRejected, 1)
@@ -369,7 +377,7 @@ func TestApplyConfig_ProfileValidation(t *testing.T) {
 	err := controlplane.SignAppliedConfig(validConfig, operatorPriv)
 	require.NoError(t, err)
 
-	result, err := handler.ApplyConfig(validConfig, operatorPub)
+	result, err := handler.ApplyConfig(validConfig, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Len(t, result.ActionsApplied, 1)
 
@@ -392,7 +400,7 @@ func TestApplyConfig_ProfileValidation(t *testing.T) {
 	err = controlplane.SignAppliedConfig(invalidConfig, operatorPriv)
 	require.NoError(t, err)
 
-	result, err = handler.ApplyConfig(invalidConfig, operatorPub)
+	result, err = handler.ApplyConfig(invalidConfig, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 	assert.Empty(t, result.ActionsApplied)
 	assert.Len(t, result.ActionsRejected, 1)
@@ -424,7 +432,7 @@ func TestListActiveConfigs(t *testing.T) {
 	}
 	err := controlplane.SignAppliedConfig(config1, operatorPriv)
 	require.NoError(t, err)
-	_, err = handler.ApplyConfig(config1, operatorPub)
+	_, err = handler.ApplyConfig(config1, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 
 	config2 := controlplane.NewAppliedConfig("config-002", now, expires)
@@ -436,7 +444,7 @@ func TestListActiveConfigs(t *testing.T) {
 	}
 	err = controlplane.SignAppliedConfig(config2, operatorPriv)
 	require.NoError(t, err)
-	_, err = handler.ApplyConfig(config2, operatorPub)
+	_, err = handler.ApplyConfig(config2, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 
 	// Should have two active configs
@@ -464,7 +472,7 @@ func TestExplainBehavior(t *testing.T) {
 
 	err := controlplane.SignAppliedConfig(config, operatorPriv)
 	require.NoError(t, err)
-	_, err = handler.ApplyConfig(config, operatorPub)
+	_, err = handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 
 	// Get explanation
@@ -496,7 +504,7 @@ func TestGetActiveConfig_Expired(t *testing.T) {
 
 	err := controlplane.SignAppliedConfig(config, operatorPriv)
 	require.NoError(t, err)
-	_, err = handler.ApplyConfig(config, operatorPub)
+	_, err = handler.ApplyConfig(config, wrapAdminKey(t, operatorPub))
 	require.NoError(t, err)
 
 	// Should exist initially

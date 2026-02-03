@@ -11,6 +11,8 @@ import (
 	"go.uber.org/zap"
 )
 
+// Note: wrapAdminKey is defined in applied_config_handler_test.go
+
 // TestNewTestExecutor validates executor creation
 func TestNewTestExecutor(t *testing.T) {
 	logger, _ := zap.NewDevelopment()
@@ -47,7 +49,7 @@ func TestExecuteTestPlan_ValidPlan(t *testing.T) {
 	require.NoError(t, err)
 
 	// Execute the plan
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Wait a bit for async execution to start
@@ -81,7 +83,7 @@ func TestExecuteTestPlan_InvalidSignature(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify with wrong key (should fail)
-	err = executor.ExecuteTestPlan(plan, wrongPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, wrongPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "signature verification failed")
 }
@@ -103,7 +105,7 @@ func TestExecuteTestPlan_ExpiredPlan(t *testing.T) {
 	require.NoError(t, err)
 
 	// Execute should fail (expired)
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not active")
 }
@@ -128,7 +130,7 @@ func TestExecuteTestPlan_NotTargeted(t *testing.T) {
 	require.NoError(t, err)
 
 	// Execute should succeed but not actually run (not targeted)
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Plan should not be in active list
@@ -156,7 +158,7 @@ func TestExecuteTestPlan_RegionTargeting(t *testing.T) {
 	require.NoError(t, err)
 
 	// Execute should succeed but not run
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	activePlans := executor.GetActivePlans()
@@ -181,7 +183,7 @@ func TestExecuteTestPlan_SpecificNodeTargeting(t *testing.T) {
 	err := controlplane.SignTestPlan(planTargeted, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(planTargeted, adminPub)
+	err = executor.ExecuteTestPlan(planTargeted, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	activePlans := executor.GetActivePlans()
@@ -198,7 +200,7 @@ func TestExecuteTestPlan_SpecificNodeTargeting(t *testing.T) {
 	err = controlplane.SignTestPlan(planNotTargeted, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(planNotTargeted, adminPub)
+	err = executor.ExecuteTestPlan(planNotTargeted, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	activePlans = executor.GetActivePlans()
@@ -222,11 +224,11 @@ func TestExecuteTestPlan_DuplicatePlan(t *testing.T) {
 	err := controlplane.SignTestPlan(plan, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Try to execute same plan again (should fail)
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "already running")
 
@@ -253,7 +255,7 @@ func TestExecuteTestPlan_RoleRequirement(t *testing.T) {
 	err := controlplane.SignTestPlan(plan, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Wait for execution to complete
@@ -288,7 +290,7 @@ func TestExecuteTestPlan_InvalidParameters(t *testing.T) {
 	err := controlplane.SignTestPlan(plan, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Wait for execution
@@ -316,7 +318,7 @@ func TestCancelTestPlan(t *testing.T) {
 	err := controlplane.SignTestPlan(plan, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Cancel the plan
@@ -364,7 +366,7 @@ func TestGetActivePlans(t *testing.T) {
 	plan1.MaxDurationSeconds = 60 // Long duration
 	err := controlplane.SignTestPlan(plan1, adminPriv)
 	require.NoError(t, err)
-	err = executor.ExecuteTestPlan(plan1, adminPub)
+	err = executor.ExecuteTestPlan(plan1, wrapAdminKey(t, adminPub))
 	require.NoError(t, err)
 
 	plan2 := controlplane.NewTestPlan("plan-002", nodePub, now, expires)
@@ -372,7 +374,7 @@ func TestGetActivePlans(t *testing.T) {
 	plan2.MaxDurationSeconds = 60 // Long duration
 	err = controlplane.SignTestPlan(plan2, adminPriv)
 	require.NoError(t, err)
-	err = executor.ExecuteTestPlan(plan2, adminPub)
+	err = executor.ExecuteTestPlan(plan2, wrapAdminKey(t, adminPub))
 	require.NoError(t, err)
 
 	// Wait a bit for plans to start (they may finish quickly due to placeholder tests)
@@ -410,7 +412,7 @@ func TestExecutor_ResourceTracking(t *testing.T) {
 	err := controlplane.SignTestPlan(plan, adminPriv)
 	require.NoError(t, err)
 
-	err = executor.ExecuteTestPlan(plan, adminPub)
+	err = executor.ExecuteTestPlan(plan, wrapAdminKey(t, adminPub))
 	assert.NoError(t, err)
 
 	// Wait for execution to complete

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 // MembershipCertificate represents an admin-signed certificate authorizing
@@ -80,13 +82,14 @@ func SignCertificate(cert *MembershipCertificate, adminPrivKey ed25519.PrivateKe
 }
 
 // VerifySignature verifies the admin signature on this certificate.
-func (c *MembershipCertificate) VerifySignature(adminPubKey ed25519.PublicKey) error {
-	if len(c.AdminSignature) == 0 {
-		return fmt.Errorf("certificate not signed")
+// Supports both Ed25519 and ECDSA-P256 signatures via algorithm-aware AdminPublicKey.
+func (c *MembershipCertificate) VerifySignature(adminPubKey *adminkey.AdminPublicKey) error {
+	if adminPubKey == nil {
+		return fmt.Errorf("admin public key is nil")
 	}
 
-	if len(adminPubKey) != ed25519.PublicKeySize {
-		return fmt.Errorf("invalid admin public key size: %d (expected %d)", len(adminPubKey), ed25519.PublicKeySize)
+	if len(c.AdminSignature) == 0 {
+		return fmt.Errorf("certificate not signed")
 	}
 
 	// Recompute canonical hash
@@ -95,9 +98,9 @@ func (c *MembershipCertificate) VerifySignature(adminPubKey ed25519.PublicKey) e
 		return fmt.Errorf("failed to compute canonical hash: %w", err)
 	}
 
-	// Verify signature
-	if !ed25519.Verify(adminPubKey, hash, c.AdminSignature) {
-		return fmt.Errorf("invalid admin signature")
+	// Verify signature using algorithm-aware method
+	if !adminPubKey.Verify(hash, c.AdminSignature) {
+		return fmt.Errorf("invalid admin signature (algorithm: %s)", adminPubKey.Algorithm())
 	}
 
 	return nil
@@ -238,7 +241,8 @@ func (c *MembershipCertificate) TimeUntilExpiry(now time.Time) time.Duration {
 
 // Validate performs comprehensive validation of the certificate.
 // This is the main entry point for certificate verification.
-func (c *MembershipCertificate) Validate(adminPubKey ed25519.PublicKey, now time.Time) error {
+// Supports both Ed25519 and ECDSA-P256 admin signatures.
+func (c *MembershipCertificate) Validate(adminPubKey *adminkey.AdminPublicKey, now time.Time) error {
 	// Check signature first
 	if err := c.VerifySignature(adminPubKey); err != nil {
 		return fmt.Errorf("signature verification failed: %w", err)

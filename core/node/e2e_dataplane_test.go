@@ -10,6 +10,7 @@ import (
 	"github.com/iRavenIO/MESHX/core/dataplane"
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
 	"github.com/iRavenIO/MESHX/core/proto"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/iRavenIO/MESHX/pkg/client"
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,13 @@ import (
 	"go.uber.org/zap/zaptest"
 	protobuf "google.golang.org/protobuf/proto"
 )
+
+// convertCoreAdminKeyE2E converts admin/core.AdminPublicKey to internal/adminkey.AdminPublicKey
+func convertCoreAdminKeyE2E(t *testing.T, coreKey *core.AdminPublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKeyFromBytes(coreKey.Bytes())
+	require.NoError(t, err)
+	return key
+}
 
 // TestE2E_ClientRelayExit_Echo_RealSockets tests end-to-end data flow
 // Client → Relay → Exit (echo service) → Relay → Client
@@ -163,7 +171,7 @@ func TestE2E_RelayCannotDecrypt(t *testing.T) {
 	relayCfg := &Config{
 		IdentityKey:    relayKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: adminKey.PublicOnly(),
+		AdminPublicKey: convertCoreAdminKeyE2E(t, adminKey.PublicOnly()),
 		ListenAddr:     "127.0.0.1:14435",
 		Logger:         logger.Named("relay"),
 	}
@@ -267,7 +275,7 @@ func TestE2E_Shutdown_CleansUp(t *testing.T) {
 	exitCfg := &Config{
 		IdentityKey:    exitKey,
 		Role:           NodeRoleExit,
-		AdminPublicKey: adminKey.PublicOnly(),
+		AdminPublicKey: convertCoreAdminKeyE2E(t, adminKey.PublicOnly()),
 		ListenAddr:     "127.0.0.1:14436",
 		Logger:         logger.Named("exit"),
 	}

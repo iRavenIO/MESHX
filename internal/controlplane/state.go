@@ -1,11 +1,11 @@
 package controlplane
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"sync"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 )
 
@@ -44,9 +44,10 @@ type AdminState struct {
 	RetentionWindow uint64 // Number of epochs to retain
 }
 
-// NewAdminState creates a new AdminState
-func NewAdminState(adminPubKey []byte, retentionWindow uint64) (*AdminState, error) {
-	if len(adminPubKey) == 0 {
+// NewAdminState creates a new AdminState.
+// Accepts algorithm-aware AdminPublicKey supporting Ed25519 or ECDSA-P256.
+func NewAdminState(adminPubKey *adminkey.AdminPublicKey, retentionWindow uint64) (*AdminState, error) {
+	if adminPubKey == nil {
 		return nil, errors.New("admin public key is required")
 	}
 
@@ -59,7 +60,7 @@ func NewAdminState(adminPubKey []byte, retentionWindow uint64) (*AdminState, err
 		AdminKeySet: &AdminKeySet{
 			CurrentKey:     adminPubKey,
 			FutureKeys:     []AdminKeyRotationPayload{},
-			HistoricalKeys: []ed25519.PublicKey{},
+			HistoricalKeys: []*adminkey.AdminPublicKey{},
 		},
 	}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/iRavenIO/MESHX/core/controlplane"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"go.uber.org/zap"
 )
 
@@ -74,8 +75,9 @@ func NewTestExecutor(nodeID string, nodeRole NodeRole, region string, identityKe
 	}
 }
 
-// ExecuteTestPlan validates and executes a signed test plan
-func (te *TestExecutor) ExecuteTestPlan(plan *controlplane.TestPlan, adminPubKey ed25519.PublicKey) error {
+// ExecuteTestPlan validates and executes a signed test plan.
+// Accepts algorithm-aware AdminPublicKey supporting Ed25519 or ECDSA-P256.
+func (te *TestExecutor) ExecuteTestPlan(plan *controlplane.TestPlan, adminPubKey *adminkey.AdminPublicKey) error {
 	te.mu.Lock()
 	defer te.mu.Unlock()
 

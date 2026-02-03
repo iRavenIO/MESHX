@@ -16,6 +16,7 @@ import (
 	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/core/gossip/bootstrap"
 	"github.com/iRavenIO/MESHX/core/node"
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/iRavenIO/MESHX/internal/crypto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
@@ -147,11 +148,20 @@ func runExit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to parse seed nodes: %w", err)
 	}
 
+	// Convert admin public key to internal type
+	var internalAdminKey *adminkey.AdminPublicKey
+	if adminPubKey != nil {
+		internalAdminKey, err = adminkey.NewAdminPublicKeyFromBytes(adminPubKey.Bytes())
+		if err != nil {
+			return fmt.Errorf("failed to convert admin public key: %w", err)
+		}
+	}
+
 	// Create node
 	nodeConfig := &node.Config{
 		IdentityKey:    identityKey,
 		Role:           node.NodeRoleExit,
-		AdminPublicKey: adminPubKey,
+		AdminPublicKey: internalAdminKey,
 		ListenAddr:     cfg.ListenAddr,
 		TargetDegree:   cfg.TargetDegree,
 		MaxDegree:      cfg.MaxDegree,

@@ -5,9 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// wrapAdminKey wraps an Ed25519 public key for testing
+func wrapAdminKeyConfig(t *testing.T, pub ed25519.PublicKey) *adminkey.AdminPublicKey {
+	key, err := adminkey.NewAdminPublicKey(pub, adminkey.KeyAlgorithmEd25519)
+	require.NoError(t, err)
+	return key
+}
 
 // TestNewAppliedConfig validates applied config creation
 func TestNewAppliedConfig(t *testing.T) {
@@ -55,7 +63,7 @@ func TestSignAndVerifyAppliedConfig(t *testing.T) {
 	assert.Len(t, config.Signature, ed25519.SignatureSize)
 
 	// Verify the signature
-	err = VerifyAppliedConfig(config, operatorPub)
+	err = VerifyAppliedConfig(config, wrapAdminKeyConfig(t, operatorPub))
 	assert.NoError(t, err)
 }
 
@@ -81,7 +89,7 @@ func TestAppliedConfig_SignatureTampering(t *testing.T) {
 	config.ConfigActions = append(config.ConfigActions, ConfigAction{Action: ActionDisableDTN})
 
 	// Verification should fail
-	err = VerifyAppliedConfig(config, operatorPub)
+	err = VerifyAppliedConfig(config, wrapAdminKeyConfig(t, operatorPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "signature verification failed")
 }
@@ -106,12 +114,12 @@ func TestAppliedConfig_WrongKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify with wrong key
-	err = VerifyAppliedConfig(config, wrongPub)
+	err = VerifyAppliedConfig(config, wrapAdminKeyConfig(t, wrongPub))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "signature verification failed")
 
 	// Verify with correct key (should succeed)
-	err = VerifyAppliedConfig(config, operatorPub)
+	err = VerifyAppliedConfig(config, wrapAdminKeyConfig(t, operatorPub))
 	assert.NoError(t, err)
 }
 

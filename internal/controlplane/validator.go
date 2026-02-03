@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"time"
+
+	"github.com/iRavenIO/MESHX/internal/adminkey"
 )
 
 var (
@@ -20,13 +22,14 @@ type Validator struct {
 	allowFutureTime time.Duration // How far in the future we allow NotBefore
 }
 
-// NewValidator creates a new update validator
-func NewValidator(adminPubKey ed25519.PublicKey, allowFutureTime time.Duration) *Validator {
+// NewValidator creates a new update validator.
+// Accepts algorithm-aware AdminPublicKey supporting Ed25519 or ECDSA-P256.
+func NewValidator(adminPubKey *adminkey.AdminPublicKey, allowFutureTime time.Duration) *Validator {
 	return &Validator{
 		adminKeySet: &AdminKeySet{
 			CurrentKey:     adminPubKey,
 			FutureKeys:     []AdminKeyRotationPayload{},
-			HistoricalKeys: []ed25519.PublicKey{},
+			HistoricalKeys: []*adminkey.AdminPublicKey{},
 		},
 		maxEpochSeen:    0,
 		allowFutureTime: allowFutureTime,
@@ -197,9 +200,9 @@ func (v *Validator) validateAdminKeyRotationPayload(update *AdminUpdate) error {
 		return err
 	}
 
-	// Validate new public key
-	if len(payload.NewPublicKey) != ed25519.PublicKeySize {
-		return errors.New("invalid new public key size")
+	// Validate new public key exists (algorithm-aware, supports Ed25519 and ECDSA-P256)
+	if payload.NewPublicKey == nil {
+		return errors.New("new public key is required")
 	}
 
 	// Effective time should be in the future
