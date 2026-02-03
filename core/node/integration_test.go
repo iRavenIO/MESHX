@@ -114,7 +114,7 @@ func TestAdminArtifactBroadcast(t *testing.T) {
 	adminKey, err := core.GenerateAdminKey()
 	require.NoError(t, err)
 
-	adminPubKey := &core.AdminPublicKey{PublicKey: adminKey.PublicKey}
+	adminPubKey := adminKey.PublicOnly()
 
 	// Create nodes with admin support
 	node1, err := createTestNodeWithAdmin(t, "127.0.0.1:14437", NodeRoleRelay, adminPubKey)
@@ -189,7 +189,7 @@ func TestAuthorizationRejection(t *testing.T) {
 	adminKey, err := core.GenerateAdminKey()
 	require.NoError(t, err)
 
-	adminPubKey := &core.AdminPublicKey{PublicKey: adminKey.PublicKey}
+	adminPubKey := adminKey.PublicOnly()
 
 	// Create node1 with admin support
 	node1, err := createTestNodeWithAdmin(t, "127.0.0.1:14439", NodeRoleRelay, adminPubKey)

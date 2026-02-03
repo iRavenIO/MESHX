@@ -360,13 +360,8 @@ func loadAdminPublicKey(path string) (*core.AdminPublicKey, error) {
 		return nil, err
 	}
 
-	if len(data) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("invalid admin public key size: %d", len(data))
-	}
-
-	return &core.AdminPublicKey{
-		PublicKey: ed25519.PublicKey(data),
-	}, nil
+	// LoadAdminPublicKey validates size and creates the key
+	return core.LoadAdminPublicKey(data)
 }
 
 func parseSeedNodes(seeds []string) ([]bootstrap.SeedDescriptor, error) {

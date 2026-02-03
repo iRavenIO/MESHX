@@ -62,7 +62,7 @@ func TestNew_WithAdminKey(t *testing.T) {
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: &core.AdminPublicKey{PublicKey: adminKey.PublicKey},
+		AdminPublicKey: adminKey.PublicOnly(),
 		Logger:         zaptest.NewLogger(t),
 	}
 
@@ -169,7 +169,7 @@ func TestNode_GetStats(t *testing.T) {
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: &core.AdminPublicKey{PublicKey: adminKey.PublicKey},
+		AdminPublicKey: adminKey.PublicOnly(),
 		Logger:         zaptest.NewLogger(t),
 	}
 
@@ -213,7 +213,7 @@ func TestNode_ApplyAdminArtifact(t *testing.T) {
 	config := &Config{
 		IdentityKey:    identityKey,
 		Role:           NodeRoleRelay,
-		AdminPublicKey: &core.AdminPublicKey{PublicKey: adminKey.PublicKey},
+		AdminPublicKey: adminKey.PublicOnly(),
 		Logger:         zaptest.NewLogger(t),
 	}
 
