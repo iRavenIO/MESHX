@@ -145,7 +145,7 @@ func GetPreUpdateSteps(cfg BinaryUpdateConfig) []ExecStep {
 		},
 		{
 			Name:    "set_artifact_permissions",
-			Command: "chmod 755 /var/lib/meshx/artifacts /var/lib/meshx/artifacts/* 2>/dev/null || true",
+			Command: "chmod 777 /var/lib/meshx/artifacts /var/lib/meshx/artifacts/* 2>/dev/null || true",
 			Timeout: 10 * time.Second,
 		},
 	}

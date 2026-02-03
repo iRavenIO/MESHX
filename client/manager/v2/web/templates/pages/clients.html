@@ -1,0 +1,778 @@
+{{define "pages/clients"}}
+<div x-data="clientsPage()" class="space-y-6">
+    <!-- Page Header -->
+    <div class="flex items-center justify-between">
+        <div>
+            <h2 class="text-2xl font-bold">Clients</h2>
+            <p class="text-slate-500 dark:text-slate-400 mt-1">Manage end-user device enrollments</p>
+        </div>
+        <div class="flex items-center space-x-3">
+            <button @click="showBulkModal = true"
+                    class="inline-flex items-center px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z"/>
+                </svg>
+                Bulk Enroll
+            </button>
+            <button @click="showNewClientModal = true"
+                    class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium rounded-lg transition-colors">
+                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+                </svg>
+                New Client
+            </button>
+        </div>
+    </div>
+
+    <!-- Statistics Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <!-- Total Clients -->
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500 dark:text-slate-400">Total Clients</p>
+                    <p class="text-2xl font-bold mt-1">{{.Stats.Total}}</p>
+                </div>
+                <div class="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-slate-600 dark:text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- Active -->
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500 dark:text-slate-400">Active</p>
+                    <p class="text-2xl font-bold mt-1 text-green-600">{{.Stats.Active}}</p>
+                </div>
+                <div class="w-12 h-12 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-green-600 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- Pending -->
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500 dark:text-slate-400">Pending</p>
+                    <p class="text-2xl font-bold mt-1 text-amber-600">{{.Stats.Pending}}</p>
+                </div>
+                <div class="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-amber-600 dark:text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- Revoked -->
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-sm font-medium text-slate-500 dark:text-slate-400">Revoked</p>
+                    <p class="text-2xl font-bold mt-1 text-red-600">{{.Stats.Revoked}}</p>
+                </div>
+                <div class="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-red-600 dark:text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                    </svg>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Platform Breakdown -->
+    {{if gt .Stats.Total 0}}
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <h3 class="text-sm font-medium text-slate-500 dark:text-slate-400 mb-3">Platform Distribution</h3>
+        <div class="flex flex-wrap gap-2">
+            {{range $platform, $count := .Stats.ByPlatform}}
+            <span class="inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                {{if eq $platform "android"}}
+                <svg class="w-4 h-4 mr-1.5 text-green-500" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 11.4c-.1 0-.2 0-.3-.1l-1.4-1.4c-.2-.2-.2-.5 0-.7s.5-.2.7 0l1.4 1.4c.2.2.2.5 0 .7-.1.1-.2.1-.4.1zm-11.2 0c-.1 0-.3 0-.4-.1-.2-.2-.2-.5 0-.7l1.4-1.4c.2-.2.5-.2.7 0s.2.5 0 .7l-1.4 1.4c-.1.1-.2.1-.3.1zm9.1 10.6H8.5c-1.4 0-2.5-1.1-2.5-2.5v-7c0-2.8 2.2-5 5-5h2c2.8 0 5 2.2 5 5v7c0 1.4-1.1 2.5-2.5 2.5z"/></svg>
+                {{else if eq $platform "ios"}}
+                <svg class="w-4 h-4 mr-1.5 text-slate-500" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83"/></svg>
+                {{else if eq $platform "windows"}}
+                <svg class="w-4 h-4 mr-1.5 text-blue-500" viewBox="0 0 24 24" fill="currentColor"><path d="M3 12V6.75l6-1.32v6.48L3 12zm17-9v8.75l-10 .15V5.21L20 3zM3 13l6 .09v6.81l-6-1.15V13zm17 .25V22l-10-1.91V13.1l10 .15z"/></svg>
+                {{else if eq $platform "darwin"}}
+                <svg class="w-4 h-4 mr-1.5 text-slate-500" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83"/></svg>
+                {{else if eq $platform "linux"}}
+                <svg class="w-4 h-4 mr-1.5 text-orange-500" viewBox="0 0 24 24" fill="currentColor"><path d="M12.504 0c-.155 0-.311.006-.468.018-.156.012-.313.03-.468.054l-.016.003c-.155.024-.31.054-.462.088-.153.034-.304.074-.452.118-.148.044-.294.095-.438.151-.144.055-.286.117-.423.184-.138.066-.273.14-.402.219-.13.079-.257.165-.377.258-.12.093-.237.193-.347.299-.11.106-.215.22-.31.339-.097.12-.187.246-.27.378-.083.133-.16.271-.228.413-.069.143-.132.29-.185.441-.054.151-.099.305-.136.462-.037.156-.067.316-.088.477-.021.162-.033.325-.037.49V2.4c.004.165.016.328.037.49.021.161.051.321.088.477.037.157.082.311.136.462.053.151.116.298.185.441.068.142.145.28.228.413.083.132.173.258.27.378.095.119.2.233.31.339.11.106.227.206.347.299.12.093.247.179.377.258.129.079.264.153.402.219.137.067.279.129.423.184.144.056.29.107.438.151.148.044.299.084.452.118.152.034.307.064.462.088l.016.003c.155.024.312.042.468.054.157.012.313.018.468.018s.311-.006.468-.018c.156-.012.313-.03.468-.054l.016-.003c.155-.024.31-.054.462-.088.153-.034.304-.074.452-.118.148-.044.294-.095.438-.151.144-.055.286-.117.423-.184.138-.066.273-.14.402-.219.13-.079.257-.165.377-.258.12-.093.237-.193.347-.299.11-.106.215-.22.31-.339.097-.12.187-.246.27-.378.083-.133.16-.271.228-.413.069-.143.132-.29.185-.441.054-.151.099-.305.136-.462.037-.156.067-.316.088-.477.021-.162.033-.325.037-.49v-.027c-.004-.165-.016-.328-.037-.49-.021-.161-.051-.321-.088-.477-.037-.157-.082-.311-.136-.462-.053-.151-.116-.298-.185-.441-.068-.142-.145-.28-.228-.413-.083-.132-.173-.258-.27-.378-.095-.119-.2-.233-.31-.339-.11-.106-.227-.206-.347-.299-.12-.093-.247-.179-.377-.258-.129-.079-.264-.153-.402-.219-.137-.067-.279-.129-.423-.184-.144-.056-.29-.107-.438-.151-.148-.044-.299-.084-.452-.118-.152-.034-.307-.064-.462-.088l-.016-.003c-.155-.024-.312-.042-.468-.054-.157-.012-.313-.018-.468-.018z"/></svg>
+                {{else}}
+                <svg class="w-4 h-4 mr-1.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                {{end}}
+                {{$platform}}: {{$count}}
+            </span>
+            {{end}}
+        </div>
+    </div>
+    {{end}}
+
+    <!-- Filters -->
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+        <form method="GET" class="flex flex-wrap gap-4">
+            <div class="flex-1 min-w-[200px]">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Search</label>
+                <input type="text" name="search" value="{{.Search}}" placeholder="Search by name..."
+                       class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Platform</label>
+                <select name="platform" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+                    <option value="">All Platforms</option>
+                    <option value="android" {{if eq .Platform "android"}}selected{{end}}>Android</option>
+                    <option value="ios" {{if eq .Platform "ios"}}selected{{end}}>iOS</option>
+                    <option value="windows" {{if eq .Platform "windows"}}selected{{end}}>Windows</option>
+                    <option value="darwin" {{if eq .Platform "darwin"}}selected{{end}}>macOS</option>
+                    <option value="linux" {{if eq .Platform "linux"}}selected{{end}}>Linux</option>
+                </select>
+            </div>
+            <div class="w-32">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Country</label>
+                <input type="text" name="country" value="{{.Country}}" placeholder="IR, NL..."
+                       class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 uppercase" maxlength="2">
+            </div>
+            <div class="w-40">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                <select name="status" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500">
+                    <option value="">All Statuses</option>
+                    <option value="active" {{if eq .Status "active"}}selected{{end}}>Active</option>
+                    <option value="pending" {{if eq .Status "pending"}}selected{{end}}>Pending</option>
+                    <option value="revoked" {{if eq .Status "revoked"}}selected{{end}}>Revoked</option>
+                </select>
+            </div>
+            <div class="flex items-end">
+                <button type="submit" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-medium rounded-lg transition-colors">
+                    Filter
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Clients Table -->
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full">
+                <thead class="bg-slate-50 dark:bg-slate-900/50">
+                    <tr>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Name</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Platform</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Country</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Created</th>
+                        <th class="px-4 py-3 text-right text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
+                    {{range .Clients}}
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                        <td class="px-4 py-3">
+                            <a href="/nodes/{{.ID}}" class="font-medium text-primary-600 hover:text-primary-700">{{.Name}}</a>
+                        </td>
+                        <td class="px-4 py-3">
+                            <span class="inline-flex items-center text-sm text-slate-600 dark:text-slate-400">
+                                {{if eq .Platform "android"}}
+                                <svg class="w-4 h-4 mr-1.5 text-green-500" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 11.4c-.1 0-.2 0-.3-.1l-1.4-1.4c-.2-.2-.2-.5 0-.7s.5-.2.7 0l1.4 1.4c.2.2.2.5 0 .7-.1.1-.2.1-.4.1zm-11.2 0c-.1 0-.3 0-.4-.1-.2-.2-.2-.5 0-.7l1.4-1.4c.2-.2.5-.2.7 0s.2.5 0 .7l-1.4 1.4c-.1.1-.2.1-.3.1zm9.1 10.6H8.5c-1.4 0-2.5-1.1-2.5-2.5v-7c0-2.8 2.2-5 5-5h2c2.8 0 5 2.2 5 5v7c0 1.4-1.1 2.5-2.5 2.5z"/></svg>
+                                Android
+                                {{else if eq .Platform "ios"}}
+                                <svg class="w-4 h-4 mr-1.5 text-slate-500" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83"/></svg>
+                                iOS
+                                {{else if eq .Platform "windows"}}
+                                <svg class="w-4 h-4 mr-1.5 text-blue-500" viewBox="0 0 24 24" fill="currentColor"><path d="M3 12V6.75l6-1.32v6.48L3 12zm17-9v8.75l-10 .15V5.21L20 3zM3 13l6 .09v6.81l-6-1.15V13zm17 .25V22l-10-1.91V13.1l10 .15z"/></svg>
+                                Windows
+                                {{else if eq .Platform "darwin"}}
+                                <svg class="w-4 h-4 mr-1.5 text-slate-500" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83"/></svg>
+                                macOS
+                                {{else if eq .Platform "linux"}}
+                                <svg class="w-4 h-4 mr-1.5 text-orange-500" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/></svg>
+                                Linux
+                                {{else}}
+                                {{.Platform}}
+                                {{end}}
+                            </span>
+                        </td>
+                        <td class="px-4 py-3">
+                            {{if .Country}}
+                            <span class="text-sm font-medium uppercase">{{.Country}}</span>
+                            {{else}}
+                            <span class="text-slate-400">-</span>
+                            {{end}}
+                        </td>
+                        <td class="px-4 py-3">
+                            {{if or (eq .Status "activated") (eq .Status "connected")}}
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400">Active</span>
+                            {{else if eq .Status "revoked"}}
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400">Revoked</span>
+                            {{else}}
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">Pending</span>
+                            {{end}}
+                        </td>
+                        <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
+                            {{.CreatedAt.Format "Jan 2, 2006"}}
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            <div x-data="{ open: false }" class="relative inline-block text-left">
+                                <button @click="open = !open" class="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded">
+                                    <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"/>
+                                    </svg>
+                                </button>
+                                <div x-show="open" @click.away="open = false" x-cloak
+                                     class="absolute right-0 mt-2 w-48 bg-white dark:bg-slate-800 rounded-lg shadow-lg border border-slate-200 dark:border-slate-700 py-1 z-10">
+                                    <a href="/api/enrollment/client/{{.ID}}/download" class="block px-4 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-700">
+                                        <span class="flex items-center">
+                                            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                                            </svg>
+                                            Download Bundle
+                                        </span>
+                                    </a>
+                                    <a href="/nodes/{{.ID}}" class="block px-4 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-700">
+                                        <span class="flex items-center">
+                                            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                                            </svg>
+                                            View Details
+                                        </span>
+                                    </a>
+                                    <button @click="copyBundleLink('{{.ID}}')" class="w-full text-left block px-4 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-700">
+                                        <span class="flex items-center">
+                                            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/>
+                                            </svg>
+                                            Copy Bundle Link
+                                        </span>
+                                    </button>
+                                    {{if ne .Status "revoked"}}
+                                    <hr class="my-1 border-slate-200 dark:border-slate-700">
+                                    <button @click="showRevokeModal = true; revokeClientId = '{{.ID}}'; revokeClientName = '{{.Name}}'" class="w-full text-left block px-4 py-2 text-sm text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                        <span class="flex items-center">
+                                            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                                            </svg>
+                                            Revoke Access
+                                        </span>
+                                    </button>
+                                    {{end}}
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                    {{else}}
+                    <tr>
+                        <td colspan="6" class="px-4 py-12 text-center">
+                            <div class="flex flex-col items-center">
+                                <svg class="w-12 h-12 text-slate-300 dark:text-slate-600 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                                </svg>
+                                <p class="text-slate-500 dark:text-slate-400 mb-2">No clients found</p>
+                                <button @click="showNewClientModal = true" class="text-primary-600 hover:text-primary-700 font-medium">
+                                    Create your first client
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+
+        {{if gt .TotalPages 1}}
+        <!-- Pagination -->
+        <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <p class="text-sm text-slate-500">
+                Showing {{.Offset | add 1}} to {{.Offset | add (len .Clients)}} of {{.Total}} clients
+            </p>
+            <div class="flex space-x-1">
+                {{if gt .Page 1}}
+                <a href="?page={{sub .Page 1}}&platform={{.Platform}}&country={{.Country}}&status={{.Status}}&search={{.Search}}" class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600">Previous</a>
+                {{end}}
+                {{range $i := seq .TotalPages}}
+                <a href="?page={{add $i 1}}&platform={{$.Platform}}&country={{$.Country}}&status={{$.Status}}&search={{$.Search}}" class="px-3 py-1 text-sm rounded {{if eq (add $i 1) $.Page}}bg-primary-600 text-white{{else}}bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600{{end}}">{{add $i 1}}</a>
+                {{end}}
+                {{if lt .Page .TotalPages}}
+                <a href="?page={{add .Page 1}}&platform={{.Platform}}&country={{.Country}}&status={{.Status}}&search={{.Search}}" class="px-3 py-1 text-sm bg-slate-100 dark:bg-slate-700 rounded hover:bg-slate-200 dark:hover:bg-slate-600">Next</a>
+                {{end}}
+            </div>
+        </div>
+        {{end}}
+    </div>
+
+    <!-- New Client Modal -->
+    <div x-show="showNewClientModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+        <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:p-0">
+            <div x-show="showNewClientModal" x-transition:enter="ease-out duration-300" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+                 class="fixed inset-0 bg-slate-900/75 transition-opacity" @click="showNewClientModal = false"></div>
+            <div x-show="showNewClientModal" x-transition:enter="ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95" x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100"
+                 class="relative bg-white dark:bg-slate-800 rounded-xl shadow-xl transform transition-all sm:max-w-lg sm:w-full overflow-hidden">
+                <!-- Modal Header -->
+                <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700">
+                    <h3 class="text-lg font-semibold">New Client Enrollment</h3>
+                    <button @click="showNewClientModal = false" class="absolute top-4 right-4 text-slate-400 hover:text-slate-500">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+
+                <!-- Wizard Steps -->
+                <div x-show="!newClientSuccess" class="px-6 py-4">
+                    <!-- Progress Indicator -->
+                    <div class="flex items-center justify-center space-x-2 mb-6">
+                        <template x-for="(step, idx) in ['Details', 'Settings', 'Confirm']" :key="idx">
+                            <div class="flex items-center">
+                                <div :class="newClientStep >= idx ? 'bg-primary-500 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-500'"
+                                     class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-medium">
+                                    <span x-text="idx + 1"></span>
+                                </div>
+                                <template x-if="idx < 2">
+                                    <div class="w-8 h-0.5 mx-1" :class="newClientStep > idx ? 'bg-primary-500' : 'bg-slate-200 dark:bg-slate-700'"></div>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Step 1: Details -->
+                    <div x-show="newClientStep === 0" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-2">Platform <span class="text-red-500">*</span></label>
+                            <select x-model="newClient.platform" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                                <option value="">Select platform...</option>
+                                <option value="android">Android</option>
+                                <option value="ios">iOS</option>
+                                <option value="windows">Windows</option>
+                                <option value="darwin">macOS</option>
+                                <option value="linux">Linux</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-2">Country (ISO code)</label>
+                            <input type="text" x-model="newClient.country" maxlength="2" placeholder="e.g., IR, NL"
+                                   class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 uppercase">
+                        </div>
+                    </div>
+
+                    <!-- Step 2: Settings -->
+                    <div x-show="newClientStep === 1" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-2">Notes <span class="text-slate-400 text-xs">(optional)</span></label>
+                            <textarea x-model="newClient.notes" rows="2" placeholder="Optional notes..."
+                                      class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5"></textarea>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-2">Expiry</label>
+                            <select x-model="newClient.expiresInDays" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                                <option value="0">No expiration</option>
+                                <option value="7">7 days</option>
+                                <option value="30">30 days</option>
+                                <option value="90">90 days</option>
+                                <option value="365">1 year</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Step 3: Confirm -->
+                    <div x-show="newClientStep === 2" class="space-y-4">
+                        <div class="bg-slate-50 dark:bg-slate-900 rounded-lg p-4 space-y-2 text-sm">
+                            <div class="flex justify-between"><span class="text-slate-500">Name</span><span class="font-mono" x-text="newClientPreviewName"></span></div>
+                            <div class="flex justify-between"><span class="text-slate-500">Platform</span><span class="capitalize" x-text="newClient.platform"></span></div>
+                            <div class="flex justify-between" x-show="newClient.country"><span class="text-slate-500">Country</span><span class="uppercase" x-text="newClient.country"></span></div>
+                            <div class="flex justify-between" x-show="newClient.expiresInDays > 0"><span class="text-slate-500">Expires</span><span x-text="newClient.expiresInDays + ' days'"></span></div>
+                        </div>
+                        <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                            <p class="text-sm text-amber-700 dark:text-amber-300">YubiKey touch required to sign the enrollment artifact.</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-2">YubiKey PIN <span class="text-red-500">*</span></label>
+                            <input type="password" x-model="newClient.pin" maxlength="8" placeholder="Enter PIN"
+                                   class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                        </div>
+                        <div x-show="newClientError" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+                            <p class="text-sm text-red-700 dark:text-red-400" x-text="newClientError"></p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Success State -->
+                <div x-show="newClientSuccess" class="px-6 py-8 text-center">
+                    <div class="w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <svg class="w-8 h-8 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    </div>
+                    <h3 class="text-lg font-bold mb-2">Client Bundle Created</h3>
+                    <p class="text-slate-500 mb-4">Share this bundle with the user.</p>
+                    <a :href="'/api/enrollment/client/' + newClientResult.node_id + '/download'"
+                       class="inline-flex items-center px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white font-medium rounded-lg">
+                        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                        Download Bundle
+                    </a>
+                </div>
+
+                <!-- Modal Footer -->
+                <div x-show="!newClientSuccess" class="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex justify-between">
+                    <button @click="newClientStep > 0 ? newClientStep-- : showNewClientModal = false"
+                            class="px-4 py-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
+                        <span x-text="newClientStep > 0 ? 'Back' : 'Cancel'"></span>
+                    </button>
+                    <button x-show="newClientStep < 2" @click="nextNewClientStep()"
+                            :disabled="newClientStep === 0 && !newClient.platform"
+                            :class="(newClientStep === 0 && !newClient.platform) ? 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed' : 'bg-primary-600 hover:bg-primary-700'"
+                            class="px-6 py-2 text-white font-medium rounded-lg">
+                        Continue
+                    </button>
+                    <button x-show="newClientStep === 2" @click="createNewClient()"
+                            :disabled="newClientLoading || !newClient.pin"
+                            :class="newClientLoading || !newClient.pin ? 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed' : 'bg-primary-600 hover:bg-primary-700'"
+                            class="px-6 py-2 text-white font-medium rounded-lg flex items-center">
+                        <svg x-show="newClientLoading" class="animate-spin -ml-1 mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span x-text="newClientLoading ? 'Touch YubiKey...' : 'Create Bundle'"></span>
+                    </button>
+                </div>
+
+                <!-- Create Another Footer -->
+                <div x-show="newClientSuccess" class="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex justify-between">
+                    <button @click="showNewClientModal = false" class="px-4 py-2 text-slate-600 dark:text-slate-400">Close</button>
+                    <button @click="resetNewClient()" class="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white font-medium rounded-lg">Create Another</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bulk Enroll Modal -->
+    <div x-show="showBulkModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="fixed inset-0 bg-slate-900/75" @click="showBulkModal = false"></div>
+            <div class="relative bg-white dark:bg-slate-800 rounded-xl shadow-xl sm:max-w-lg sm:w-full overflow-hidden">
+                <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700">
+                    <h3 class="text-lg font-semibold">Bulk Client Enrollment</h3>
+                    <button @click="showBulkModal = false" class="absolute top-4 right-4 text-slate-400 hover:text-slate-500">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+                <div x-show="!bulkSuccess" class="px-6 py-4 space-y-4">
+                    <p class="text-sm text-slate-500">Create multiple client bundles at once.</p>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Number of clients</label>
+                        <input type="number" x-model="bulk.count" min="1" max="50"
+                               class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Platform <span class="text-red-500">*</span></label>
+                        <select x-model="bulk.platform" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                            <option value="">Select platform...</option>
+                            <option value="android">Android</option>
+                            <option value="ios">iOS</option>
+                            <option value="windows">Windows</option>
+                            <option value="darwin">macOS</option>
+                            <option value="linux">Linux</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Country</label>
+                        <input type="text" x-model="bulk.country" maxlength="2" placeholder="IR"
+                               class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5 uppercase">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Expiry</label>
+                        <select x-model="bulk.expiresInDays" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                            <option value="30">30 days</option>
+                            <option value="90">90 days</option>
+                            <option value="365">1 year</option>
+                            <option value="0">No expiration</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">YubiKey PIN <span class="text-red-500">*</span></label>
+                        <input type="password" x-model="bulk.pin" maxlength="8" placeholder="Enter PIN"
+                               class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                    </div>
+                    <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                        <p class="text-sm text-amber-700 dark:text-amber-300">
+                            This will create <strong x-text="bulk.count"></strong> client bundles and require <strong x-text="bulk.count"></strong> YubiKey touches.
+                        </p>
+                    </div>
+                    <!-- Progress -->
+                    <div x-show="bulkLoading" class="space-y-2">
+                        <div class="flex justify-between text-sm">
+                            <span>Creating clients...</span>
+                            <span x-text="bulkProgress + '/' + bulk.count"></span>
+                        </div>
+                        <div class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2">
+                            <div class="bg-primary-600 h-2 rounded-full transition-all" :style="'width: ' + (bulkProgress / bulk.count * 100) + '%'"></div>
+                        </div>
+                    </div>
+                    <div x-show="bulkError" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+                        <p class="text-sm text-red-700 dark:text-red-400" x-text="bulkError"></p>
+                    </div>
+                </div>
+                <!-- Bulk Success -->
+                <div x-show="bulkSuccess" class="px-6 py-8 text-center">
+                    <div class="w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <svg class="w-8 h-8 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                    </div>
+                    <h3 class="text-lg font-bold mb-2" x-text="bulkResults.length + ' Clients Created'"></h3>
+                    <p class="text-slate-500 mb-4">Download individual bundles below.</p>
+                    <div class="max-h-48 overflow-y-auto space-y-2 mb-4">
+                        <template x-for="result in bulkResults" :key="result.node_id">
+                            <a :href="'/api/enrollment/client/' + result.node_id + '/download'"
+                               class="flex items-center justify-between px-3 py-2 bg-slate-50 dark:bg-slate-900 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                                <span class="font-mono text-sm" x-text="result.node_name"></span>
+                                <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                            </a>
+                        </template>
+                    </div>
+                </div>
+                <div class="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex justify-between">
+                    <button @click="showBulkModal = false; bulkSuccess = false; bulkResults = []" class="px-4 py-2 text-slate-600 dark:text-slate-400">Close</button>
+                    <button x-show="!bulkSuccess" @click="createBulkClients()"
+                            :disabled="bulkLoading || !bulk.platform || !bulk.pin"
+                            :class="bulkLoading || !bulk.platform || !bulk.pin ? 'bg-slate-300 dark:bg-slate-600 cursor-not-allowed' : 'bg-primary-600 hover:bg-primary-700'"
+                            class="px-6 py-2 text-white font-medium rounded-lg">
+                        <span x-text="'Create ' + bulk.count + ' Bundles'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Revoke Modal -->
+    <div x-show="showRevokeModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="fixed inset-0 bg-slate-900/75" @click="showRevokeModal = false"></div>
+            <div class="relative bg-white dark:bg-slate-800 rounded-xl shadow-xl sm:max-w-md sm:w-full overflow-hidden">
+                <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700">
+                    <h3 class="text-lg font-semibold text-red-600">Revoke Client Access</h3>
+                </div>
+                <div class="px-6 py-4 space-y-4">
+                    <p class="text-sm">This will revoke access for <strong x-text="revokeClientName"></strong>. The client will no longer be able to connect.</p>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Reason for revocation</label>
+                        <input type="text" x-model="revokeReason" placeholder="e.g., User requested removal"
+                               class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-4 py-2.5">
+                    </div>
+                    <div x-show="revokeError" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+                        <p class="text-sm text-red-700 dark:text-red-400" x-text="revokeError"></p>
+                    </div>
+                </div>
+                <div class="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex justify-between">
+                    <button @click="showRevokeModal = false" class="px-4 py-2 text-slate-600 dark:text-slate-400">Cancel</button>
+                    <button @click="revokeClient()"
+                            :disabled="revokeLoading"
+                            class="px-6 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg">
+                        <span x-text="revokeLoading ? 'Revoking...' : 'Revoke Access'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function clientsPage() {
+    return {
+        // Modals
+        showNewClientModal: false,
+        showBulkModal: false,
+        showRevokeModal: false,
+
+        // New Client Wizard
+        newClientStep: 0,
+        newClientLoading: false,
+        newClientError: '',
+        newClientSuccess: false,
+        newClientResult: null,
+        newClientPreviewName: '',
+        newClient: {
+            platform: '',
+            country: '',
+            notes: '',
+            expiresInDays: 30,
+            pin: ''
+        },
+
+        // Bulk Enrollment
+        bulk: { count: 10, platform: '', country: '', expiresInDays: 30, pin: '' },
+        bulkLoading: false,
+        bulkProgress: 0,
+        bulkError: '',
+        bulkSuccess: false,
+        bulkResults: [],
+
+        // Revoke
+        revokeClientId: '',
+        revokeClientName: '',
+        revokeReason: '',
+        revokeLoading: false,
+        revokeError: '',
+
+        async nextNewClientStep() {
+            if (this.newClientStep === 1) {
+                await this.fetchNewClientNamePreview();
+            }
+            this.newClientStep++;
+        },
+
+        async fetchNewClientNamePreview() {
+            try {
+                const resp = await fetch('/api/naming/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        external: true,
+                        role: 'client',
+                        country: this.newClient.country.toUpperCase()
+                    })
+                });
+                const data = await resp.json();
+                this.newClientPreviewName = data.name || 'Error';
+            } catch (e) {
+                this.newClientPreviewName = 'Error';
+            }
+        },
+
+        async createNewClient() {
+            this.newClientLoading = true;
+            this.newClientError = '';
+            try {
+                // Create node
+                const nodeResp = await fetch('/api/nodes', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: this.newClientPreviewName,
+                        role: 'client',
+                        platform: this.newClient.platform,
+                        country: this.newClient.country.toUpperCase()
+                    })
+                });
+                const nodeData = await nodeResp.json();
+                if (!nodeResp.ok || !nodeData.success) throw new Error(nodeData.error || 'Failed to create node');
+
+                // Create bundle
+                const bundleResp = await fetch('/api/enrollment/client-bundle', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        node_id: nodeData.data.id,
+                        pin: this.newClient.pin,
+                        rationale: this.newClient.notes,
+                        expires_in_days: parseInt(this.newClient.expiresInDays)
+                    })
+                });
+                const bundleData = await bundleResp.json();
+                if (!bundleResp.ok) throw new Error(bundleData.error || 'Failed to create bundle');
+
+                this.newClientResult = { node_id: nodeData.data.id, node_name: nodeData.data.name };
+                this.newClientSuccess = true;
+            } catch (e) {
+                this.newClientError = e.message;
+            } finally {
+                this.newClientLoading = false;
+            }
+        },
+
+        resetNewClient() {
+            this.newClientStep = 0;
+            this.newClientSuccess = false;
+            this.newClientResult = null;
+            this.newClientError = '';
+            this.newClient = { platform: '', country: '', notes: '', expiresInDays: 30, pin: '' };
+        },
+
+        async createBulkClients() {
+            this.bulkLoading = true;
+            this.bulkProgress = 0;
+            this.bulkError = '';
+            this.bulkResults = [];
+
+            for (let i = 0; i < this.bulk.count; i++) {
+                try {
+                    // Get name preview
+                    const nameResp = await fetch('/api/naming/preview', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ external: true, role: 'client', country: this.bulk.country.toUpperCase() })
+                    });
+                    const nameData = await nameResp.json();
+
+                    // Create node
+                    const nodeResp = await fetch('/api/nodes', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            name: nameData.name,
+                            role: 'client',
+                            platform: this.bulk.platform,
+                            country: this.bulk.country.toUpperCase()
+                        })
+                    });
+                    const nodeData = await nodeResp.json();
+                    if (!nodeResp.ok || !nodeData.success) throw new Error(nodeData.error);
+
+                    // Create bundle
+                    const bundleResp = await fetch('/api/enrollment/client-bundle', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            node_id: nodeData.data.id,
+                            pin: this.bulk.pin,
+                            expires_in_days: parseInt(this.bulk.expiresInDays)
+                        })
+                    });
+                    if (!bundleResp.ok) {
+                        const err = await bundleResp.json();
+                        throw new Error(err.error);
+                    }
+
+                    this.bulkResults.push({ node_id: nodeData.data.id, node_name: nodeData.data.name });
+                    this.bulkProgress = i + 1;
+                } catch (e) {
+                    this.bulkError = 'Failed at client ' + (i + 1) + ': ' + e.message;
+                    break;
+                }
+            }
+
+            this.bulkLoading = false;
+            if (this.bulkResults.length > 0 && !this.bulkError) {
+                this.bulkSuccess = true;
+            }
+        },
+
+        async revokeClient() {
+            this.revokeLoading = true;
+            this.revokeError = '';
+            try {
+                const resp = await fetch('/api/nodes/' + this.revokeClientId + '/revoke', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reason: this.revokeReason })
+                });
+                if (!resp.ok) {
+                    const data = await resp.json();
+                    throw new Error(data.error || 'Failed to revoke');
+                }
+                window.location.reload();
+            } catch (e) {
+                this.revokeError = e.message;
+            } finally {
+                this.revokeLoading = false;
+            }
+        },
+
+        copyBundleLink(nodeId) {
+            const url = window.location.origin + '/api/enrollment/client/' + nodeId + '/download';
+            navigator.clipboard.writeText(url).then(() => {
+                alert('Link copied to clipboard!');
+            });
+        }
+    };
+}
+</script>
+{{end}}

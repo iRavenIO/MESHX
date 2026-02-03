@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -124,12 +125,14 @@ func runRelay(cmd *cobra.Command, args []string) error {
 	// Load admin public key (optional)
 	var adminPubKey *core.AdminPublicKey
 	if cfg.AdminPubKeyFile != "" {
-		adminPubKey, err = loadAdminPublicKey(cfg.AdminPubKeyFile)
+		adminPubKey, err = loadAdminPublicKey(cfg.AdminPubKeyFile, logger)
 		if err != nil {
 			logger.Warn("Failed to load admin public key, continuing without admin support",
 				zap.Error(err))
 		} else {
-			logger.Info("Admin support enabled")
+			logger.Info("Admin support enabled",
+				zap.String("algorithm", adminPubKey.Algorithm().String()),
+				zap.String("key_id", adminPubKey.KeyID().String()))
 		}
 	}
 
@@ -348,14 +351,99 @@ func loadIdentityKey(path string) (*crypto.IdentityKey, error) {
 	}, nil
 }
 
-func loadAdminPublicKey(path string) (*core.AdminPublicKey, error) {
+func loadAdminPublicKey(path string, logger *zap.Logger) (*core.AdminPublicKey, error) {
+	logger.Info("Loading admin public key",
+		zap.String("path", path))
+
+	// Step 1: Read file
 	data, err := os.ReadFile(path)
 	if err != nil {
+		logger.Error("Failed to read admin public key file",
+			zap.String("path", path),
+			zap.Error(err))
+		return nil, err
+	}
+	logger.Debug("Read admin public key file",
+		zap.Int("raw_size", len(data)))
+
+	// Step 2: Trim whitespace (handles trailing newline from echo command)
+	data = bytes.TrimSpace(data)
+	logger.Debug("Trimmed whitespace from admin key data",
+		zap.Int("trimmed_size", len(data)))
+
+	// Step 3: Check if hex-encoded
+	hexEncoded := isHexEncoded(data)
+	logger.Debug("Checked hex encoding",
+		zap.Bool("is_hex_encoded", hexEncoded))
+
+	// Step 4: Decode hex if needed
+	if hexEncoded {
+		decoded, err := hex.DecodeString(string(data))
+		if err != nil {
+			logger.Error("Failed to decode hex admin key",
+				zap.Int("hex_length", len(data)),
+				zap.Error(err))
+			return nil, fmt.Errorf("failed to decode hex admin key: %w", err)
+		}
+		logger.Debug("Decoded hex admin key",
+			zap.Int("hex_length", len(data)),
+			zap.Int("decoded_length", len(decoded)))
+		data = decoded
+	}
+
+	// Step 5: Detect algorithm by key size
+	var algorithm core.KeyAlgorithm
+	var algorithmName string
+	switch len(data) {
+	case 32: // Ed25519
+		algorithm = core.KeyAlgorithmEd25519
+		algorithmName = "Ed25519"
+		logger.Info("Detected Ed25519 admin key",
+			zap.Int("key_size", len(data)))
+	case 65: // ECDSA-P256 uncompressed (0x04 prefix)
+		algorithm = core.KeyAlgorithmECDSA_P256
+		algorithmName = "ECDSA-P256"
+		if data[0] != 0x04 {
+			logger.Error("Invalid ECDSA-P256 key format: missing 0x04 prefix",
+				zap.Uint8("first_byte", data[0]))
+			return nil, fmt.Errorf("invalid ECDSA-P256 key format: expected 0x04 prefix, got 0x%02x", data[0])
+		}
+		logger.Info("Detected ECDSA-P256 admin key",
+			zap.Int("key_size", len(data)))
+	default:
+		logger.Error("Invalid admin public key size",
+			zap.Int("size", len(data)),
+			zap.String("expected", "32 (Ed25519) or 65 (ECDSA-P256)"))
+		return nil, fmt.Errorf("invalid admin public key size: %d bytes (expected 32 for Ed25519 or 65 for ECDSA-P256)", len(data))
+	}
+
+	// Step 6: Create AdminPublicKey with detected algorithm
+	adminKey, err := core.NewAdminPublicKey(data, algorithm)
+	if err != nil {
+		logger.Error("Failed to create admin public key",
+			zap.String("algorithm", algorithmName),
+			zap.Error(err))
 		return nil, err
 	}
 
-	// LoadAdminPublicKey validates size and creates the key
-	return core.LoadAdminPublicKey(data)
+	logger.Info("Successfully loaded admin public key",
+		zap.String("algorithm", algorithmName),
+		zap.String("key_id", adminKey.KeyID().String()))
+
+	return adminKey, nil
+}
+
+// isHexEncoded checks if all bytes are valid hex characters (0-9, a-f, A-F)
+func isHexEncoded(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	for _, b := range data {
+		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseSeedNodes(seeds []string) ([]bootstrap.SeedDescriptor, error) {

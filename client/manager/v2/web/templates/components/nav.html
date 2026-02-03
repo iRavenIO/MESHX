@@ -8,13 +8,22 @@
     <span x-show="sidebarOpen" class="ml-3">Dashboard</span>
 </a>
 
-<!-- Nodes -->
+<!-- Server Nodes -->
 <a href="/nodes" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
     {{if or (eq .ActiveNav "nodes") (eq .ActiveNav "nodes-add")}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
     </svg>
-    <span x-show="sidebarOpen" class="ml-3">Nodes</span>
+    <span x-show="sidebarOpen" class="ml-3">Server Nodes</span>
+</a>
+
+<!-- Clients -->
+<a href="/clients" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
+    {{if eq .ActiveNav "clients"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+    </svg>
+    <span x-show="sidebarOpen" class="ml-3">Clients</span>
 </a>
 
 <!-- Groups -->
@@ -66,13 +75,13 @@
     <span x-show="sidebarOpen" class="ml-3">Provision</span>
 </a>
 
-<!-- Enroll Client -->
+<!-- Enroll External (Relay/Exit) -->
 <a href="/enroll/external" class="flex items-center px-3 py-2 text-sm rounded-lg transition-colors
     {{if eq .ActiveNav "enroll"}}bg-primary-600 text-white{{else}}text-slate-300 hover:bg-slate-700 hover:text-white{{end}}">
     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
     </svg>
-    <span x-show="sidebarOpen" class="ml-3">Enroll Client</span>
+    <span x-show="sidebarOpen" class="ml-3">Enroll External</span>
 </a>
 
 <div class="pt-4 pb-2" x-show="sidebarOpen">

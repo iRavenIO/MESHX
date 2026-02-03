@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iRavenIO/MESHX/admin/core"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/auth"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/ssh"
 	"github.com/iRavenIO/MESHX/client/manager/v2/internal/store"
@@ -171,6 +172,21 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 	// PIN validated successfully - YubiKey is ready for signing
 	fmt.Printf("[BinaryUpdate] %s: YubiKey PIN validated, key=%s\n", node.Name, challengeResult.KeyInfo.Algorithm)
 
+	// PRE-SIGN BOOTSTRAP BUNDLE NOW while PIN session is active
+	// The PIN session times out after ~15-30 seconds, but binary update takes ~25 seconds
+	// By pre-signing now, we avoid error 6982 ("security status not satisfied") later
+	preSignedBundle, err := s.CreateBootstrapBundle()
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "Failed to create bootstrap bundle: "+err.Error())
+		return
+	}
+
+	if err := s.SignArtifact(preSignedBundle, req.Pin); err != nil {
+		apiError(w, http.StatusInternalServerError, "Failed to sign bootstrap bundle: "+err.Error())
+		return
+	}
+	fmt.Printf("[BinaryUpdate] %s: Pre-signed bootstrap bundle (epoch=%d)\n", node.Name, preSignedBundle.Epoch)
+
 	// Set initial progress BEFORE starting goroutine to avoid race condition
 	// This ensures first poll/WebSocket sees "starting" not "idle"
 	initialProgress := &BinaryUpdateProgress{
@@ -193,8 +209,8 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 		s.wsHub.BroadcastJSON("binary_update", initialProgress)
 	}
 
-	// Start update in background
-	go s.performBinaryUpdate(node, req.Version, req.Pin, operator)
+	// Start update in background with pre-signed bundle
+	go s.performBinaryUpdate(node, req.Version, preSignedBundle, operator)
 
 	apiSuccess(w, map[string]string{
 		"message": "Binary update started",
@@ -204,7 +220,8 @@ func (s *Server) handleAPINodeUpdateBinary(w http.ResponseWriter, r *http.Reques
 }
 
 // performBinaryUpdate performs the actual binary update.
-func (s *Server) performBinaryUpdate(node *store.Node, version string, pin string, operator string) {
+// preSignedBundle is the bootstrap bundle signed during PIN validation (to avoid session timeout).
+func (s *Server) performBinaryUpdate(node *store.Node, version string, preSignedBundle *core.Artifact, operator string) {
 	nodeID := node.ID
 	ctx := context.Background()
 
@@ -399,11 +416,30 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, pin strin
 		}
 	}
 
-	// Step 8: Network Sync - Deploy bootstrap bundle to help node discover peers
+	// Step 7.5: Ensure artifact directories are writable after service start
+	// The service might change permissions when it starts
+	updateProgress("syncing", "prepare_artifact_dir", "Preparing artifact directory...", 73, nil)
+
+	prepareArtifactSteps := []ssh.ExecStep{
+		{
+			Name:    "ensure_artifact_dirs",
+			Command: "mkdir -p /var/lib/meshx/artifacts/pending && chmod 777 /var/lib/meshx/artifacts/pending",
+			Timeout: 10 * time.Second,
+		},
+	}
+
+	prepareCtx, prepareCancel := context.WithTimeout(ctx, 30*time.Second)
+	_, prepareErr := s.sshClient.ExecuteSteps(prepareCtx, node.IPAddress, 22, "root", prepareArtifactSteps, nil)
+	prepareCancel()
+	if prepareErr != nil {
+		fmt.Printf("[BinaryUpdate] %s: Warning: Failed to prepare artifact directory: %v\n", node.Name, prepareErr)
+	}
+
+	// Step 8: Network Sync - Deploy pre-signed bootstrap bundle to help node discover peers
 	updateProgress("syncing", "network_sync", "Deploying network configuration...", 75, nil)
 
 	networkSyncSuccess := false
-	if err := s.performNetworkSync(ctx, node, pin, operator); err != nil {
+	if err := s.performNetworkSync(ctx, node, preSignedBundle, operator); err != nil {
 		// Log warning but continue - node may still connect via existing gossip
 		fmt.Printf("[BinaryUpdate] %s: Network sync failed (continuing anyway): %v\n", node.Name, err)
 		s.audit.LogFailure(operator, "binary_update_network_sync", "node", nodeID, "Network sync failed", err.Error())
@@ -459,24 +495,23 @@ func (s *Server) performBinaryUpdate(node *store.Node, version string, pin strin
 	}()
 }
 
-// performNetworkSync deploys a bootstrap bundle to help the node discover peers.
-func (s *Server) performNetworkSync(ctx context.Context, node *store.Node, pin string, operator string) error {
-	// Create bootstrap bundle artifact
-	artifact, err := s.CreateBootstrapBundle()
-	if err != nil {
-		return fmt.Errorf("failed to create bootstrap bundle: %w", err)
+// performNetworkSync deploys a pre-signed bootstrap bundle to help the node discover peers.
+// The artifact must be signed before calling this function (during PIN session).
+func (s *Server) performNetworkSync(ctx context.Context, node *store.Node, preSignedBundle *core.Artifact, operator string) error {
+	if preSignedBundle == nil {
+		return fmt.Errorf("pre-signed bundle is required")
 	}
 
-	// Sign with YubiKey
-	if err := s.SignArtifact(artifact, pin); err != nil {
-		return fmt.Errorf("failed to sign artifact: %w", err)
+	// Validate artifact is signed
+	if len(preSignedBundle.Signature) == 0 {
+		return fmt.Errorf("artifact is not signed")
 	}
 
-	// Deploy to the node
+	// Deploy the pre-signed artifact to the node
 	deployCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	if err := s.DeployArtifact(deployCtx, node, artifact); err != nil {
+	if err := s.DeployArtifact(deployCtx, node, preSignedBundle); err != nil {
 		return fmt.Errorf("failed to deploy artifact: %w", err)
 	}
 
@@ -680,6 +715,51 @@ func (s *Server) handleAPIBatchUpdateBinary(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// Validate YubiKey PIN upfront
+	if s.pivAuth == nil {
+		apiError(w, http.StatusInternalServerError, "YubiKey PIV auth not configured")
+		return
+	}
+
+	challengeResult, err := s.pivAuth.AuthorityChallenge(req.Pin)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "YubiKey validation failed: "+err.Error())
+		return
+	}
+	if !challengeResult.Success {
+		errMsg := challengeResult.Error
+		switch challengeResult.FailureReason {
+		case "PIN_INVALID":
+			errMsg = "Invalid YubiKey PIN. Please check and try again."
+		case "PIN_LOCKED":
+			errMsg = "YubiKey PIN is locked. Use YubiKey Manager to unlock."
+		case "PIN_BLOCKED_CACHED":
+			errMsg = "YubiKey state is stale. Please run 'sudo pkill pcscd', unplug and reinsert YubiKey, then try again."
+		case "TOUCH_TIMEOUT":
+			errMsg = "YubiKey touch timeout. Please touch your YubiKey when prompted."
+		case "NO_DEVICE":
+			errMsg = "No YubiKey detected. Please insert your YubiKey."
+		case "NO_KEY":
+			errMsg = "No signing key found on YubiKey slot 9A or 9C."
+		}
+		apiError(w, http.StatusUnauthorized, errMsg)
+		return
+	}
+
+	// PRE-SIGN BOOTSTRAP BUNDLE NOW while PIN session is active
+	// This single signed bundle will be reused for all nodes in the batch
+	preSignedBundle, err := s.CreateBootstrapBundle()
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, "Failed to create bootstrap bundle: "+err.Error())
+		return
+	}
+
+	if err := s.SignArtifact(preSignedBundle, req.Pin); err != nil {
+		apiError(w, http.StatusInternalServerError, "Failed to sign bootstrap bundle: "+err.Error())
+		return
+	}
+	fmt.Printf("[BatchUpdate] Pre-signed bootstrap bundle (epoch=%d) for %d nodes\n", preSignedBundle.Epoch, len(req.NodeIDs))
+
 	// Get operator
 	operator := "api"
 	if session := auth.GetSessionFromContext(r.Context()); session != nil {
@@ -718,8 +798,8 @@ func (s *Server) handleAPIBatchUpdateBinary(w http.ResponseWriter, r *http.Reque
 			}
 		}
 
-		// Start update in background
-		go s.performBinaryUpdate(node, req.Version, req.Pin, operator)
+		// Start update in background with pre-signed bundle
+		go s.performBinaryUpdate(node, req.Version, preSignedBundle, operator)
 		started = append(started, node.Name)
 	}
 

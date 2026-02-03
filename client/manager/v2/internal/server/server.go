@@ -298,6 +298,9 @@ func (s *Server) setupRoutes() {
 
 	// Nodes
 	s.router.Get("/nodes", s.authMW.RequireSession(s.handleNodesPage))
+
+	// Clients
+	s.router.Get("/clients", s.authMW.RequireSession(s.handleClientsPage))
 	s.router.Get("/nodes/add", s.authMW.RequireSession(s.handleNodeAddPage))
 	s.router.Get("/nodes/new", s.authMW.RequireSession(s.handleNodeNewPage)) // Legacy redirect
 	s.router.Post("/nodes", s.authMW.RequireSession(s.handleNodeCreate))
@@ -362,6 +365,7 @@ func (s *Server) setupRoutes() {
 	// API endpoints
 	api := s.router.Group("/api")
 	api.Get("/nodes", s.authMW.RequireAuth(s.handleAPINodesList))
+	api.Get("/clients/stats", s.authMW.RequireAuth(s.handleAPIClientsStats))
 	api.Get("/nodes/*", s.authMW.RequireAuth(s.handleAPINodeGet))
 	api.Post("/nodes", s.authMW.RequireAuth(s.handleAPINodeCreate))
 	api.Patch("/nodes/*", s.authMW.RequireAuth(s.handleAPINodePatch))
@@ -783,7 +787,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleNodesPage shows the nodes list.
+// handleNodesPage shows the server nodes list (excludes clients).
 func (s *Server) handleNodesPage(w http.ResponseWriter, r *http.Request) {
 	operator := auth.GetOperatorFromContext(r.Context())
 
@@ -798,16 +802,48 @@ func (s *Server) handleNodesPage(w http.ResponseWriter, r *http.Request) {
 	limit := 20
 	offset := (page - 1) * limit
 
-	// Get nodes
-	filter := store.NodeFilter{
-		Role:   role,
-		Status: status,
-		Limit:  limit,
-		Offset: offset,
+	var nodes []store.Node
+	var total int
+
+	// If a specific role is selected, use filter directly
+	// Otherwise, we need to exclude clients
+	if role != "" {
+		filter := store.NodeFilter{
+			Role:   role,
+			Status: status,
+			Limit:  limit,
+			Offset: offset,
+		}
+		nodes, _ = s.nodes.List(filter)
+		total, _ = s.nodes.Count(filter)
+	} else {
+		// No role filter - get all non-client nodes
+		// Fetch all nodes and filter out clients in memory
+		allNodes, _ := s.nodes.List(store.NodeFilter{Status: status})
+		var filteredNodes []store.Node
+		for _, n := range allNodes {
+			if n.Role != store.NodeRoleClient {
+				filteredNodes = append(filteredNodes, n)
+			}
+		}
+		total = len(filteredNodes)
+
+		// Apply pagination
+		start := offset
+		end := offset + limit
+		if start > len(filteredNodes) {
+			start = len(filteredNodes)
+		}
+		if end > len(filteredNodes) {
+			end = len(filteredNodes)
+		}
+		nodes = filteredNodes[start:end]
 	}
-	nodes, _ := s.nodes.List(filter)
-	total, _ := s.nodes.Count(filter)
+
 	totalPages := (total + limit - 1) / limit
+	if totalPages < 1 {
+		totalPages = 1
+	}
 
 	data := map[string]interface{}{
 		"Nodes":      nodes,
@@ -821,7 +857,7 @@ func (s *Server) handleNodesPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.renderPageWithFlash(w, r, "pages/nodes", web.PageData{
-		Title:     "Nodes",
+		Title:     "Server Nodes",
 		Operator:  operator,
 		ActiveNav: "nodes",
 		Theme:     "dark",

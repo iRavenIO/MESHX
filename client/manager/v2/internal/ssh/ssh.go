@@ -521,26 +521,35 @@ func (c *Client) WriteFile(ctx context.Context, host string, port int, user stri
 	}
 	defer client.Close()
 
-	// Create parent directory
+	// Create parent directory with proper permissions
 	parentDir := filepath.Dir(remotePath)
 	mkdirSession, err := client.NewSession()
 	if err != nil {
 		return fmt.Errorf("mkdir session: %w", err)
 	}
 
-	mkdirCmd := fmt.Sprintf("mkdir -p %s", parentDir)
+	// Create directory and ensure it's world-writable for artifact drops
+	mkdirCmd := fmt.Sprintf("mkdir -p %s && chmod 777 %s", parentDir, parentDir)
+	var mkdirOutput strings.Builder
+	mkdirSession.Stdout = &mkdirOutput
+	mkdirSession.Stderr = &mkdirOutput
 	if err := mkdirSession.Run(mkdirCmd); err != nil {
 		mkdirSession.Close()
-		return fmt.Errorf("create parent directory: %w", err)
+		return fmt.Errorf("create parent directory: %w (output: %s)", err, mkdirOutput.String())
 	}
 	mkdirSession.Close()
 
-	// Write file using cat
+	// Write file atomically: write to temp file, chmod, then move to final location
+	// This prevents race conditions with services watching the target directory
 	writeSession, err := client.NewSession()
 	if err != nil {
 		return fmt.Errorf("write session: %w", err)
 	}
 	defer writeSession.Close()
+
+	// Capture stderr for better error messages
+	var stderrBuf strings.Builder
+	writeSession.Stderr = &stderrBuf
 
 	// Create a pipe for stdin
 	stdin, err := writeSession.StdinPipe()
@@ -548,8 +557,10 @@ func (c *Client) WriteFile(ctx context.Context, host string, port int, user stri
 		return fmt.Errorf("stdin pipe: %w", err)
 	}
 
-	// Start the command
-	cmd := fmt.Sprintf("cat > %s && chmod %o %s", remotePath, mode, remotePath)
+	// Use atomic write: temp file -> chmod -> mv to final location
+	// This ensures the file appears complete in one atomic operation
+	tempFile := fmt.Sprintf("/tmp/.meshx-write-%d", time.Now().UnixNano())
+	cmd := fmt.Sprintf("cat > %s && chmod %o %s && mv %s %s", tempFile, mode, tempFile, tempFile, remotePath)
 	if err := writeSession.Start(cmd); err != nil {
 		return fmt.Errorf("start write command: %w", err)
 	}
@@ -572,6 +583,10 @@ func (c *Client) WriteFile(ctx context.Context, host string, port int, user stri
 		return ctx.Err()
 	case err := <-done:
 		if err != nil {
+			stderrStr := strings.TrimSpace(stderrBuf.String())
+			if stderrStr != "" {
+				return fmt.Errorf("write file: %w (stderr: %s)", err, stderrStr)
+			}
 			return fmt.Errorf("write file: %w", err)
 		}
 	}
