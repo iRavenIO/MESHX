@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/iRavenIO/MESHX/admin/core"
 )
 
 // TestParseBundle_Valid tests parsing a valid enrollment bundle.
@@ -46,7 +48,11 @@ func TestParseBundle_Valid(t *testing.T) {
 	}
 
 	// Verify signature
-	if err := VerifyBundleSignature(parsed, adminPub); err != nil {
+	adminKey, err := core.NewAdminPublicKey(adminPub, core.KeyAlgorithmEd25519)
+	if err != nil {
+		t.Fatalf("Failed to create admin key: %v", err)
+	}
+	if err := VerifyBundleSignature(parsed, adminKey); err != nil {
 		t.Fatalf("Signature verification failed: %v", err)
 	}
 }
@@ -72,13 +78,21 @@ func TestParseBundle_InvalidSignature(t *testing.T) {
 	}
 
 	// Try to verify with DIFFERENT admin key (should fail)
-	err = VerifyBundleSignature(parsed, adminPub2)
+	adminKey2, err := core.NewAdminPublicKey(adminPub2, core.KeyAlgorithmEd25519)
+	if err != nil {
+		t.Fatalf("Failed to create admin key 2: %v", err)
+	}
+	err = VerifyBundleSignature(parsed, adminKey2)
 	if err != ErrInvalidSignature {
 		t.Errorf("Expected ErrInvalidSignature, got %v", err)
 	}
 
 	// Verify with CORRECT admin key (should succeed)
-	err = VerifyBundleSignature(parsed, adminPub1)
+	adminKey1, err := core.NewAdminPublicKey(adminPub1, core.KeyAlgorithmEd25519)
+	if err != nil {
+		t.Fatalf("Failed to create admin key 1: %v", err)
+	}
+	err = VerifyBundleSignature(parsed, adminKey1)
 	if err != nil {
 		t.Errorf("Signature verification with correct key failed: %v", err)
 	}
@@ -202,7 +216,11 @@ func TestParseBundle_TamperedData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initial parse failed: %v", err)
 	}
-	if err := VerifyBundleSignature(parsed, adminPub); err != nil {
+	adminKey, err := core.NewAdminPublicKey(adminPub, core.KeyAlgorithmEd25519)
+	if err != nil {
+		t.Fatalf("Failed to create admin key: %v", err)
+	}
+	if err := VerifyBundleSignature(parsed, adminKey); err != nil {
 		t.Fatalf("Initial signature verification failed: %v", err)
 	}
 
@@ -210,7 +228,7 @@ func TestParseBundle_TamperedData(t *testing.T) {
 	parsed.Identity.NodeID = "tampered_node_id"
 
 	// Signature verification should fail
-	err = VerifyBundleSignature(parsed, adminPub)
+	err = VerifyBundleSignature(parsed, adminKey)
 	if err != ErrInvalidSignature {
 		t.Errorf("Expected ErrInvalidSignature after tampering, got %v", err)
 	}

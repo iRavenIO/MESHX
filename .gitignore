@@ -46,5 +46,9 @@ meshx-bench
 # Build artifacts
 dist/
 
+# Root-level binaries (built during development)
+meshx-exit
+meshx-relay
+
 # S3 credentials
 .env.s3
